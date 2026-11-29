@@ -9,10 +9,12 @@ namespace SGCP.Api.Servicios;
 
 public sealed class FuenteReportes : IFontResolver
 {
-    public FontResolverInfo ResolveTypeface(string familyName, bool isBold, bool isItalic) => new("SGCP-DejaVu");
+    public FontResolverInfo ResolveTypeface(string familyName, bool isBold, bool isItalic) =>
+        new(familyName == "SGCP-Reporte" && isBold ? "SGCP-Reporte-Bold" : "SGCP-DejaVu");
     public byte[] GetFont(string faceName)
     {
-        using var fuente = typeof(FuenteReportes).Assembly.GetManifestResourceStream("SGCP.Api.Recursos.DejaVuSans.ttf")
+        var recurso = faceName == "SGCP-Reporte-Bold" ? "VeraBd.ttf" : "DejaVuSans.ttf";
+        using var fuente = typeof(FuenteReportes).Assembly.GetManifestResourceStream("SGCP.Api.Recursos." + recurso)
             ?? throw new InvalidOperationException("Falta la fuente de los reportes.");
         using var salida = new MemoryStream();
         fuente.CopyTo(salida);
@@ -23,6 +25,9 @@ public sealed class FuenteReportes : IFontResolver
 public class ExportadorReportes
 {
     static ExportadorReportes() => GlobalFontSettings.FontResolver = new FuenteReportes();
+
+    public byte[] PdfReporte(TablaReporte tabla, TipoReporte tipo, IReadOnlyList<string> filtros) =>
+        PdfReportes.Crear(tabla, tipo, filtros, DateTime.UtcNow);
 
     public byte[] Excel(TablaReporte tabla)
     {

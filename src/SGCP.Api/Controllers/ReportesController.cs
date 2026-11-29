@@ -34,7 +34,7 @@ public class ReportesController(ReportesFacade facade, ExportadorReportes export
         Response.Headers["Cache-Control"] = "no-store";
         return formato.ToLowerInvariant() switch
         {
-            "pdf" => File(exportador.Pdf(reporte), "application/pdf", "SGCP_" + tipo + ".pdf"),
+            "pdf" => File(exportador.PdfReporte(reporte, tipo, await facade.FiltrosPdf(tipo, filtro)), "application/pdf", "SGCP_" + tipo + ".pdf"),
             "xlsx" => File(exportador.Excel(reporte), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "SGCP_" + tipo + ".xlsx"),
             _ => throw new ReglaException("FORMATO_INVALIDO", "Selecciona pdf o xlsx.", 400)
         };
