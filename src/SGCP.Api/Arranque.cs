@@ -125,7 +125,8 @@ public static class Arranque
                 }
             };
         });
-        b.Services.AddAuthorization(o => { foreach (var permiso in Permisos.Todos) o.AddPolicy(permiso, p => p.RequireAuthenticatedUser().RequireClaim("permiso", permiso)); });
+        b.Services.AddAuthorization(o => { foreach (var permiso in Permisos.Todos) o.AddPolicy(permiso, p => p.RequireAuthenticatedUser().RequireClaim("permiso", permiso));
+            o.AddPolicy("rutas.finalizar", p => p.RequireAuthenticatedUser().RequireClaim("permiso", "entregas.administrar", "entregas.repartir")); });
         b.Services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = 429;
