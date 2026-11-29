@@ -1,7 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 
-/// <summary>CU05/RF01-RF02: el comprador solicita; Ventas prepara y confirma conforme a CU06.</summary>
+/// <summary>CU08/RF01-RF02: el comprador solicita; Ventas prepara y confirma conforme a CU09.</summary>
 public static class SolicitudComprador
 {
     public static async Task Ejecutar(HttpClient http)
@@ -9,8 +9,8 @@ public static class SolicitudComprador
         var numero = 0;
         void Check(bool valor, string texto)
         {
-            if (!valor) throw new Exception("FALLÓ CU05: " + texto);
-            Console.WriteLine($"OK CU05 {++numero} · {texto}");
+            if (!valor) throw new Exception("FALLÓ CU08: " + texto);
+            Console.WriteLine($"OK CU08 {++numero} · {texto}");
         }
         async Task<(int Estado, JsonNode? Json, Uri? Location)> Call(string metodo, string ruta, object? cuerpo = null)
         {
@@ -24,7 +24,7 @@ public static class SolicitudComprador
         async Task<JsonNode> Ok(string metodo, string ruta, object? cuerpo = null)
         {
             var r = await Call(metodo, ruta, cuerpo);
-            if (r.Estado >= 300) throw new Exception($"CU05 {metodo} {ruta}: {r.Estado} {r.Json}");
+            if (r.Estado >= 300) throw new Exception($"CU08 {metodo} {ruta}: {r.Estado} {r.Json}");
             return r.Json ?? new JsonObject();
         }
         void Token(string token) => http.DefaultRequestHeaders.Authorization = new("Bearer", token);
@@ -34,24 +34,24 @@ public static class SolicitudComprador
 
         var admin = (await Login("admin", "Prueba-local-2026!"))["token"]!.ToString();
         Token(admin);
-        var clasificacion = Id(await Ok("POST", "clasificaciones", new { codigo = "CU05CLS", nombre = "Prueba CU05", familia = "CARNE_FRESCA", descripcion = "Datos sintéticos" }));
+        var clasificacion = Id(await Ok("POST", "clasificaciones", new { codigo = "CU05CLS", nombre = "Prueba CU08", familia = "CARNE_FRESCA", descripcion = "Datos sintéticos" }));
         async Task<string> Producto(string codigo) => Id(await Ok("POST", "productos", new { codigo, nombre = codigo, presentacion = "Prueba", unidadVenta = "kg", descripcion = "", clasificacionProductoId = clasificacion }));
         var producto = await Producto("CU05PRD");
         var inactivo = await Producto("CU05OFF");
         await Ok("POST", $"productos/{inactivo}/estado", new { activo = false });
         var rolVentas = (await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "VENTAS")!;
-        await Ok("POST", "usuarios", new { nombre = "Ventas CU05", login = "ventas.cu05", correo = "ventas.cu05@prueba.local", telefono = "70000001", clave = "Ventas-CU05-2026!", roles = new[] { Id(rolVentas) } });
+        await Ok("POST", "usuarios", new { nombre = "Ventas CU08", login = "ventas.cu05", correo = "ventas.cu05@prueba.local", telefono = "70000001", clave = "Ventas-CU08-2026!", roles = new[] { Id(rolVentas) } });
         async Task<JsonNode> Comprador(string login)
         {
-            await Ok("POST", "auth/registro-comprador", new { nombre = login, login, correo = login + "@prueba.local", clave = "Comprador-CU05-2026!", telefono = "70000002" });
-            return await Login(login, "Comprador-CU05-2026!");
+            await Ok("POST", "auth/registro-comprador", new { nombre = login, login, correo = login + "@prueba.local", clave = "Comprador-CU08-2026!", telefono = "70000002" });
+            return await Login(login, "Comprador-CU08-2026!");
         }
         var primero = await Comprador("comprador.cu05");
         var segundo = await Comprador("ajeno.cu05");
         var cliente = primero["usuario"]!["clienteId"]!.ToString();
         var ajeno = segundo["usuario"]!["clienteId"]!.ToString();
         var comprador = primero["token"]!.ToString();
-        var ventas = (await Login("ventas.cu05", "Ventas-CU05-2026!"))["token"]!.ToString();
+        var ventas = (await Login("ventas.cu05", "Ventas-CU08-2026!"))["token"]!.ToString();
 
         http.DefaultRequestHeaders.Authorization = null;
         Check((await Call("POST", "cotizaciones/solicitudes", Solicitud(producto))).Estado == 401, "Solicitud exige sesión");
@@ -112,13 +112,13 @@ public static class SolicitudComprador
         Token(comprador);
         var confirmado = await Ok("GET", $"pedidos/{pedidoId}");
         Check(confirmado["estadoComercial"]!.ToString() == "CONFIRMADO" && confirmado["total"]!.GetValue<decimal>() == 11.25m,
-            "CU06: comprador consulta su pedido confirmado por Ventas");
+            "CU09: comprador consulta su pedido confirmado por Ventas");
         Check(confirmado["detalles"]![0]!["costoReferenciaAcordado"] is null, "Pedido propio no expone costos internos");
         Token(segundo["token"]!.ToString());
         Check((await Call("GET", $"pedidos/{pedidoId}")).Estado == 403, "Pedido confirmado mantiene aislamiento entre compradores");
         Token(admin);
         var auditoria = await Ok("GET", "auditoria?tamanoPagina=100");
         Check(auditoria["elementos"]!.AsArray().Any(x => x!["entidadId"]!.ToString() == id && x["operacion"]!.ToString() == "SOLICITAR"), "Solicitud identificada en auditoría");
-        Console.WriteLine($"RESULTADO CU05: {numero} comprobaciones correctas.");
+        Console.WriteLine($"RESULTADO CU08: {numero} comprobaciones correctas.");
     }
 }

@@ -79,11 +79,11 @@ Para dejar el ZIP en otra ruta: `./scripts/Armar-Entrega.ps1 C:\entrega\SGCPapi-
 
 ## Sprint 1
 
-Acceso, registro público de comprador, recuperación de contraseña, usuarios y permisos, clientes, clasificaciones, productos, vigencias de costo/precio, cotizaciones versionadas y pedidos con margen histórico. CU01–CU07. Builder construye el pedido. Los módulos de producción, inventario, cobranza, entregas y reportes se agregan en la implementación P1 de los sprints 2–4 descrita más abajo.
+Acceso, registro público de comprador, recuperación de contraseña, usuarios y permisos, clientes, clasificaciones, productos, vigencias de costo/precio, cotizaciones versionadas y pedidos con margen histórico. CU01, CU03, CU05–CU09. Builder construye el pedido. Los módulos de producción, inventario, cobranza, entregas y reportes se agregan en la implementación P1 de los sprints 2–4 descrita más abajo.
 
 Crear producto no crea stock. Una cotización rechazada o vencida no crea pedido. El precio del pedido procede de la cotización aceptada y el costo vigente se conserva al confirmar. Los cambios posteriores no recalculan su margen.
 
-**CU05 · Solicitud del comprador:** `POST cotizaciones/solicitudes` recibe productos y cantidades de su propia cuenta; `PUT cotizaciones/{id}/solicitud` permite corregirla antes de la revisión. Ventas prepara precios y vigencia, presenta la cotización y confirma el pedido después de la aceptación. [Contrato, actualización y comprobaciones](docs/CU05_SolicitudComprador.md).
+**CU08 · Solicitud del comprador:** `POST cotizaciones/solicitudes` recibe productos y cantidades de su propia cuenta; `PUT cotizaciones/{id}/solicitud` permite corregirla antes de la revisión. Ventas prepara precios y vigencia, presenta la cotización y confirma el pedido después de la aceptación. [Contrato, actualización y comprobaciones](docs/CU08_SolicitudComprador.md).
 
 ## Requisitos
 
@@ -310,6 +310,7 @@ Más reciente arriba.
 
 | Versión | Fecha | Sprint | Cambio | Autor |
 |---|---|---|---|---|
+| v5.1.12 | 2026-11-29 | 5 | Referencias a casos de uso con la numeración del diagrama vigente desde el 29 nov (CU01–CU15 de arriba hacia abajo; equivalencia en SGCPdocumentacion `00_Definicion/Matriz_trazabilidad.md`). Solo comentarios, textos y documentación; sin cambios de comportamiento. | Dario Haziel Tambo Parra |
 | v5.1.8 | 2026-11-29 | 5 | Accesos por rol definitivos: permiso `entregas.repartir` para el repartidor (app y su ruta), que deja de gestionar rutas, transportes y catálogo; Administrador ve costos sin editarlos y suma el reporte de pedidos; Producción gestiona productos y clasificaciones; `GET entregas` con código de pedido y cliente. Ejecutar una vez con `DatosIniciales:Habilitar=true`. Verificación MySQL: 248 comprobaciones | Dario Haziel Tambo Parra |
 | v5.1.5 | 2026-11-26 | 5 | Correcciones de la revisión del Sprint 2: un animal rechazado o faenado no admite otro control (sin incidencias duplicadas); rechazar un animal apto exige motivo y la incidencia lo explica; filtro de animales por arete; una fabricación con consumos no se anula; falla de frío de una cámara completa con hora de inicio (solo lo posterior queda comprometido; migración `InicioFallaFrio` en MySQL y SQL Server); existencias con procedencia, orden y quién/cuándo ingresó a la cámara; `GET usuarios/nombres` (solo id y nombre) y nombre en la auditoría; permiso `entregas.atender`: Ventas atiende retiros en local, a domicilio solo un repartidor; Administrador consulta pedidos para preparar entregas. Verificación MySQL: 236 comprobaciones | Dario Haziel Tambo Parra |
 | v4.3.2 | 2026-11-20 | 4 | Resolver incidencias para Producción (endpoint, filtro opcional y verificación) sin rehabilitar el animal ni el lote | Sofia Cuellar Roca |
@@ -324,7 +325,7 @@ Más reciente arriba.
 | v4.1.0 | 2026-11-07 | 2, 3 y 4 | Parte de API de los tres sprints (S2-P1, S3-P1, S4-P1): producción, sanidad, lotes, pesajes, inventario, reservas y frío; pagos, señas, saldos, transportes, entregas y sincronización con evidencias; reportes por perfil con exportación PDF y Excel, constancia y Adapter fiscal sin proveedor. Patrones Factory Method, Strategy, Facade y Adapter | Dario Haziel Tambo Parra |
 | v1.0.1 | 2026-11-07 | 1 | Corrección: el esquema de versiones aclara que MENOR es el número de parte y que la etiqueta de cierre del sprint es `vN.4.0` | Dario Haziel Tambo Parra |
 | v1.0.0 | 2026-11-06 | 1 | Corrección: la fábrica de contexto de diseño ya no exige credenciales, de modo que el flujo de CI genera y revisa migraciones sin configurarlas | Dario Haziel Tambo Parra |
-| v.0.1.0 | 2026-11-06 | 1 | CU01–CU07, permisos, catálogo, vigencias de precio, cotizaciones versionadas, pedidos con margen histórico y Builder, sobre MySQL 8 con tres índices filtrados reemplazados por columnas generadas | Dario Haziel Tambo Parra |
+| v.0.1.0 | 2026-11-06 | 1 | CU01, CU03, CU05–CU09, permisos, catálogo, vigencias de precio, cotizaciones versionadas, pedidos con margen histórico y Builder, sobre MySQL 8 con tres índices filtrados reemplazados por columnas generadas | Dario Haziel Tambo Parra |
 
 En SGCPapi hay dos versiones distintas que no hay que confundir. La de esta tabla es la del repositorio. El `v1` de `/api/v1/` es la versión del **contrato** que consumen la web y Android, y solo sube si se rompe la compatibilidad con ellos: en el Sprint 2 habrá `v2.x.x` sirviendo en `/api/v1/` y eso es correcto.
 

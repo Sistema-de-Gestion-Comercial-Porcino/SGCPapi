@@ -1,6 +1,6 @@
-# CU05 · Solicitud del comprador
+# CU08 · Solicitud del comprador
 
-Implementa «Solicitar o crear cotización» de CU05 (RF01/RF02), sin cambiar los responsables de CU06. Usa `Cotizacion` y `DetalleCotizacion` existentes.
+Implementa «Solicitar o crear cotización» de CU08 (RF01/RF02), sin cambiar los responsables de CU09. Usa `Cotizacion` y `DetalleCotizacion` existentes.
 
 ## Contrato
 

@@ -2,7 +2,7 @@ using System.Security.Claims;
 
 namespace SGCP.Api.Seguridad;
 
-/// <summary>Jerarquía CU02: la autoridad técnica no permite alterar historia comercial.</summary>
+/// <summary>Jerarquía CU03: la autoridad técnica no permite alterar historia comercial.</summary>
 public static class RolesSistema
 {
     public static readonly string[] Financieros = ["costos.consultar", "costos.administrar", "cargos.administrar", "pagos.administrar", "saldos.consultar", "fiscal.administrar"];
