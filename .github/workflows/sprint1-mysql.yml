@@ -32,6 +32,8 @@ jobs:
           exit 1
       - name: Compilar
         run: dotnet build SGCPapi.sln --configuration Release --warnaserror
+      - name: Verificar PDF horizontales y paginación
+        run: dotnet run --project tests/SGCP.Verificacion --configuration Release --no-build -- --pdf-reportes artifacts/pdf-reportes
       - name: Revisar migraciones
         run: |
           dotnet tool restore
@@ -48,6 +50,11 @@ jobs:
         with:
           name: migracion-mysql-sprints1-4
           path: artifacts/EsquemaCompleto.sql
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: muestras-reportes-pdf
+          path: artifacts/pdf-reportes/*.pdf
       - name: Detener instancia temporal
         if: always()
         run: docker rm -f sgcp-mysql

@@ -34,6 +34,26 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
     public TipoReporte[] Disponibles() => actor.Comprador ? Matriz["COMPRADOR"] :
         Matriz.Where(x => actor.Principal.IsInRole(x.Key)).SelectMany(x => x.Value).Distinct().ToArray();
 
+    // Solo se usa después de Consultar: permisos, aislamiento y filtros ya están validados.
+    public async Task<IReadOnlyList<string>> FiltrosPdf(TipoReporte tipo, FiltroReporte f)
+    {
+        string Dia(DateTime fecha) => fecha.AddHours(-4).ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        List<string> etiquetas = [f.Desde is null && f.Hasta is null ? "Periodo: sin límite de fechas"
+            : $"Periodo: {(f.Desde is DateTime desde ? Dia(desde) : "sin inicio")} - {(f.Hasta is DateTime hasta ? Dia(hasta) : "sin fin")}"];
+        if (tipo is not (TipoReporte.PRODUCCION or TipoReporte.INVENTARIO))
+            etiquetas.Add("Cliente: " + (actor.Comprador ? "mis datos" : f.ClienteId is Guid cliente
+                ? await db.Clientes.Where(x => x.Id == cliente).Select(x => x.Nombre).SingleOrDefaultAsync() ?? "no encontrado" : "todos"));
+        if (tipo is not (TipoReporte.CLIENTES or TipoReporte.PAGOS))
+        {
+            etiquetas.Add("Producto: " + (f.ProductoId is Guid producto
+                ? await db.Productos.Where(x => x.Id == producto).Select(x => x.Nombre).SingleOrDefaultAsync() ?? "no encontrado" : "todos"));
+            etiquetas.Add("Clasificación: " + (f.ClasificacionId is Guid clasificacion
+                ? await db.ClasificacionesProducto.Where(x => x.Id == clasificacion).Select(x => x.Nombre).SingleOrDefaultAsync() ?? "no encontrada" : "todas"));
+        }
+        etiquetas.Add("Estado: " + (f.Estado?.Replace('_', ' ') ?? "todos"));
+        return etiquetas;
+    }
+
     public async Task<TablaReporte> Consultar(TipoReporte tipo, FiltroReporte f)
     {
         if (!Disponibles().Contains(tipo))

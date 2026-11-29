@@ -10,6 +10,12 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using SGCP.Api;
 using SGCP.Api.Datos;
 
+if (args.Contains("--pdf-reportes"))
+{
+    ReportesPdf.Verificar(args.Last());
+    return;
+}
+
 var archivo = Path.Combine(Path.GetTempPath(), "sgcp-pruebas-" + Guid.NewGuid() + ".db");
 var sql = Environment.GetEnvironmentVariable("SGCP_MYSQL_TEST");
 // SGCP_SQLSERVER_TEST: misma verificación contra SQL Server (migraciones de Datos/MigracionesSqlServer).
