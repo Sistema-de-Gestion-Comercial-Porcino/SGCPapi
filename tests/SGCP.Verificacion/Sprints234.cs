@@ -577,6 +577,14 @@ public static class Sprints234
         var descargadas = await Ok("GET", "mis-entregas");
         Check(descargadas["entregas"]!.AsArray().Count == 2 && !descargadas.ToJsonString().Contains(entregaAjena), "Descarga solo entregas propias autorizadas");
         Check(!descargadas.ToJsonString().Contains("precio", StringComparison.OrdinalIgnoreCase), "Descarga no contiene importes comerciales");
+        Check((await Call("GET", "rutas")).Estado == 403 && (await Call("GET", "transportes")).Estado == 403
+            && (await Call("POST", "transportes", new { placa = "REP-001", descripcion = "No autorizado" })).Estado == 403,
+            "El repartidor no gestiona rutas ni transportes");
+        Check((await Call("GET", "productos")).Estado == 403 && (await Call("GET", "pedidos-operativos")).Estado == 403,
+            "El repartidor no consulta catálogo ni pedidos operativos");
+        var propias = (await Ok("GET", "entregas"))["elementos"]!.AsArray();
+        Check(propias.Count > 0 && propias.All(x => !string.IsNullOrEmpty(x!["pedidoCodigo"]?.ToString()) && !string.IsNullOrEmpty(x!["cliente"]?.ToString()))
+            && !propias.ToJsonString().Contains(entregaAjena), "Sus entregas traen pedido y cliente, sin las ajenas");
         var png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNw6UgDIgYIBQAg/gTJYWpeAAAAAABJRU5ErkJggg==";
         object Captura(string e, int version, bool conforme = true) => new
         {
@@ -793,8 +801,8 @@ public static class Sprints234
             recepciones = new[] { Captura(entregaRuta, 2, false) }
         });
         await Ok("POST", "rutas/" + ruta + "/finalizar");
-        Check((await Ok("GET", "rutas"))["elementos"]!.AsArray().Single(x => Id(x!) == ruta)!["estado"]!.ToString() == "FINALIZADA", "Ruta termina con observación sin liquidar deuda");
         Token(token);
+        Check((await Ok("GET", "rutas"))["elementos"]!.AsArray().Single(x => Id(x!) == ruta)!["estado"]!.ToString() == "FINALIZADA", "El repartidor finaliza su ruta, con observación y sin liquidar deuda");
         await Ok("POST", "transportes/" + transporte + "/estado", new
         {
             activo = false

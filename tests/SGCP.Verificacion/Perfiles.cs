@@ -52,7 +52,8 @@ public static class Perfiles
         Check((await Call("POST", $"usuarios/{rootId}/estado", new { estado = "DESHABILITADO" })).Datos?["codigo"]?.ToString() == "ULTIMO_ADMINISTRADOR", "Último superadmin protegido");
         var a = await Login("administrador.perfil");
         var permisos = a["usuario"]!["permisos"]!.AsArray().Select(p=>p!.ToString()).ToArray();
-        Check(!permisos.Contains("costos.consultar") && !permisos.Contains("pagos.administrar"), "Administrador + Ventas no obtiene finanzas indirectamente");
+        Check(permisos.Contains("costos.consultar") && !permisos.Contains("costos.administrar") && !permisos.Contains("pagos.administrar"),
+            "Administrador + Ventas ve costos, pero no los edita ni obtiene cobranza");
         Check(!permisos.Contains("saldos.consultar") && (await Call("GET", "saldos")).Estado == 403,
             "ADMINISTRADOR sigue sin saldos.consultar");
         Check((await Call("GET", "auditoria")).Estado == 403, "Administrador sin auditoría estratégica");
@@ -61,6 +62,24 @@ public static class Perfiles
         Check((await Call("POST", $"usuarios/{operador["id"]}/estado", new { estado = "DESHABILITADO" })).Estado == 403, "Administrador no cambia sus privilegios");
         Check((await Call("POST", "usuarios", Cuenta("empleado.perfil", "ALMACEN"))).Estado == 201, "Administrador crea empleados operativos");
         Check((await Call("POST", "usuarios", Cuenta("finanzas.ilegal", "FINANZAS"))).Estado == 403, "Administrador no concede autorización financiera");
+        http.DefaultRequestHeaders.Authorization = new("Bearer", rootToken);
+        await Ok("POST", "usuarios", Cuenta("administrador.solo", "ADMINISTRADOR"));
+        var soloAdmin = await Login("administrador.solo");
+        var permisosAdmin = soloAdmin["usuario"]!["permisos"]!.AsArray().Select(p => p!.ToString()).ToHashSet();
+        var reportesAdmin = (await Ok("GET", "reportes")).AsArray().Select(x => x!.ToString()).ToHashSet();
+        var productoAdmin = (await Ok("GET", "productos"))["elementos"]!.AsArray()[0]!["id"]!.ToString();
+        Check(permisosAdmin.Contains("costos.consultar") && !permisosAdmin.Contains("costos.administrar") && !permisosAdmin.Contains("saldos.consultar")
+            && (await Call("GET", $"productos/{productoAdmin}/precios")).Estado == 200
+            && (await Call("POST", $"productos/{productoAdmin}/precios", new { })).Estado == 403, "ADMINISTRADOR ve costos sin editarlos ni cobrar");
+        Check(reportesAdmin.SetEquals(["CLIENTES", "PEDIDOS", "PRODUCCION", "INVENTARIO", "ENTREGAS"]), "ADMINISTRADOR tiene el reporte de pedidos");
+        Check(!permisosAdmin.Contains("entregas.repartir") && (await Call("GET", "mis-entregas")).Estado == 403, "ADMINISTRADOR no reparte (la app es del repartidor)");
+        await Login("operador.perfil");
+        var permisosProduccion = (await Ok("GET", "auth/yo"))["permisos"]!.AsArray().Select(p => p!.ToString()).ToHashSet();
+        var familia = await Ok("POST", "clasificaciones", new { codigo = "PRDCLS", nombre = "Clasificación de producción", familia = "CARNE_FRESCA", descripcion = "Datos sintéticos" });
+        Check(permisosProduccion.Contains("catalogo.administrar") && familia["id"] is not null, "PRODUCCION crea clasificaciones");
+        var nuevo = await Ok("POST", "productos", new { codigo = "PRD-PERFIL", nombre = "Producto de producción", presentacion = "Prueba",
+            unidadVenta = "kg", descripcion = "", clasificacionProductoId = familia["id"]!.ToString() });
+        Check((await Call("POST", $"productos/{nuevo["id"]}/estado", new { activo = false })).Estado is 200 or 204, "PRODUCCION crea y desactiva productos");
         var finanzas = await Login("finanzas.perfil");
         var permisosFinanzas = finanzas["usuario"]!["permisos"]!.AsArray().Select(p => p!.ToString()).ToHashSet();
         Check(new[] { "clientes.consultar", "catalogo.consultar", "pedidos.consultar", "precios.consultar", "reportes.consultar" }.All(permisosFinanzas.Contains)

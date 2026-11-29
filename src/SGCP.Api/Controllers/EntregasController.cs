@@ -41,16 +41,26 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
     [HttpPost("rutas"), Authorize(Policy = "entregas.administrar")]
     public async Task<IActionResult> Ruta(RutaPeticion p) => StatusCode(201, new { Id = await servicio.CrearRuta(p) });
-    [HttpPost("rutas/{id:guid}/finalizar"), Authorize(Policy = "entregas.administrar")]
+    // El repartidor finaliza su propia ruta (app); la gestión de rutas puede finalizar cualquiera.
+    [HttpPost("rutas/{id:guid}/finalizar"), Authorize(Policy = "rutas.finalizar")]
     public async Task<IActionResult> Finalizar(Guid id)
     {
         await servicio.FinalizarRuta(id);
         return NoContent();
     }
     [HttpGet("entregas"), Authorize(Policy = "entregas.atender")]
-    public async Task<IActionResult> Entregas(int pagina = 1, int tamanoPagina = 20) => Ok(await db.Entregas.AsNoTracking()
-        .Where(x => actor.GestionGlobal || actor.Principal.IsInRole("ADMINISTRADOR") || x.ResponsableId == actor.Id)
-        .OrderByDescending(x => x.FechaPrevista).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+    // Incluye el código del pedido y el cliente: quien solo atiende sus entregas no consulta pedidos.
+    public async Task<IActionResult> Entregas(int pagina = 1, int tamanoPagina = 20) => Ok(await (
+        from x in db.Entregas.AsNoTracking()
+        where actor.GestionGlobal || actor.Principal.IsInRole("ADMINISTRADOR") || x.ResponsableId == actor.Id
+        join p in db.Pedidos on x.PedidoId equals p.Id
+        join c in db.Clientes on p.ClienteId equals c.Id
+        orderby x.FechaPrevista descending, x.Id
+        select new
+        {
+            x.Id, x.PedidoId, x.RutaId, x.ResponsableId, x.Modalidad, x.Estado, x.Version, x.FechaPrevista, x.FechaReal,
+            x.FechaConfirmacion, x.Receptor, x.ObservacionRecepcion, x.OrdenEnRuta, PedidoCodigo = p.Codigo, Cliente = c.Nombre
+        }).Paginar(pagina, tamanoPagina));
     [HttpPost("entregas"), Authorize(Policy = "entregas.atender")]
     public async Task<IActionResult> Preparar(EntregaPeticion p) => StatusCode(201, new { Id = await servicio.Preparar(p) });
     [HttpPost("entregas/{id:guid}/despachar"), Authorize(Policy = "entregas.atender")]
@@ -65,7 +75,7 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         await servicio.Reasignar(id, p);
         return NoContent();
     }
-    [HttpGet("mis-entregas"), Authorize(Policy = "entregas.administrar")]
+    [HttpGet("mis-entregas"), Authorize(Policy = "entregas.repartir")]
     public async Task<IActionResult> Asignadas()
     {
         var entregas = await (from e in db.Entregas.AsNoTracking()

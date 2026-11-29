@@ -23,10 +23,11 @@ public static class DatosIniciales
         var permisos = await db.Permisos.ToListAsync();
         Dictionary<string, string[]> roles = new()
         {
-            ["SUPERADMIN"] = Permisos.Todos,
-            ["PROPIETARIO"] = Permisos.Todos,
+            // Repartir es atender las entregas asignadas a la propia cuenta (la app móvil): solo el responsable de entrega.
+            ["SUPERADMIN"] = [.. Permisos.Todos.Where(x => x != "entregas.repartir")],
+            ["PROPIETARIO"] = [.. Permisos.Todos.Where(x => x != "entregas.repartir")],
             ["ADMINISTRADOR"] = ["usuarios.consultar", "usuarios.administrar", "clientes.consultar", "clientes.administrar",
-                "catalogo.consultar", "catalogo.administrar", "precios.consultar", "pedidos.consultar", "operacion.consultar",
+                "catalogo.consultar", "catalogo.administrar", "costos.consultar", "precios.consultar", "pedidos.consultar", "operacion.consultar",
                 "produccion.consultar", "produccion.administrar", "inventario.consultar", "inventario.administrar",
                 "frio.administrar", "entregas.administrar", "entregas.revisar", "entregas.atender", "reportes.consultar"],
             ["FINANZAS"] = [.. RolesSistema.Financieros, "clientes.consultar", "catalogo.consultar", "pedidos.consultar", "precios.consultar", "reportes.consultar"],
@@ -34,9 +35,9 @@ public static class DatosIniciales
                 "precios.consultar", "cotizaciones.consultar", "cotizaciones.administrar", "cotizaciones.responder",
                 "pedidos.consultar", "pedidos.administrar", "cargos.administrar", "pagos.administrar", "saldos.consultar",
                 "reportes.consultar", "entregas.revisar", "entregas.atender", "fiscal.administrar"],
-            ["PRODUCCION"] = ["operacion.consultar", "catalogo.consultar", "produccion.consultar", "produccion.administrar", "inventario.consultar", "reportes.consultar"],
+            ["PRODUCCION"] = ["operacion.consultar", "catalogo.consultar", "catalogo.administrar", "produccion.consultar", "produccion.administrar", "inventario.consultar", "reportes.consultar"],
             ["ALMACEN"] = ["operacion.consultar", "catalogo.consultar", "produccion.consultar", "inventario.consultar", "inventario.administrar", "frio.administrar", "reportes.consultar"],
-            ["ENTREGA"] = ["operacion.consultar", "catalogo.consultar", "entregas.administrar", "entregas.atender", "frio.administrar", "reportes.consultar"],
+            ["ENTREGA"] = ["entregas.repartir", "entregas.atender", "frio.administrar", "reportes.consultar"],
             ["COMPRADOR"] = ["catalogo.consultar", "precios.consultar", "cotizaciones.consultar", "cotizaciones.solicitar", "cotizaciones.responder", "pedidos.consultar", "reportes.consultar"]
         };
         foreach (var (nombre, codigos) in roles)

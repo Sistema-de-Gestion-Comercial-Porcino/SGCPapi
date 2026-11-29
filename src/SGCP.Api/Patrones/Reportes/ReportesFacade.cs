@@ -23,7 +23,7 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
     {
         ["SUPERADMIN"] = Enum.GetValues<TipoReporte>(),
         ["PROPIETARIO"] = Enum.GetValues<TipoReporte>(),
-        ["ADMINISTRADOR"] = [TipoReporte.CLIENTES, TipoReporte.PRODUCCION, TipoReporte.INVENTARIO, TipoReporte.ENTREGAS],
+        ["ADMINISTRADOR"] = [TipoReporte.CLIENTES, TipoReporte.PEDIDOS, TipoReporte.PRODUCCION, TipoReporte.INVENTARIO, TipoReporte.ENTREGAS],
         ["FINANZAS"] = [TipoReporte.PAGOS, TipoReporte.PEDIDOS],
         ["VENTAS"] = [TipoReporte.CLIENTES, TipoReporte.COTIZACIONES, TipoReporte.PEDIDOS, TipoReporte.PAGOS, TipoReporte.ENTREGAS],
         ["PRODUCCION"] = [TipoReporte.PRODUCCION, TipoReporte.INVENTARIO],
