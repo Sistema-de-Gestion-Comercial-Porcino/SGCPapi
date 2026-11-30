@@ -2,6 +2,10 @@
 
 API del Sistema de Gestión Comercial Porcino. ASP.NET Core 10 con controladores, Entity Framework Core 10 y **SQL Server** o **MySQL 8** (elegible). La web MVC y Android consumen esta API; no acceden directamente a la base de datos.
 
+## Versión en línea
+
+El equipo acordó que la versión en línea del SGCP la aloja Dario Tambo (Nexus Forge). El código sigue siendo del equipo; los cambios entran por pull request a `main`.
+
 ## Entrega Web III · API Integrador
 
 | Dato | Valor |

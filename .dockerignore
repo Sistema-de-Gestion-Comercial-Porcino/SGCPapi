@@ -1,0 +1,16 @@
+# 30-11-2026 · Lo que no entra a la imagen: compilados locales y configuración de cada equipo.
+.git/
+bin/
+obj/
+**/bin/
+**/obj/
+.vs/
+.idea/
+artifacts/
+TestResults/
+**/TestResults/
+*.user
+**/appsettings.Development.json
+**/appsettings.Local.json
+.env
+.env.*
