@@ -101,6 +101,9 @@ public static class Sprints234
             proveedor = "Proveedor",
             pesoIngreso = 100.125m
         }));
+        var areteRepetido = await Call("POST", "animales", new { identificacion = "AN-TEST", procedencia = "Granja", proveedor = "Proveedor", pesoIngreso = 90m });
+        Check(areteRepetido.Json?["codigo"]?.ToString() is "REGISTRO_DUPLICADO" or "ANIMAL_DUPLICADO" && areteRepetido.Json?["mensaje"]?.ToString()?.Contains("arete") == true,
+            "M-04 · Un arete repetido dice que el arete está repetido");
         object Orden(string? a, string tipo = "FAENEO") => new
         {
             tipo,

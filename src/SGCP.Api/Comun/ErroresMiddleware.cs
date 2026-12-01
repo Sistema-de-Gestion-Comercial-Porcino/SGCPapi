@@ -23,6 +23,15 @@ public class ErroresMiddleware(RequestDelegate siguiente, ILogger<ErroresMiddlew
                 "Otra operación actualizó los mismos datos. Actualiza y vuelve a intentar.",
                 []));
         }
+        catch (DbUpdateException e) when (CampoDuplicado(e) is { } campo)
+        {
+            // M-04: decir qué dato está repetido en lugar del mensaje genérico.
+            log.LogInformation("Registro duplicado: {Campo}", campo);
+            contexto.Response.StatusCode = 409;
+            await contexto.Response.WriteAsJsonAsync(new ErrorRespuesta("REGISTRO_DUPLICADO",
+                "Ya existe un registro con " + campo + ". Usa otro valor.",
+                [campo]));
+        }
         catch (DbUpdateException e)
         {
             log.LogWarning(e, "Conflicto al persistir una operación");
@@ -39,6 +48,41 @@ public class ErroresMiddleware(RequestDelegate siguiente, ILogger<ErroresMiddlew
                 "No se pudo completar la operación.",
                 []));
         }
+    }
+
+    private static readonly Dictionary<string, string> Campos = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Animales.Identificacion"] = "ese arete (identificación del animal)",
+        ["Lotes.Codigo"] = "ese código de lote",
+        ["Pagos.ReferenciaUnica"] = "esa referencia de pago o seña",
+        ["InsumosProduccion.ReferenciaUnica"] = "esa referencia de consumo",
+        ["ComprobantesFiscales.ReferenciaUnica"] = "esa referencia fiscal",
+        ["Clientes.IdentificacionFiscalUnica"] = "ese documento (CI/NIT)",
+        ["Productos.Codigo"] = "ese código de producto",
+        ["ClasificacionesProducto.Codigo"] = "ese código de clasificación",
+        ["Transportes.Codigo"] = "ese código de transporte",
+        ["Rutas.Codigo"] = "ese código de ruta",
+        ["Usuarios.Login"] = "ese usuario (login)",
+        ["Usuarios.Correo"] = "ese correo"
+    };
+
+    /// <summary>M-04 · Tabla.Columna del índice único violado, en los tres motores: MySQL («for key 'Tabla.IX_Tabla_Col'»),
+    /// SQL Server («unique index 'IX_Tabla_Col'» con «object 'dbo.Tabla'») y SQLite («UNIQUE constraint failed: Tabla.Col»).
+    /// Devuelve el nombre legible del campo, o null si no es un duplicado conocido.</summary>
+    public static string? CampoDuplicado(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(e.Message, @"UNIQUE constraint failed: (\w+\.\w+)");
+            if (!m.Success)
+                m = System.Text.RegularExpressions.Regex.Match(e.Message, @"IX_(\w+?)_(\w+)'");
+            if (!m.Success)
+                continue;
+            var clave = m.Groups.Count > 2 && m.Groups[2].Success ? m.Groups[1].Value + "." + m.Groups[2].Value : m.Groups[1].Value;
+            if (Campos.TryGetValue(clave, out var campo))
+                return campo;
+        }
+        return null;
     }
 
     /// <summary>
