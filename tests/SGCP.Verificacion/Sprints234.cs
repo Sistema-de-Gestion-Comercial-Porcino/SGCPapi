@@ -941,6 +941,13 @@ public static class Sprints234
             && x["motivoAnulacion"]!.ToString().StartsWith("Pedido cancelado")), "H-02 · Los cargos del pedido cancelado quedan anulados con el motivo");
         Check((await Ok("GET", "entregas"))["elementos"]!.AsArray().Single(x => Id(x!) == entregaCancelacion)!["estado"]!.ToString() == "CANCELADA", "Cancelar pedido antes del despacho cancela su entrega preparada");
         Check((await Ok("GET", "reportes/PRODUCCION?clasificacionId=" + datosLomo["clasificacionProductoId"]!.ToString()))["filas"]!.AsArray().Count == 1, "Reporte filtra por tipo de corte o derivado");
+        var audCancelar = (await Ok("GET", "auditoria?modulo=Pedido&accion=CANCELAR&usuario=admin&desde=" + Uri.EscapeDataString(DateTime.UtcNow.AddHours(-1).ToString("o")) + "&tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(audCancelar.Count >= 1 && audCancelar.All(x => x!["entidad"]!.ToString() == "Pedido" && x["operacion"]!.ToString().Contains("CANCELAR") && x["usuario"]!.ToString().Contains("admin")),
+            "H-12 · La auditoría filtra por módulo, acción, usuario y fecha");
+        Check((await Ok("GET", "auditoria?hasta=" + Uri.EscapeDataString(DateTime.UtcNow.AddYears(-5).ToString("o"))))["elementos"]!.AsArray().Count == 0
+            && (await Ok("GET", "auditoria/modulos")).AsArray().Any(x => x!.ToString() == "Pedido")
+            && await Error("FILTRO_INVALIDO", "GET", "auditoria?desde=" + Uri.EscapeDataString(DateTime.UtcNow.ToString("o")) + "&hasta=" + Uri.EscapeDataString(DateTime.UtcNow.AddDays(-1).ToString("o"))),
+            "H-12 · Rango de fechas vacío, lista de módulos y rango invertido rechazado");
         await using (var scope = app.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SgcpContext>();
