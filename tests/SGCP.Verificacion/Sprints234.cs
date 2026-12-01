@@ -514,6 +514,12 @@ public static class Sprints234
         {
             clienteId = cliente,
             referenciaUnica = "PAGO234",
+        var referenciaRepetida = await Call("POST", "senas", new { pedidoId = pedido, referenciaUnica = "SENA234", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo" });
+        Check(referenciaRepetida.Json?["codigo"]?.ToString() == "REGISTRO_DUPLICADO" && referenciaRepetida.Json?["mensaje"]?.ToString()?.Contains("referencia") == true,
+            "M-04 · Una referencia de seña repetida dice que la referencia está repetida");
+        var senaListada = (await Ok("GET", "senas?pedidoId=" + pedido))["elementos"]!.AsArray().Single(x => Id(x!) == sena)!;
+        Check(senaListada["estado"]!.ToString() == "APLICADA" && senaListada["aplicadaA"]!.ToString() == cargo["concepto"]!.ToString(),
+            "H-08 · La lista de señas dice que la seña ya se aplicó y a qué cargo");
             importe = 10.25m,
             fecha = DateTime.UtcNow,
             medio = "Transferencia",

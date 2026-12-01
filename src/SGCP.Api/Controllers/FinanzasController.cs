@@ -59,7 +59,16 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     [HttpGet("senas"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Senas(Guid? pedidoId, int pagina = 1, int tamanoPagina = 20) =>
         Ok(await db.Senas.AsNoTracking().Where(x => pedidoId == null || x.PedidoId == pedidoId)
-            .OrderBy(x => x.Id).Paginar(pagina, tamanoPagina));
+            .OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id, x.PagoId, x.PedidoId, x.AcuerdoResolucion, x.ResueltaEn,
+                // H-08: si ya se aplicó, a qué cargo; así la pantalla no ofrece «Aplicar» otra vez.
+                AplicadaA = (from a in db.AplicacionesPago join c in db.Cargos on a.CargoId equals c.Id where a.SenaId == x.Id select c.Concepto).FirstOrDefault(),
+                Estado = db.Pagos.Any(p => p.Id == x.PagoId && p.Anulado) ? "PAGO_ANULADO"
+                    : x.ResueltaEn != null ? "RESUELTA"
+                    : db.AplicacionesPago.Any(a => a.SenaId == x.Id) ? "APLICADA" : "REGISTRADA"
+            }).Paginar(pagina, tamanoPagina));
     [HttpPost("senas"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Sena(SenaPeticion p) => StatusCode(201, new { Id = await servicio.Sena(p) });
     [HttpPost("senas/{id:guid}/aplicar"), Authorize(Policy = "pagos.administrar")]
