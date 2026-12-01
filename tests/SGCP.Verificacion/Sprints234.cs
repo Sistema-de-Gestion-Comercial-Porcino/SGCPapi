@@ -613,6 +613,8 @@ public static class Sprints234
         var propias = (await Ok("GET", "entregas"))["elementos"]!.AsArray();
         Check(propias.Count > 0 && propias.All(x => !string.IsNullOrEmpty(x!["pedidoCodigo"]?.ToString()) && !string.IsNullOrEmpty(x!["cliente"]?.ToString()))
             && !propias.ToJsonString().Contains(entregaAjena), "Sus entregas traen pedido y cliente, sin las ajenas");
+        Check(propias.Single(x => Id(x!) == entrega)!["rutaCodigo"]?.ToString() is { Length: > 0 }
+            && propias.Single(x => Id(x!) == entrega)!["rutaZona"]!.ToString() == "Centro", "H-10 · El repartidor ve el código y la zona de la ruta de su entrega");
         var png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNw6UgDIgYIBQAg/gTJYWpeAAAAAABJRU5ErkJggg==";
         object Captura(string e, int version, bool conforme = true) => new
         {

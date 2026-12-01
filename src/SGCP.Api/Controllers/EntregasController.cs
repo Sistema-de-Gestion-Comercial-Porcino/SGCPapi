@@ -59,7 +59,10 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         select new
         {
             x.Id, x.PedidoId, x.RutaId, x.ResponsableId, x.Modalidad, x.Estado, x.Version, x.FechaPrevista, x.FechaReal,
-            x.FechaConfirmacion, x.Receptor, x.ObservacionRecepcion, x.OrdenEnRuta, PedidoCodigo = p.Codigo, Cliente = c.Nombre
+            x.FechaConfirmacion, x.Receptor, x.ObservacionRecepcion, x.OrdenEnRuta, PedidoCodigo = p.Codigo, Cliente = c.Nombre,
+            // H-10: el repartidor no consulta rutas; el código y la zona de la ruta de su entrega vienen aquí.
+            RutaCodigo = db.Rutas.Where(r => r.Id == x.RutaId).Select(r => r.Codigo).FirstOrDefault(),
+            RutaZona = db.Rutas.Where(r => r.Id == x.RutaId).Select(r => r.Zona).FirstOrDefault()
         }).Paginar(pagina, tamanoPagina));
     [HttpPost("entregas"), Authorize(Policy = "entregas.atender")]
     public async Task<IActionResult> Preparar(EntregaPeticion p) => StatusCode(201, new { Id = await servicio.Preparar(p) });
