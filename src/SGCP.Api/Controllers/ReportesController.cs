@@ -81,8 +81,8 @@ public class ConstanciasController(SgcpContext db, ActorActual actor, Exportador
         var tabla = new TablaReporte("Constancia de entrega", ["Dato", "Valor"],
         [
             ["Pedido", pedido.Codigo], ["Cliente", pedido.Cliente.Nombre],
-            ["Receptor", recepcion.Receptor], ["Fecha real UTC", recepcion.FechaReal],
-            ["Fecha de sincronización UTC", recepcion.FechaSincronizacion], ["Resultado", "Conforme"],
+            ["Receptor", recepcion.Receptor], ["Fecha real (hora de Bolivia)", recepcion.FechaReal],
+            ["Fecha de sincronización (hora de Bolivia)", recepcion.FechaSincronizacion], ["Resultado", "Conforme"],
             ["Peso recibido", recepcion.PesoRecibido.ToString("0.000", System.Globalization.CultureInfo.GetCultureInfo("es-BO")) + " " + recepcion.Unidad],
             ["Saldo pendiente al confirmar (Bs)", recepcion.SaldoPendienteAlConfirmar?.ToString("0.00", System.Globalization.CultureInfo.GetCultureInfo("es-BO")) ?? "Sin dato histórico"],
             ["Observación", recepcion.Observacion]
