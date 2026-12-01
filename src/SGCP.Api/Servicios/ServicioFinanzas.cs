@@ -77,6 +77,66 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         return true;
     });
 
+    /// <summary>H-04 · Resolución comercial de una entrega OBSERVADA o de un pedido ya DESPACHADO: aceptar tal cual, descontar un
+    /// importe (cargo AJUSTE negativo) o anular el cargo de un producto. La deuda cambia solo por este registro, con motivo y
+    /// responsable; la entrega queda ENTREGADA (resuelta) y la operación se audita.</summary>
+    public Task<bool> ResolverEntrega(Guid id, ResolucionPeticion p) => unidad.Ejecutar(async () =>
+    {
+        Validar.Motivo(p.Motivo);
+        var motivo = p.Motivo.Trim();
+        var entrega = await db.Entregas.SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404);
+        if (entrega.Estado is not (EstadoEntrega.OBSERVADA or EstadoEntrega.DESPACHADA))
+            throw new ReglaException("RESOLUCION_NO_APLICA", "Solo se resuelve una entrega observada o un pedido ya despachado.");
+        if (entrega.Version != p.VersionActual)
+            throw new ReglaException("VERSION_CONFLICTO", "La entrega cambió; vuelve a revisarla.");
+        var pedido = await PedidoVigente(entrega.PedidoId);
+        switch (p.Tipo)
+        {
+            case TipoResolucion.ACEPTAR:
+                if (p.Importe is not null || p.CargoId is not null)
+                    throw new ReglaException("RESOLUCION_INVALIDA", "Aceptar tal cual no lleva importe ni cargo.", 400);
+                break;
+            case TipoResolucion.DESCONTAR:
+                if (p.CargoId is not null || p.Importe is null)
+                    throw new ReglaException("RESOLUCION_INVALIDA", "Indica el importe a descontar.", 400);
+                Validar.Dinero(p.Importe.Value);
+                var saldo = (await Saldos(pedidoId: pedido.Id)).Sum(x => x.Saldo);
+                if (p.Importe.Value > saldo)
+                    throw new ReglaException("DESCUENTO_MAYOR_AL_SALDO",
+                        $"El descuento (Bs {p.Importe.Value.ToString("N2", Bolivia)}) no puede superar el saldo del pedido (Bs {saldo.ToString("N2", Bolivia)}).", 400);
+                db.Cargos.Add(new Cargo
+                {
+                    PedidoId = pedido.Id,
+                    Tipo = TipoCargo.AJUSTE,
+                    Concepto = "Descuento acordado · pedido " + pedido.Codigo,
+                    AcuerdoServicio = motivo.Length > 300 ? motivo[..300] : motivo,
+                    Importe = -p.Importe.Value,
+                    Fecha = DateTime.UtcNow,
+                    PrestadoEn = DateTime.UtcNow
+                });
+                break;
+            case TipoResolucion.ANULAR_CARGO:
+                if (p.Importe is not null || p.CargoId is null)
+                    throw new ReglaException("RESOLUCION_INVALIDA", "Elige el cargo del producto que se anula.", 400);
+                var cargo = await db.Cargos.SingleOrDefaultAsync(x => x.Id == p.CargoId && x.PedidoId == pedido.Id && x.Tipo == TipoCargo.PRODUCTO && !x.Anulado)
+                    ?? throw new ReglaException("CARGO_INVALIDO", "El cargo no es un producto vigente de este pedido.", 400);
+                if (await db.AplicacionesPago.AnyAsync(x => x.CargoId == cargo.Id && db.Pagos.Any(pg => pg.Id == x.PagoId && !pg.Anulado)))
+                    throw new ReglaException("CARGO_CON_PAGOS", "El cargo tiene pagos o señas aplicados; anula esos pagos o descuenta un importe.");
+                cargo.Anulado = true;
+                cargo.MotivoAnulacion = "Resolución comercial: " + motivo;
+                break;
+            default:
+                throw new ReglaException("RESOLUCION_INVALIDA", "Tipo de resolución desconocido.", 400);
+        }
+        entrega.Estado = EstadoEntrega.ENTREGADA;
+        entrega.ResolucionComercial = p.Tipo + ": " + motivo;
+        entrega.ResueltaEn = DateTime.UtcNow;
+        entrega.ResueltaPorId = actor.Id;
+        entrega.Version++;
+        auditoria.Registrar("RESOLVER_ENTREGA " + p.Tipo + ": " + motivo, "Entrega", entrega.Id);
+        return true;
+    });
+
     public Task<Guid> Condicion(Guid id, CondicionPeticion p) => unidad.Ejecutar(async () =>
     {
         var pedido = await PedidoVigente(id);

@@ -741,6 +741,33 @@ public static class Sprints234
         Check(!(await Ok("GET", "recepciones/conflictos"))["elementos"]!.AsArray().Any(x => Id(x!) == conflictoId), "Ventas resuelve el conflicto con la versión leída de la API");
         Token(token);
         Check(await Error("RECEPCION_OBSERVADA", "GET", "entregas/" + entrega2 + "/constancia"), "Observada no emite constancia definitiva");
+        // H-04 · resolución comercial de la entrega observada de pedido2 (saldo 80,50).
+        var pedidoObservado = await Ok("GET", "pedidos/" + pedido2);
+        var versionObservada = pedidoObservado["versionEntrega"]!.GetValue<int>();
+        Check(pedidoObservado["estadoEntrega"]!.ToString() == "OBSERVADA" && Id(pedidoObservado) == pedido2
+            && (await Ok("GET", "pedidos?estadoEntrega=OBSERVADA&tamanoPagina=100"))["elementos"]!.AsArray().Any(x => Id(x!) == pedido2),
+            "H-04 · Ventas encuentra los pedidos con entrega observada");
+        object Resolucion(string tipo, decimal? importe = null, string? cargoId = null, int? version = null, string motivo = "Cliente acepta descuento por faltante")
+            => new { tipo, importe, cargoId, motivo, versionActual = version ?? versionObservada };
+        Token(reparto.Token);
+        Check((await Call("POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR"))).Estado == 403, "H-04 · El repartidor no resuelve entregas");
+        Token(ventas.Token);
+        Check(await Error("RESOLUCION_INVALIDA", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", importe: 5))
+            && await Error("DATOS_INVALIDOS", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", motivo: " "))
+            && await Error("VERSION_CONFLICTO", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", version: versionObservada - 1)),
+            "H-04 · La resolución exige motivo, datos coherentes y la versión vigente");
+        Check(await Error("DESCUENTO_MAYOR_AL_SALDO", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("DESCONTAR", importe: 1000)),
+            "H-04 · No se descuenta más que el saldo del pedido");
+        await Ok("POST", "entregas/" + entrega2 + "/resolucion", Resolucion("DESCONTAR", importe: 10.50m));
+        Check((await Ok("GET", "saldos?pedidoId=" + pedido2))["total"]!.GetValue<decimal>() == 70.00m, "H-04 · Descontar deja el saldo con lo acordado");
+        var resuelto = await Ok("GET", "pedidos/" + pedido2);
+        Check(resuelto["estadoEntrega"]!.ToString() == "ENTREGADA" && resuelto["resolucionComercial"]!.ToString().StartsWith("DESCONTAR: ") && resuelto["entregaResueltaEn"] is not null,
+            "H-04 · La entrega observada queda ENTREGADA con su resolución registrada");
+        Check(await Error("RESOLUCION_NO_APLICA", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", version: versionObservada + 1)),
+            "H-04 · Una entrega ya resuelta no se resuelve dos veces");
+        Token(token);
+        Check((await Ok("GET", "auditoria?modulo=Entrega&accion=RESOLVER_ENTREGA&tamanoPagina=100"))["elementos"]!.AsArray()
+            .Any(x => x!["entidadId"]!.ToString() == entrega2 && x["operacion"]!.ToString().Contains("DESCONTAR")), "H-04 · La resolución queda en la auditoría");
         Check((await Ok("GET", "saldos?pedidoId=" + pedido))["total"]!.GetValue<decimal>() == 60.25m, "Entrega confirmada mantiene deuda independiente");
         using (var pdf = await http.GetAsync("entregas/" + entrega + "/constancia"))
         {
@@ -875,6 +902,11 @@ public static class Sprints234
         await Ok("POST", "rutas/" + ruta + "/finalizar");
         Token(token);
         Check((await Ok("GET", "rutas"))["elementos"]!.AsArray().Single(x => Id(x!) == ruta)!["estado"]!.ToString() == "FINALIZADA", "El repartidor finaliza su ruta, con observación y sin liquidar deuda");
+        var cargoRuta = Id((await Ok("GET", "cargos?pedidoId=" + pedidoRuta))["elementos"]!.AsArray().First(x => x!["tipo"]!.ToString() == "PRODUCTO")!);
+        var versionRuta = (await Ok("GET", "pedidos/" + pedidoRuta))["versionEntrega"]!.GetValue<int>();
+        await Ok("POST", "entregas/" + entregaRuta + "/resolucion", new { tipo = "ANULAR_CARGO", cargoId = cargoRuta, motivo = "Producto devuelto; no se cobra", versionActual = versionRuta });
+        Check((await Ok("GET", "cargos?pedidoId=" + pedidoRuta))["elementos"]!.AsArray().Single(x => Id(x!) == cargoRuta)!["anulado"]!.GetValue<bool>()
+            && (await Ok("GET", "saldos?pedidoId=" + pedidoRuta))["total"]!.GetValue<decimal>() == 0, "H-04 · Anular el cargo del producto lo quita del saldo");
         await Ok("POST", "transportes/" + transporte + "/estado", new
         {
             activo = false

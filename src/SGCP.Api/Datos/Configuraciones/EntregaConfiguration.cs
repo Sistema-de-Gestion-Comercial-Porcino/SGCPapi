@@ -14,6 +14,8 @@ public class EntregaConfiguration : IEntityTypeConfiguration<Entrega>
         b.Property(x => x.Estado).HasConversion<string>().HasMaxLength(40);
         b.Property(x => x.Receptor).HasMaxLength(180);
         b.Property(x => x.ObservacionRecepcion).HasMaxLength(1000);
+        b.Property(x => x.ResolucionComercial).HasMaxLength(1100);
+        b.HasOne<Usuario>().WithMany().HasForeignKey(x => x.ResueltaPorId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Pedido>().WithMany().HasForeignKey(x => x.PedidoId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Ruta>().WithMany().HasForeignKey(x => x.RutaId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Usuario>().WithMany().HasForeignKey(x => x.ResponsableId).OnDelete(DeleteBehavior.Restrict);

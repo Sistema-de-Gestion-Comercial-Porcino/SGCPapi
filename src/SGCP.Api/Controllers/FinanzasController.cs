@@ -39,6 +39,13 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         await servicio.AnularCargo(id, p.Motivo);
         return NoContent();
     }
+    /// <summary>H-04 · Resolución comercial de una entrega observada o de un pedido despachado (Ventas y Finanzas).</summary>
+    [HttpPost("entregas/{id:guid}/resolucion"), Authorize(Policy = "cargos.administrar")]
+    public async Task<IActionResult> ResolverEntrega(Guid id, ResolucionPeticion p)
+    {
+        await servicio.ResolverEntrega(id, p);
+        return NoContent();
+    }
     [HttpGet("pedidos/{id:guid}/condiciones-pago"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Condiciones(Guid id) => Ok(await db.CondicionesPago.AsNoTracking()
         .Where(x => x.PedidoId == id).OrderByDescending(x => x.FechaAcuerdo).ToListAsync());

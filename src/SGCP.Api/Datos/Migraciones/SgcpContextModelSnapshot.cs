@@ -699,7 +699,18 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasMaxLength(180)
                         .HasColumnType("varchar(180)");
 
+                    b.Property<string>("ResolucionComercial")
+                        .IsRequired()
+                        .HasMaxLength(1100)
+                        .HasColumnType("varchar(1100)");
+
                     b.Property<Guid>("ResponsableId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime?>("ResueltaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ResueltaPorId")
                         .HasColumnType("char(36)");
 
                     b.Property<Guid?>("RutaId")
@@ -713,6 +724,8 @@ namespace SGCP.Api.Datos.Migraciones
 
                     b.HasIndex("PedidoId")
                         .IsUnique();
+
+                    b.HasIndex("ResueltaPorId");
 
                     b.HasIndex("RutaId");
 
@@ -2128,6 +2141,11 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasForeignKey("ResponsableId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("ResueltaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SGCP.Api.Dominio.Entidades.Ruta", null)
                         .WithMany()

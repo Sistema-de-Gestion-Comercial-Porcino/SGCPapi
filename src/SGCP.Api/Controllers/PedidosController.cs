@@ -28,6 +28,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     public async Task<IActionResult> Listar(string? busqueda,
             EstadoComercial? estadoComercial,
             Guid? clienteId,
+            EstadoEntrega? estadoEntrega,
             int pagina = 1,
             int tamanoPagina = 20)
     {
@@ -38,6 +39,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             q = q.Where(x => x.ClienteId == clienteId);
         if (estadoComercial is not null)
             q = q.Where(x => x.EstadoComercial == estadoComercial);
+        if (estadoEntrega is not null)
+            q = q.Where(x => db.Entregas.Any(e => e.PedidoId == x.Id && e.Estado == estadoEntrega));
         if (!string.IsNullOrWhiteSpace(busqueda))
             q = q.Where(x => x.Codigo.Contains(busqueda) || x.Cliente.Nombre.Contains(busqueda));
         return Ok(await q.OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Select(x => new
@@ -71,7 +74,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
         actor.VerCliente(p.ClienteId);
         var costos = actor.Tiene("costos.consultar") && !actor.Comprador;
-        var entrega = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == id).Select(e => new { e.Id, e.Estado }).FirstOrDefaultAsync();
+        var entrega = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == id)
+            .Select(e => new { e.Id, e.Estado, e.Version, e.ObservacionRecepcion, e.ResolucionComercial, e.ResueltaEn }).FirstOrDefaultAsync();
         return Ok(new
         {
             p.Id,
@@ -82,6 +86,11 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             p.EstadoPreparacion,
             EstadoEntrega = entrega?.Estado,
             EntregaId = entrega?.Id,
+            // H-04: lo necesario para resolver una entrega observada desde el pedido.
+            VersionEntrega = entrega?.Version,
+            ObservacionEntrega = entrega?.ObservacionRecepcion,
+            ResolucionComercial = entrega?.ResolucionComercial,
+            EntregaResueltaEn = entrega?.ResueltaEn,
             p.CondicionPago,
             p.ClienteId,
             Cliente = p.Cliente.Nombre,
