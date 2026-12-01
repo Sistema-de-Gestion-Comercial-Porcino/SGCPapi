@@ -568,6 +568,18 @@ public static class Sprints234
             modalidad = "CREDITO_ACORDADO",
             importeAutorizado = 50
         }), "Crédito sin vencimiento se rechaza");
+        Check(await Error("VENCIMIENTO_INVALIDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
+        {
+            modalidad = "CREDITO_ACORDADO",
+            importeAutorizado = 50,
+            vencimiento = DateTime.UtcNow.AddDays(-1)
+        }), "M-02 · Vencimiento pasado con mensaje de negocio");
+        Check(await Error("CREDITO_MAYOR_AL_SALDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
+        {
+            modalidad = "CREDITO_ACORDADO",
+            importeAutorizado = 2000,
+            vencimiento = DateTime.UtcNow.AddDays(10)
+        }), "H-06 · Crédito mayor que el saldo del pedido se rechaza");
         foreach (var ped in new[] { pedido, pedido2, pedidoAjeno })
             await Ok("POST", "pedidos/" + ped + "/condiciones-pago", new
             {
@@ -584,18 +596,6 @@ public static class Sprints234
         {
             loteId = lote1,
             temperatura = 3,
-        Check(await Error("VENCIMIENTO_INVALIDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
-        {
-            modalidad = "CREDITO_ACORDADO",
-            importeAutorizado = 50,
-            vencimiento = DateTime.UtcNow.AddDays(-1)
-        }), "M-02 · Vencimiento pasado con mensaje de negocio");
-        Check(await Error("CREDITO_MAYOR_AL_SALDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
-        {
-            modalidad = "CREDITO_ACORDADO",
-            importeAutorizado = 2000,
-            vencimiento = DateTime.UtcNow.AddDays(10)
-        }), "H-06 · Crédito mayor que el saldo del pedido se rechaza");
             evaluacion = "APTO",
             ubicacion = "Almacén",
             fecha = DateTime.UtcNow,
@@ -665,7 +665,9 @@ public static class Sprints234
         var recepcionConsultada = await Ok("GET", "recepciones/" + recepcion);
         Check(recepcionConsultada["recepcion"]!["pesoRecibido"]!.GetValue<decimal>() == 2.000m && recepcionConsultada["recepcion"]!["unidad"]!.ToString() == "kg", "Recepción conserva peso real y unidad");
         Check(!recepcionConsultada.ToJsonString().Contains("saldo", StringComparison.OrdinalIgnoreCase), "Repartidor consulta la evidencia sin saldo comercial");
-        Check((await http.GetAsync("entregas/" + entrega + "/constancia")).StatusCode == System.Net.HttpStatusCode.Forbidden, "Constancia con saldo se limita a comprador y cobranza");
+        using (var suya = await http.GetAsync("entregas/" + entrega + "/constancia"))
+            Check(suya.IsSuccessStatusCode && (await suya.Content.ReadAsByteArrayAsync()).AsSpan(0, 4).SequenceEqual("%PDF"u8), "H-14 · El repartidor abre la constancia de su propia entrega");
+        Check((await http.GetAsync("entregas/" + entregaAjena + "/constancia")).StatusCode == System.Net.HttpStatusCode.Forbidden, "H-14 · El repartidor no abre la constancia de una entrega ajena");
         var repetida = await Ok("POST", "recepciones/sincronizar", new
         {
             recepciones = new[] { captura }
@@ -684,6 +686,20 @@ public static class Sprints234
         Token(token);
         var entregas = (await Ok("GET", "entregas"))["elementos"]!.AsArray();
         Check(entregas.Single(x => Id(x!) == entrega)!["estado"]!.ToString() == "ENTREGADA", "Recepción conforme cambia estado a ENTREGADA");
+        Check((await Ok("GET", "pedidos/" + pedido))["estadoEntrega"]!.ToString() == "ENTREGADA"
+            && (await Ok("GET", "pedidos?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == pedido)!["estadoEntrega"]!.ToString() == "ENTREGADA",
+            "H-05 · El pedido muestra el estado de su entrega en el detalle y en el listado");
+        var repPedidos = await Ok("GET", "reportes/PEDIDOS");
+        var colEntregaPedido = repPedidos["columnas"]!.AsArray().ToList().FindIndex(c => c?.ToString() == "Entrega");
+        Check(colEntregaPedido >= 0 && repPedidos["filas"]!.AsArray().Any(f => f![colEntregaPedido]?.ToString() == "ENTREGADA"), "H-05 · El reporte de pedidos trae el estado de la entrega");
+        Check(await Error("PEDIDO_CON_ENTREGA", "POST", "entregas", new
+        {
+            pedidoId = pedido,
+            responsableId = reparto.Id,
+            rutaId = rutaSync,
+            modalidad = "DOMICILIO",
+            fechaPrevista = DateTime.UtcNow.AddDays(1)
+        }), "H-05 · Preparar otra entrega para un pedido entregado avisa que ya tiene entrega");
         Check(entregas.Single(x => Id(x!) == entrega2)!["estado"]!.ToString() == "DESPACHADA", "Conflicto no sobrescribe estado del servidor");
         Token(ventas.Token);
         var localResp = (await Ok("GET", "responsables-entrega?modalidad=RETIRO_LOCAL")).AsArray();
@@ -716,20 +732,6 @@ public static class Sprints234
         Token(token);
         Check(await Error("RECEPCION_OBSERVADA", "GET", "entregas/" + entrega2 + "/constancia"), "Observada no emite constancia definitiva");
         Check((await Ok("GET", "saldos?pedidoId=" + pedido))["total"]!.GetValue<decimal>() == 60.25m, "Entrega confirmada mantiene deuda independiente");
-        Check((await Ok("GET", "pedidos/" + pedido))["estadoEntrega"]!.ToString() == "ENTREGADA"
-            && (await Ok("GET", "pedidos?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == pedido)!["estadoEntrega"]!.ToString() == "ENTREGADA",
-            "H-05 · El pedido muestra el estado de su entrega en el detalle y en el listado");
-        var repPedidos = await Ok("GET", "reportes/PEDIDOS");
-        var colEntregaPedido = repPedidos["columnas"]!.AsArray().ToList().FindIndex(c => c?.ToString() == "Entrega");
-        Check(colEntregaPedido >= 0 && repPedidos["filas"]!.AsArray().Any(f => f![colEntregaPedido]?.ToString() == "ENTREGADA"), "H-05 · El reporte de pedidos trae el estado de la entrega");
-        Check(await Error("PEDIDO_CON_ENTREGA", "POST", "entregas", new
-        {
-            pedidoId = pedido,
-            responsableId = reparto.Id,
-            rutaId = rutaSync,
-            modalidad = "DOMICILIO",
-            fechaPrevista = DateTime.UtcNow.AddDays(1)
-        }), "H-05 · Preparar otra entrega para un pedido entregado avisa que ya tiene entrega");
         using (var pdf = await http.GetAsync("entregas/" + entrega + "/constancia"))
         {
             var bytes = await pdf.Content.ReadAsByteArrayAsync();
@@ -741,6 +743,12 @@ public static class Sprints234
                 await File.WriteAllBytesAsync(Path.Combine(carpeta, "Constancia.pdf"), bytes);
             }
         }
+        var administrador = await Cuenta("ADMINISTRADOR", "administrador.s234");
+        Token(administrador.Token);
+        using (var deAdmin = await http.GetAsync("entregas/" + entrega + "/constancia"))
+            Check(deAdmin.IsSuccessStatusCode, "H-14 · El ADMINISTRADOR abre la constancia de una entrega");
+        using (var deAdminPedido = await http.GetAsync("pedidos/" + pedido + "/constancia"))
+            Check(deAdminPedido.IsSuccessStatusCode, "H-14 · El ADMINISTRADOR abre la constancia por pedido");
         Token(ventas.Token);
         var reporteEntregas = await Ok("GET", "reportes/ENTREGAS?versionVista=2");
         var columnasEntregas = reporteEntregas["columnas"]!.AsArray().Select(x => x!.ToString()).ToList();
