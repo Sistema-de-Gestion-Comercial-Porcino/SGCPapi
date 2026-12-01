@@ -165,6 +165,17 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         Validar.Dinero(p.Importe);
         Validar.FechaReal(p.Fecha);
         var pedido = await PedidoVigente(p.PedidoId);
+        // H-07 (decisión del equipo): la seña no supera el saldo del pedido, descontadas las señas que aún esperan aplicarse.
+        var saldo = (await Saldos(pedidoId: pedido.Id)).Sum(x => x.Saldo);
+        var senasPendientes = await (from s in db.Senas
+                                     join pg in db.Pagos on s.PagoId equals pg.Id
+                                     where s.PedidoId == pedido.Id && s.ResueltaEn == null && !pg.Anulado
+                                         && !db.AplicacionesPago.Any(a => a.SenaId == s.Id)
+                                     select pg.Importe).ToListAsync();
+        var disponible = saldo - senasPendientes.Sum();
+        if (p.Importe > disponible)
+            throw new ReglaException("SENA_MAYOR_AL_SALDO",
+                $"La seña (Bs {p.Importe.ToString("N2", Bolivia)}) no puede superar el saldo del pedido sin señas pendientes (Bs {Math.Max(disponible, 0).ToString("N2", Bolivia)}).", 400);
         var pago = new Pago
         {
             ClienteId = pedido.ClienteId,

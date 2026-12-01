@@ -486,6 +486,22 @@ public static class Sprints234
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
         }));
+        Check(await Error("SENA_MAYOR_AL_SALDO", "POST", "senas", new
+        {
+            pedidoId = pedido,
+            referenciaUnica = "SENA-EXCESO",
+            importe = 5000,
+            fecha = DateTime.UtcNow,
+            medio = "Efectivo"
+        }), "H-07 · Seña mayor que el saldo del pedido se rechaza");
+        Check(await Error("SENA_MAYOR_AL_SALDO", "POST", "senas", new
+        {
+            pedidoId = pedido,
+            referenciaUnica = "SENA-EXCESO2",
+            importe = 80.50m,
+            fecha = DateTime.UtcNow,
+            medio = "Efectivo"
+        }), "H-07 · Las señas pendientes de aplicar cuentan contra el saldo");
         await Ok("POST", "senas/" + sena + "/aplicar", new
         {
             cargoId = Id(cargo)
