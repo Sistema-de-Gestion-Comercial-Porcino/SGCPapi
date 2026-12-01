@@ -57,7 +57,10 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
             x.VigenteHasta,
             PendienteRevision = x.VigenteHasta == null,
             x.ClienteId,
-            Cliente = x.Cliente.Nombre
+            Cliente = x.Cliente.Nombre,
+            // M-10: una versión nueva tiene su propio código; se informa de qué cotización es versión.
+            x.CotizacionOrigenId,
+            OrigenCodigo = db.Cotizaciones.Where(o => o.Id == x.CotizacionOrigenId).Select(o => o.Codigo).FirstOrDefault()
         }).Paginar(pagina, tamanoPagina));
     }
     /// <summary>Consulta la cotización, sus productos, el total y sus referencias de versión y pedido.</summary>

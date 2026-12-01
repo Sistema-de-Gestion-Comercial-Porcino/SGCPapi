@@ -189,6 +189,9 @@ try
         vigenteHasta = DateTime.UtcNow.AddHours(3)
     }));
     Comprobar((await Exito("GET", $"cotizaciones/{nueva}"))["version"]!.GetValue<int>() == 2, "Nueva versión conserva vínculo e historial");
+    var codigoOrigen = (await Exito("GET", $"cotizaciones/{cot}"))["codigo"]!.ToString();
+    var filaNueva = (await Exito("GET", "cotizaciones?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["id"]!.ToString() == nueva)!;
+    Comprobar(filaNueva["origenCodigo"]!.ToString() == codigoOrigen && filaNueva["cotizacionOrigenId"]!.ToString() == cot, "M-10 · El listado dice de qué cotización es versión");
     await Exito("POST", $"cotizaciones/{nueva}/presentar");
     await Exito("POST", $"cotizaciones/{nueva}/aceptar");
     await Exito("POST", $"productos/{pid}/precios", new
