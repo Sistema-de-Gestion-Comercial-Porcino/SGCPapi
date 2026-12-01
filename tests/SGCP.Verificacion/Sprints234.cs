@@ -928,6 +928,10 @@ public static class Sprints234
         {
             motivo = "Cancelación acordada con resolución de seña registrada"
         });
+        var senaResuelta = (await Ok("GET", "senas?pedidoId=" + pedidoCancelacion))["elementos"]!.AsArray().Single(x => Id(x!) == senaCancelacion)!;
+        Check(senaResuelta["estado"]!.ToString() == "RESUELTA"
+            && (await Ok("GET", "pagos?clienteId=" + cliente + "&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == senaResuelta["pagoId"]!.ToString())!["estadoSena"]!.ToString() == "RESUELTA",
+            "H-09 · Una seña con acuerdo de resolución tiene el mismo estado en Señas y en Cobranza");
         Check(saldoAntes > 0 && (await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() == 0, "H-02 · Cancelar el pedido anula sus cargos: deja de sumar al saldo");
         Check((await Ok("GET", "cargos?pedidoId=" + pedidoCancelacion))["elementos"]!.AsArray().All(x => x!["anulado"]!.GetValue<bool>()
             && x["motivoAnulacion"]!.ToString().StartsWith("Pedido cancelado")), "H-02 · Los cargos del pedido cancelado quedan anulados con el motivo");

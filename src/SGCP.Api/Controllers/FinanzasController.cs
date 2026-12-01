@@ -47,7 +47,15 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     [HttpGet("pagos"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Pagos(Guid? clienteId, int pagina = 1, int tamanoPagina = 20) =>
         Ok(await db.Pagos.AsNoTracking().Where(x => clienteId == null || x.ClienteId == clienteId)
-            .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+            .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id, x.ClienteId, x.ReferenciaUnica, x.Importe, x.Fecha, x.Medio, x.Tipo, x.ResponsableId, x.Anulado, x.MotivoAnulacion,
+                // H-09: una seña muestra en Cobranza el mismo estado que en su pantalla (RESUELTA, APLICADA o REGISTRADA, en ese orden).
+                EstadoSena = x.Tipo != TipoPago.SENA ? null
+                    : db.Senas.Any(s => s.PagoId == x.Id && s.ResueltaEn != null) ? "RESUELTA"
+                    : db.Senas.Any(s => s.PagoId == x.Id && db.AplicacionesPago.Any(a => a.SenaId == s.Id)) ? "APLICADA" : "REGISTRADA"
+            }).Paginar(pagina, tamanoPagina));
     [HttpPost("pagos"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Pago(PagoPeticion p) => StatusCode(201, new { Id = await servicio.Pago(p) });
     [HttpPost("pagos/{id:guid}/anular"), Authorize(Policy = "pagos.administrar")]
