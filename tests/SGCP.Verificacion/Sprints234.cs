@@ -860,7 +860,9 @@ public static class Sprints234
         {
             motivo = "Cancelación acordada con resolución de seña registrada"
         });
-        Check((await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() == saldoAntes, "Acuerdo y cancelación no inventan devolución ni cobro");
+        Check(saldoAntes > 0 && (await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() == 0, "H-02 · Cancelar el pedido anula sus cargos: deja de sumar al saldo");
+        Check((await Ok("GET", "cargos?pedidoId=" + pedidoCancelacion))["elementos"]!.AsArray().All(x => x!["anulado"]!.GetValue<bool>()
+            && x["motivoAnulacion"]!.ToString().StartsWith("Pedido cancelado")), "H-02 · Los cargos del pedido cancelado quedan anulados con el motivo");
         Check((await Ok("GET", "entregas"))["elementos"]!.AsArray().Single(x => Id(x!) == entregaCancelacion)!["estado"]!.ToString() == "CANCELADA", "Cancelar pedido antes del despacho cancela su entrega preparada");
         Check((await Ok("GET", "reportes/PRODUCCION?clasificacionId=" + datosLomo["clasificacionProductoId"]!.ToString()))["filas"]!.AsArray().Count == 1, "Reporte filtra por tipo de corte o derivado");
         await using (var scope = app.Services.CreateAsyncScope())

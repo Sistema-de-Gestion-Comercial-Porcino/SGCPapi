@@ -87,6 +87,17 @@ public class ServicioConfirmarPedido(SgcpContext db,
             entrega.Version++;
             entrega.ObservacionRecepcion = motivo.Trim();
         }
+        // H-02: un pedido cancelado antes del despacho deja de cobrarse. Sus cargos (producto y servicio) quedan anulados
+        // con el motivo; el historial se conserva. Las señas ya exigen su acuerdo arriba; un pago aplicado exige anularlo antes.
+        var cargos = await db.Cargos.Where(c => c.PedidoId == id && !c.Anulado).ToListAsync();
+        var cargoIds = cargos.Select(c => c.Id).ToArray();
+        if (await db.AplicacionesPago.AnyAsync(a => cargoIds.Contains(a.CargoId) && a.SenaId == null && db.Pagos.Any(p => p.Id == a.PagoId && !p.Anulado)))
+            throw new ReglaException("PEDIDO_CON_PAGOS", "El pedido tiene pagos aplicados a sus cargos; anula esos pagos antes de cancelar.");
+        foreach (var cargo in cargos)
+        {
+            cargo.Anulado = true;
+            cargo.MotivoAnulacion = "Pedido cancelado: " + motivo.Trim();
+        }
         x.EstadoComercial = EstadoComercial.CANCELADO;
         x.MotivoCancelacion = motivo.Trim();
         foreach (var d in x.Detalles)
