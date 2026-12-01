@@ -48,6 +48,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             x.FechaComprometida,
             x.EstadoComercial,
             x.EstadoPreparacion,
+            // H-05: estado de la entrega del pedido (PREPARADA, DESPACHADA, ENTREGADA, OBSERVADA, CANCELADA) o null si no tiene.
+            EstadoEntrega = db.Entregas.Where(e => e.PedidoId == x.Id).Select(e => (EstadoEntrega?)e.Estado).FirstOrDefault(),
             x.ClienteId,
             Cliente = x.Cliente.Nombre
         }).Paginar(pagina, tamanoPagina));
@@ -69,6 +71,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
         actor.VerCliente(p.ClienteId);
         var costos = actor.Tiene("costos.consultar") && !actor.Comprador;
+        var entrega = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == id).Select(e => new { e.Id, e.Estado }).FirstOrDefaultAsync();
         return Ok(new
         {
             p.Id,
@@ -77,6 +80,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             p.FechaComprometida,
             p.EstadoComercial,
             p.EstadoPreparacion,
+            EstadoEntrega = entrega?.Estado,
+            EntregaId = entrega?.Id,
             p.CondicionPago,
             p.ClienteId,
             Cliente = p.Cliente.Nombre,

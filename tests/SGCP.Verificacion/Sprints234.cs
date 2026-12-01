@@ -686,6 +686,20 @@ public static class Sprints234
         Token(token);
         Check(await Error("RECEPCION_OBSERVADA", "GET", "entregas/" + entrega2 + "/constancia"), "Observada no emite constancia definitiva");
         Check((await Ok("GET", "saldos?pedidoId=" + pedido))["total"]!.GetValue<decimal>() == 60.25m, "Entrega confirmada mantiene deuda independiente");
+        Check((await Ok("GET", "pedidos/" + pedido))["estadoEntrega"]!.ToString() == "ENTREGADA"
+            && (await Ok("GET", "pedidos?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == pedido)!["estadoEntrega"]!.ToString() == "ENTREGADA",
+            "H-05 · El pedido muestra el estado de su entrega en el detalle y en el listado");
+        var repPedidos = await Ok("GET", "reportes/PEDIDOS");
+        var colEntregaPedido = repPedidos["columnas"]!.AsArray().ToList().FindIndex(c => c?.ToString() == "Entrega");
+        Check(colEntregaPedido >= 0 && repPedidos["filas"]!.AsArray().Any(f => f![colEntregaPedido]?.ToString() == "ENTREGADA"), "H-05 · El reporte de pedidos trae el estado de la entrega");
+        Check(await Error("PEDIDO_CON_ENTREGA", "POST", "entregas", new
+        {
+            pedidoId = pedido,
+            responsableId = reparto.Id,
+            rutaId = rutaSync,
+            modalidad = "DOMICILIO",
+            fechaPrevista = DateTime.UtcNow.AddDays(1)
+        }), "H-05 · Preparar otra entrega para un pedido entregado avisa que ya tiene entrega");
         using (var pdf = await http.GetAsync("entregas/" + entrega + "/constancia"))
         {
             var bytes = await pdf.Content.ReadAsByteArrayAsync();

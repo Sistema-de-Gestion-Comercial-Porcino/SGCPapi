@@ -83,6 +83,10 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
         if (pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
             throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.");
+        // H-05: un pedido tiene una sola entrega; antes se caía en el mensaje de reservas, que confundía.
+        var existente = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == pedido.Id).Select(e => (EstadoEntrega?)e.Estado).FirstOrDefaultAsync();
+        if (existente is not null)
+            throw new ReglaException("PEDIDO_CON_ENTREGA", "El pedido ya tiene su entrega (" + existente.ToString()!.ToLowerInvariant() + "); no se prepara otra.");
         if (p.Modalidad != ModalidadEntrega.RETIRO_LOCAL && !actor.Tiene("entregas.administrar"))
             throw new ReglaException("SIN_PERMISO", "Ventas prepara solo retiros en el local; la entrega a domicilio la prepara Administración o Reparto.", 403);
         await Responsable(p.ResponsableId, p.Modalidad);
