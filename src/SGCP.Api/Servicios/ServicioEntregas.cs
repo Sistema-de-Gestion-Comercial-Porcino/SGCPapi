@@ -209,8 +209,13 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                 throw new ReglaException("UNIDAD_PESO_INVALIDA", "El peso de recepción se registra en kg o g.", 400);
             if (!p.Conforme)
                 Validar.Motivo(p.Observacion);
+            // H-03: «conforme» significa sin observaciones; una observación obliga a registrarla como observada.
+            else if (!string.IsNullOrWhiteSpace(p.Observacion))
+                throw new ReglaException("RECEPCION_CONTRADICTORIA", "Una recepción conforme no lleva observaciones. Si hay algo que observar, desmarca «conforme».", 400);
             var entrega = await Obtener(p.EntregaId);
             VerAsignacion(entrega, estricto: true);
+            if (p.Conforme)
+                await PesoIgualAlDespachado(entrega.PedidoId, p.PesoRecibido, p.Unidad);
             var conflicto = entrega.Version != p.VersionBase || entrega.Estado != EstadoEntrega.DESPACHADA;
             var r = new Recepcion
             {
@@ -266,6 +271,26 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         }
         return resultados;
     });
+
+    /// <summary>H-03 (decisión del equipo): un peso recibido distinto del despachado impide la conformidad; la recepción se
+    /// registra como observada y se resuelve después (H-04). Solo se compara cuando todo el pedido se vende por peso (kg o g).</summary>
+    private async Task PesoIgualAlDespachado(Guid pedidoId, decimal pesoRecibido, string unidad)
+    {
+        static decimal Kilos(decimal cantidad, string unidad) => unidad == "g" ? cantidad / 1000m : cantidad;
+        var detalles = await db.DetallesPedido.AsNoTracking().Where(x => x.PedidoId == pedidoId)
+            .Select(x => new { x.CantidadConfirmada, x.Unidad }).ToListAsync();
+        if (detalles.Count == 0 || detalles.Any(x => x.Unidad is not "kg" and not "g"))
+            return;
+        var despachado = detalles.Sum(x => Kilos(x.CantidadConfirmada, x.Unidad));
+        var recibido = Kilos(pesoRecibido, unidad);
+        if (Math.Abs(despachado - recibido) > 0.0005m)
+        {
+            var bo = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
+            throw new ReglaException("PESO_DISTINTO",
+                $"El peso recibido ({recibido.ToString("0.000", bo)} kg) no coincide con el despachado ({despachado.ToString("0.000", bo)} kg). " +
+                "Registra la recepción como observada y anota la diferencia.", 400);
+        }
+    }
 
     private async Task Aplicar(Entrega entrega, Recepcion recepcion)
     {

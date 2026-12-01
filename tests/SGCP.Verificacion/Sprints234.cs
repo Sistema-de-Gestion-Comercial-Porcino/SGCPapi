@@ -593,7 +593,7 @@ public static class Sprints234
             versionBase = version,
             autorId = reparto.Id,
             fechaReal = DateTime.UtcNow,
-            pesoRecibido = 1.950m,
+            pesoRecibido = conforme ? 2.000m : 1.950m,
             unidad = "kg",
             conforme,
             receptor = "Cliente receptor",
@@ -601,6 +601,16 @@ public static class Sprints234
             evidencias = new[] { new { tipo = "image/png", contenidoBase64 = png } }
         };
         var captura = Captura(entrega, 2);
+        Check(await Error("RECEPCION_CONTRADICTORIA", "POST", "recepciones/sincronizar", new
+        {
+            recepciones = new[] { new { claveUnica = Guid.NewGuid(), entregaId = entrega, versionBase = 2, autorId = reparto.Id, fechaReal = DateTime.UtcNow,
+                pesoRecibido = 2.000m, unidad = "kg", conforme = true, receptor = "Cliente", observacion = "Faltan 0,4 kg", evidencias = new[] { new { tipo = "image/png", contenidoBase64 = png } } } }
+        }), "H-03 · La API rechaza una recepción conforme con observación");
+        Check(await Error("PESO_DISTINTO", "POST", "recepciones/sincronizar", new
+        {
+            recepciones = new[] { new { claveUnica = Guid.NewGuid(), entregaId = entrega, versionBase = 2, autorId = reparto.Id, fechaReal = DateTime.UtcNow,
+                pesoRecibido = 1.950m, unidad = "kg", conforme = true, receptor = "Cliente", observacion = "", evidencias = new[] { new { tipo = "image/png", contenidoBase64 = png } } } }
+        }), "H-03 · Un peso recibido distinto del despachado impide la conformidad");
         Check(await Error("SIN_PERMISO", "POST", "recepciones/sincronizar", new
         {
             recepciones = new[] { captura, Captura(entregaAjena, 2) }
@@ -623,7 +633,7 @@ public static class Sprints234
         });
         var recepcion = sincronizada["resultados"]![0]!["recepcionId"]!.ToString();
         var recepcionConsultada = await Ok("GET", "recepciones/" + recepcion);
-        Check(recepcionConsultada["recepcion"]!["pesoRecibido"]!.GetValue<decimal>() == 1.950m && recepcionConsultada["recepcion"]!["unidad"]!.ToString() == "kg", "Recepción conserva peso real y unidad");
+        Check(recepcionConsultada["recepcion"]!["pesoRecibido"]!.GetValue<decimal>() == 2.000m && recepcionConsultada["recepcion"]!["unidad"]!.ToString() == "kg", "Recepción conserva peso real y unidad");
         Check(!recepcionConsultada.ToJsonString().Contains("saldo", StringComparison.OrdinalIgnoreCase), "Repartidor consulta la evidencia sin saldo comercial");
         Check((await http.GetAsync("entregas/" + entrega + "/constancia")).StatusCode == System.Net.HttpStatusCode.Forbidden, "Constancia con saldo se limita a comprador y cobranza");
         var repetida = await Ok("POST", "recepciones/sincronizar", new
