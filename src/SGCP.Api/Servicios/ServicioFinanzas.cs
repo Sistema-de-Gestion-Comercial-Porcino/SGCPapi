@@ -15,6 +15,7 @@ public record SaldoCargo(Guid CargoId, Guid PedidoId, Guid ClienteId, TipoCargo 
 public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
     ServicioAuditoria auditoria, SelectorCondicion estrategias)
 {
+    private static readonly System.Globalization.CultureInfo Bolivia = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
     public async Task<List<SaldoCargo>> Saldos(Guid? clienteId = null, Guid? pedidoId = null)
     {
         if (actor.Comprador)
@@ -86,7 +87,14 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             Validar.Dinero(p.ImporteAutorizado);
             if (p.Vencimiento is null)
                 throw new ReglaException("VENCIMIENTO_REQUERIDO", "Acuerda el vencimiento, sin plazo por defecto.", 400);
-            Validar.Previstas(DateTime.UtcNow, p.Vencimiento.Value);
+            // M-02: mensaje de negocio en lugar del técnico de Validar.Previstas.
+            if (p.Vencimiento.Value.Kind != DateTimeKind.Utc || p.Vencimiento.Value <= DateTime.UtcNow)
+                throw new ReglaException("VENCIMIENTO_INVALIDO", "El vencimiento tiene que ser posterior a hoy.", 400);
+            // H-06: el crédito autorizado no supera lo que el pedido debe.
+            var saldo = (await Saldos(pedidoId: id)).Sum(x => x.Saldo);
+            if (p.ImporteAutorizado > saldo)
+                throw new ReglaException("CREDITO_MAYOR_AL_SALDO",
+                    $"El crédito autorizado (Bs {p.ImporteAutorizado.ToString("N2", Bolivia)}) no puede superar el saldo del pedido (Bs {saldo.ToString("N2", Bolivia)}).", 400);
         }
         else if (p.ImporteAutorizado != 0 || p.Vencimiento is not null)
             throw new ReglaException("CONDICION_INVALIDA", "Contado no lleva importe de crédito ni vencimiento.", 400);

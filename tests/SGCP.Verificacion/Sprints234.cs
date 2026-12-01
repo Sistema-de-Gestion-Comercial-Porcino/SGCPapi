@@ -550,13 +550,13 @@ public static class Sprints234
         Check(await Error("VENCIMIENTO_REQUERIDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
-            importeAutorizado = 100
+            importeAutorizado = 50
         }), "Crédito sin vencimiento se rechaza");
         foreach (var ped in new[] { pedido, pedido2, pedidoAjeno })
             await Ok("POST", "pedidos/" + ped + "/condiciones-pago", new
             {
                 modalidad = "CREDITO_ACORDADO",
-                importeAutorizado = 100,
+                importeAutorizado = (await Ok("GET", "saldos?pedidoId=" + ped))["total"]!.GetValue<decimal>(),
                 vencimiento = DateTime.UtcNow.AddDays(10)
             });
         foreach (var e in new[] { entrega, entrega2, entregaAjena })
@@ -568,6 +568,18 @@ public static class Sprints234
         {
             loteId = lote1,
             temperatura = 3,
+        Check(await Error("VENCIMIENTO_INVALIDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
+        {
+            modalidad = "CREDITO_ACORDADO",
+            importeAutorizado = 50,
+            vencimiento = DateTime.UtcNow.AddDays(-1)
+        }), "M-02 · Vencimiento pasado con mensaje de negocio");
+        Check(await Error("CREDITO_MAYOR_AL_SALDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
+        {
+            modalidad = "CREDITO_ACORDADO",
+            importeAutorizado = 2000,
+            vencimiento = DateTime.UtcNow.AddDays(10)
+        }), "H-06 · Crédito mayor que el saldo del pedido se rechaza");
             evaluacion = "APTO",
             ubicacion = "Almacén",
             fecha = DateTime.UtcNow,
@@ -797,7 +809,7 @@ public static class Sprints234
         await Ok("POST", "pedidos/" + pedidoRuta + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
-            importeAutorizado = 100,
+            importeAutorizado = (await Ok("GET", "saldos?pedidoId=" + pedidoRuta))["total"]!.GetValue<decimal>(),
             vencimiento = DateTime.UtcNow.AddDays(10)
         });
         var entregaRuta = Id(await Ok("POST", "entregas", new
@@ -930,7 +942,7 @@ public static class Sprints234
         await Ok("POST", "pedidos/" + pedidoCobro + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
-            importeAutorizado = 100,
+            importeAutorizado = (await Ok("GET", "saldos?pedidoId=" + pedidoCobro))["total"]!.GetValue<decimal>(),
             vencimiento = DateTime.UtcNow.AddDays(15)
         });
         var condicionCredito = Id((await Ok("GET", "pedidos/" + pedidoCobro + "/condiciones-pago")).AsArray()[0]!);
