@@ -465,6 +465,7 @@ public static class Sprints234
         }), "No se anula entrada reservada");
         var cargo = (await Ok("GET", "cargos?pedidoId=" + pedido))["elementos"]![0]!;
         Check(cargo["importe"]!.GetValue<decimal>() == 80.50m, "Cargo de producto conserva el precio acordado con centavos");
+        Check(cargo["concepto"]!.ToString().StartsWith(productos.Single(x => Id(x!) == costilla)!["nombre"]!.ToString() + " · pedido "), "M-06 · El cargo nombra el producto");
         Check(await Error("FECHA_INVALIDA", "POST", "cargos", new
         {
             pedidoId = pedido,
@@ -513,16 +514,16 @@ public static class Sprints234
         {
             cargoId = Id(cargo)
         }), "Seña se aplica una sola vez");
-        await Ok("POST", "pagos", new
-        {
-            clienteId = cliente,
-            referenciaUnica = "PAGO234",
         var referenciaRepetida = await Call("POST", "senas", new { pedidoId = pedido, referenciaUnica = "SENA234", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo" });
         Check(referenciaRepetida.Json?["codigo"]?.ToString() == "REGISTRO_DUPLICADO" && referenciaRepetida.Json?["mensaje"]?.ToString()?.Contains("referencia") == true,
             "M-04 · Una referencia de seña repetida dice que la referencia está repetida");
         var senaListada = (await Ok("GET", "senas?pedidoId=" + pedido))["elementos"]!.AsArray().Single(x => Id(x!) == sena)!;
         Check(senaListada["estado"]!.ToString() == "APLICADA" && senaListada["aplicadaA"]!.ToString() == cargo["concepto"]!.ToString(),
             "H-08 · La lista de señas dice que la seña ya se aplicó y a qué cargo");
+        await Ok("POST", "pagos", new
+        {
+            clienteId = cliente,
+            referenciaUnica = "PAGO234",
             importe = 10.25m,
             fecha = DateTime.UtcNow,
             medio = "Transferencia",
@@ -927,14 +928,14 @@ public static class Sprints234
         {
             motivo = "Se acuerda revisar la devolución presencialmente; aún no ejecutada"
         });
-        await Ok("POST", "pedidos/" + pedidoCancelacion + "/cancelar", new
-        {
-            motivo = "Cancelación acordada con resolución de seña registrada"
-        });
         var senaResuelta = (await Ok("GET", "senas?pedidoId=" + pedidoCancelacion))["elementos"]!.AsArray().Single(x => Id(x!) == senaCancelacion)!;
         Check(senaResuelta["estado"]!.ToString() == "RESUELTA"
             && (await Ok("GET", "pagos?clienteId=" + cliente + "&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == senaResuelta["pagoId"]!.ToString())!["estadoSena"]!.ToString() == "RESUELTA",
             "H-09 · Una seña con acuerdo de resolución tiene el mismo estado en Señas y en Cobranza");
+        await Ok("POST", "pedidos/" + pedidoCancelacion + "/cancelar", new
+        {
+            motivo = "Cancelación acordada con resolución de seña registrada"
+        });
         Check(saldoAntes > 0 && (await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() == 0, "H-02 · Cancelar el pedido anula sus cargos: deja de sumar al saldo");
         Check((await Ok("GET", "cargos?pedidoId=" + pedidoCancelacion))["elementos"]!.AsArray().All(x => x!["anulado"]!.GetValue<bool>()
             && x["motivoAnulacion"]!.ToString().StartsWith("Pedido cancelado")), "H-02 · Los cargos del pedido cancelado quedan anulados con el motivo");

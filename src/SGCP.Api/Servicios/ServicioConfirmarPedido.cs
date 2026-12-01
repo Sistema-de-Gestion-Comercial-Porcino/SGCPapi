@@ -53,7 +53,8 @@ public class ServicioConfirmarPedido(SgcpContext db,
                 PedidoId = pedido.Id,
                 DetallePedidoId = detalle.Id,
                 Tipo = TipoCargo.PRODUCTO,
-                Concepto = "Producto del pedido " + pedido.Codigo,
+                // M-06: el nombre del producto distingue un cargo de otro al aplicar señas y pagos.
+                Concepto = c.Detalles.First(d => d.ProductoId == detalle.ProductoId).Producto.Nombre + " · pedido " + pedido.Codigo,
                 Importe = Consultas.Dinero(acumulado) - previo,
                 Fecha = DateTime.UtcNow
             });
