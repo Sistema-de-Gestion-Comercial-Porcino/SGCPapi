@@ -30,6 +30,7 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
     public async Task<IActionResult> Listar(string? busqueda,
             EstadoCotizacion? estado,
             Guid? clienteId,
+            bool? pendienteRevision,
             int pagina = 1,
             int tamanoPagina = 20)
     {
@@ -41,6 +42,9 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
             q = q.Where(x => x.ClienteId == clienteId);
         if (estado is not null)
             q = q.Where(x => x.Estado == estado);
+        // H-11: solicitudes del portal que Ventas todavía no preparó (sin vigencia ni importes).
+        if (pendienteRevision is not null)
+            q = q.Where(x => (x.VigenteHasta == null) == pendienteRevision);
         if (!string.IsNullOrWhiteSpace(busqueda))
             q = q.Where(x => x.Codigo.Contains(busqueda) || x.Cliente.Nombre.Contains(busqueda));
         return Ok(await q.OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Select(x => new
