@@ -52,7 +52,7 @@ public class ConstanciasController(SgcpContext db, ActorActual actor, Exportador
     [HttpGet("pedidos/{pedidoId:guid}/constancia")]
     public async Task<IActionResult> ConstanciaPorPedido(Guid pedidoId)
     {
-        if (!actor.Comprador && !actor.Tiene("saldos.consultar"))
+        if (!actor.Comprador && !actor.Tiene("saldos.consultar") && !actor.Principal.IsInRole("ADMINISTRADOR"))
             throw new ReglaException("SIN_PERMISO", "No tienes acceso a esta constancia.", 403);
         var clienteId = await db.Pedidos.AsNoTracking().Where(x => x.Id == pedidoId).Select(x => (Guid?)x.ClienteId).SingleOrDefaultAsync()
             ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
@@ -70,7 +70,8 @@ public class ConstanciasController(SgcpContext db, ActorActual actor, Exportador
         var pedido = await db.Pedidos.AsNoTracking().Include(x => x.Cliente).SingleAsync(x => x.Id == entrega.PedidoId);
         if (actor.Comprador)
             actor.VerCliente(pedido.ClienteId);
-        else if (!actor.Tiene("saldos.consultar"))
+        // H-14 (decisión del equipo): además de Ventas/Finanzas, la abren el ADMINISTRADOR y el repartidor responsable de esa entrega.
+        else if (!actor.Tiene("saldos.consultar") && !actor.Principal.IsInRole("ADMINISTRADOR") && entrega.ResponsableId != actor.Id)
             throw new ReglaException("SIN_PERMISO", "No tienes acceso a esta constancia.", 403);
         var recepcion = await db.Recepciones.AsNoTracking().SingleOrDefaultAsync(x => x.EntregaId == id && x.Estado == EstadoRecepcion.CONFIRMADA);
         if (recepcion is null)
@@ -81,12 +82,15 @@ public class ConstanciasController(SgcpContext db, ActorActual actor, Exportador
         var tabla = new TablaReporte("Constancia de entrega", ["Dato", "Valor"],
         [
             ["Pedido", pedido.Codigo], ["Cliente", pedido.Cliente.Nombre],
-            ["Receptor", recepcion.Receptor], ["Fecha real UTC", recepcion.FechaReal],
-            ["Fecha de sincronización UTC", recepcion.FechaSincronizacion], ["Resultado", "Conforme"],
+            ["Receptor", recepcion.Receptor], ["Fecha real (hora de Bolivia)", recepcion.FechaReal],
+            ["Fecha de sincronización (hora de Bolivia)", recepcion.FechaSincronizacion], ["Resultado", "Conforme"],
             ["Peso recibido", recepcion.PesoRecibido.ToString("0.000", System.Globalization.CultureInfo.GetCultureInfo("es-BO")) + " " + recepcion.Unidad],
-            ["Saldo pendiente al confirmar (Bs)", recepcion.SaldoPendienteAlConfirmar?.ToString("0.00", System.Globalization.CultureInfo.GetCultureInfo("es-BO")) ?? "Sin dato histórico"],
             ["Observación", recepcion.Observacion]
         ]);
+        // H-14: el repartidor y el ADMINISTRADOR no ven datos de cobranza; su constancia va sin el saldo.
+        if (actor.Comprador || actor.Tiene("saldos.consultar"))
+            tabla.Filas.Insert(tabla.Filas.Count - 1, ["Saldo pendiente al confirmar (Bs)",
+                recepcion.SaldoPendienteAlConfirmar?.ToString("0.00", System.Globalization.CultureInfo.GetCultureInfo("es-BO")) ?? "Sin dato histórico"]);
         foreach (var evidencia in evidencias)
             tabla.Filas.Add(["Evidencia SHA-256", evidencia.Sha256]);
         Response.Headers["Cache-Control"] = "no-store";

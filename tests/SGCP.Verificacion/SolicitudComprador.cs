@@ -76,6 +76,10 @@ public static class SolicitudComprador
             "Sin oferta: vigencia e importes pendientes, incluso para producto sin precio");
         Check(propia["detalles"]![0]!["unidad"]!.ToString() == "kg" && propia["pedidoId"] is null, "Unidad procede del catálogo y no se crea pedido");
         Check((await Ok("GET", "cotizaciones"))["elementos"]!.AsArray().Any(x => Id(x!) == id), "Comprador encuentra su solicitud en el listado");
+        Check((await Ok("GET", "cotizaciones?pendienteRevision=true&tamanoPagina=100"))["elementos"]!.AsArray().All(x => x!["pendienteRevision"]!.GetValue<bool>())
+            && (await Ok("GET", "cotizaciones?pendienteRevision=true&tamanoPagina=100"))["elementos"]!.AsArray().Any(x => Id(x!) == id)
+            && !(await Ok("GET", "cotizaciones?pendienteRevision=false&tamanoPagina=100"))["elementos"]!.AsArray().Any(x => Id(x!) == id),
+            "H-11 · El listado filtra las solicitudes pendientes de revisión");
         Check((await Call("POST", $"cotizaciones/{id}/aceptar")).Estado == 409, "Solicitud no revisada no puede aceptarse");
         Check((await Call("PUT", $"cotizaciones/{id}/solicitud", Solicitud(producto, 2.25m))).Estado == 200, "Comprador modifica las cantidades propias pendientes");
         Token(segundo["token"]!.ToString());

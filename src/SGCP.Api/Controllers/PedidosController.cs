@@ -19,6 +19,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     /// <param name="busqueda">Código de pedido o nombre del cliente.</param>
     /// <param name="estadoComercial">Estado comercial del pedido.</param>
     /// <param name="clienteId">Identificador del cliente.</param>
+    /// <param name="estadoEntrega">Estado de la entrega del pedido (PREPARADA, DESPACHADA, OBSERVADA, ENTREGADA, CANCELADA).</param>
     /// <param name="pagina">Número de página desde 1.</param>
     /// <param name="tamanoPagina">Cantidad por página. Admite 10, 20, 50 o 100.</param>
     /// <response code="400">Un filtro o la paginación no tiene un valor válido.</response>
@@ -28,6 +29,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     public async Task<IActionResult> Listar(string? busqueda,
             EstadoComercial? estadoComercial,
             Guid? clienteId,
+            EstadoEntrega? estadoEntrega,
             int pagina = 1,
             int tamanoPagina = 20)
     {
@@ -38,6 +40,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             q = q.Where(x => x.ClienteId == clienteId);
         if (estadoComercial is not null)
             q = q.Where(x => x.EstadoComercial == estadoComercial);
+        if (estadoEntrega is not null)
+            q = q.Where(x => db.Entregas.Any(e => e.PedidoId == x.Id && e.Estado == estadoEntrega));
         if (!string.IsNullOrWhiteSpace(busqueda))
             q = q.Where(x => x.Codigo.Contains(busqueda) || x.Cliente.Nombre.Contains(busqueda));
         return Ok(await q.OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Select(x => new
@@ -48,6 +52,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             x.FechaComprometida,
             x.EstadoComercial,
             x.EstadoPreparacion,
+            // H-05: estado de la entrega del pedido (PREPARADA, DESPACHADA, ENTREGADA, OBSERVADA, CANCELADA) o null si no tiene.
+            EstadoEntrega = db.Entregas.Where(e => e.PedidoId == x.Id).Select(e => (EstadoEntrega?)e.Estado).FirstOrDefault(),
             x.ClienteId,
             Cliente = x.Cliente.Nombre
         }).Paginar(pagina, tamanoPagina));
@@ -69,6 +75,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
         actor.VerCliente(p.ClienteId);
         var costos = actor.Tiene("costos.consultar") && !actor.Comprador;
+        var entrega = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == id)
+            .Select(e => new { e.Id, e.Estado, e.Version, e.ObservacionRecepcion, e.ResolucionComercial, e.ResueltaEn }).FirstOrDefaultAsync();
         return Ok(new
         {
             p.Id,
@@ -77,6 +85,13 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             p.FechaComprometida,
             p.EstadoComercial,
             p.EstadoPreparacion,
+            EstadoEntrega = entrega?.Estado,
+            EntregaId = entrega?.Id,
+            // H-04: lo necesario para resolver una entrega observada desde el pedido.
+            VersionEntrega = entrega?.Version,
+            ObservacionEntrega = entrega?.ObservacionRecepcion,
+            ResolucionComercial = entrega?.ResolucionComercial,
+            EntregaResueltaEn = entrega?.ResueltaEn,
             p.CondicionPago,
             p.ClienteId,
             Cliente = p.Cliente.Nombre,
