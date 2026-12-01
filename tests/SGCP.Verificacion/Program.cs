@@ -298,7 +298,8 @@ try
     Console.WriteLine($"RESULTADO: {cuenta} comprobaciones correctas.");
     await Perfiles.Ejecutar(http);
     await SolicitudComprador.Ejecutar(http);
-    if (cadena is not null && !args.Contains("--solo-sprint1"))
+    // --s234-sqlite: recorre también los sprints 2 a 4 sobre SQLite, para probar en un equipo sin MySQL (no certifica MySQL).
+    if ((cadena is not null || args.Contains("--s234-sqlite")) && !args.Contains("--solo-sprint1"))
     {
         await Sprints234.Ejecutar(http, app);
         await ClientesRest.Ejecutar(http);
