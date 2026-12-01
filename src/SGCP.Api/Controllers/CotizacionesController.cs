@@ -19,6 +19,7 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
     /// <param name="busqueda">Código de cotización o nombre del cliente.</param>
     /// <param name="estado">Estado de la cotización.</param>
     /// <param name="clienteId">Identificador del cliente.</param>
+    /// <param name="pendienteRevision">true: solo solicitudes del portal sin preparar; false: solo cotizaciones preparadas.</param>
     /// <param name="pagina">Número de página desde 1.</param>
     /// <param name="tamanoPagina">Cantidad por página. Admite 10, 20, 50 o 100.</param>
     /// <response code="400">Un filtro o la paginación no tiene un valor válido.</response>

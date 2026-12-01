@@ -19,6 +19,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     /// <param name="busqueda">Código de pedido o nombre del cliente.</param>
     /// <param name="estadoComercial">Estado comercial del pedido.</param>
     /// <param name="clienteId">Identificador del cliente.</param>
+    /// <param name="estadoEntrega">Estado de la entrega del pedido (PREPARADA, DESPACHADA, OBSERVADA, ENTREGADA, CANCELADA).</param>
     /// <param name="pagina">Número de página desde 1.</param>
     /// <param name="tamanoPagina">Cantidad por página. Admite 10, 20, 50 o 100.</param>
     /// <response code="400">Un filtro o la paginación no tiene un valor válido.</response>
