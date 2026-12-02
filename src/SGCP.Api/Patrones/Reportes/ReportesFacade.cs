@@ -128,17 +128,18 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
                             Cliente = x.Cliente.Nombre,
                             x.EstadoComercial,
                             x.EstadoPreparacion,
+                            Entrega = db.Entregas.Where(e => e.PedidoId == x.Id).Select(e => (EstadoEntrega?)e.Estado).FirstOrDefault(),
                             Total = x.Detalles.Sum(d => d.CantidadConfirmada * d.PrecioAcordado),
                             Costo = costos ? x.CostoEstimadoConfirmado : (decimal?)null,
                             Margen = costos ? x.MargenEstimadoConfirmado : (decimal?)null
                         })
                         .Take(10001).ToListAsync();
-                    string[] columnas = ["Código", "Fecha UTC", "Cliente", "Estado comercial", "Preparación", "Total Bs"];
+                    string[] columnas = ["Código", "Fecha UTC", "Cliente", "Estado comercial", "Preparación", "Entrega", "Total Bs"];
                     if (costos)
                         columnas = [.. columnas, "Costo histórico Bs", "Margen histórico Bs"];
                     tabla = new("Pedidos", columnas, filas.Select(x =>
                     {
-                        object?[] fila = [x.Codigo, x.Fecha, x.Cliente, x.EstadoComercial.ToString(), x.EstadoPreparacion.ToString(), Consultas.Dinero(x.Total)];
+                        object?[] fila = [x.Codigo, x.Fecha, x.Cliente, x.EstadoComercial.ToString(), x.EstadoPreparacion.ToString(), x.Entrega?.ToString() ?? "Sin entrega", Consultas.Dinero(x.Total)];
                         return costos ? [.. fila, x.Costo, x.Margen] : fila;
                     }).ToList());
                     break;

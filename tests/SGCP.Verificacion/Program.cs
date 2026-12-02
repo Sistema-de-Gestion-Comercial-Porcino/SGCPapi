@@ -189,6 +189,9 @@ try
         vigenteHasta = DateTime.UtcNow.AddHours(3)
     }));
     Comprobar((await Exito("GET", $"cotizaciones/{nueva}"))["version"]!.GetValue<int>() == 2, "Nueva versión conserva vínculo e historial");
+    var codigoOrigen = (await Exito("GET", $"cotizaciones/{cot}"))["codigo"]!.ToString();
+    var filaNueva = (await Exito("GET", "cotizaciones?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["id"]!.ToString() == nueva)!;
+    Comprobar(filaNueva["origenCodigo"]!.ToString() == codigoOrigen && filaNueva["cotizacionOrigenId"]!.ToString() == cot, "M-10 · El listado dice de qué cotización es versión");
     await Exito("POST", $"cotizaciones/{nueva}/presentar");
     await Exito("POST", $"cotizaciones/{nueva}/aceptar");
     await Exito("POST", $"productos/{pid}/precios", new
@@ -298,7 +301,8 @@ try
     Console.WriteLine($"RESULTADO: {cuenta} comprobaciones correctas.");
     await Perfiles.Ejecutar(http);
     await SolicitudComprador.Ejecutar(http);
-    if (cadena is not null && !args.Contains("--solo-sprint1"))
+    // --s234-sqlite: recorre también los sprints 2 a 4 sobre SQLite, para probar en un equipo sin MySQL (no certifica MySQL).
+    if ((cadena is not null || args.Contains("--s234-sqlite")) && !args.Contains("--solo-sprint1"))
     {
         await Sprints234.Ejecutar(http, app);
         await ClientesRest.Ejecutar(http);

@@ -43,6 +43,10 @@ public class Entrega
     }
     public string Receptor { get; set; } = string.Empty;
     public string ObservacionRecepcion { get; set; } = string.Empty;
+    /// <summary>H-04 · Resolución comercial acordada con el cliente («TIPO: motivo»); vacía si no se resolvió.</summary>
+    public string ResolucionComercial { get; set; } = string.Empty;
+    public DateTime? ResueltaEn { get; set; }
+    public Guid? ResueltaPorId { get; set; }
     public int OrdenEnRuta
     {
         get; set;

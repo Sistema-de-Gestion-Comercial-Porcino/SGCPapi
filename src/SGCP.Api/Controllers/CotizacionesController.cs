@@ -19,6 +19,7 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
     /// <param name="busqueda">Código de cotización o nombre del cliente.</param>
     /// <param name="estado">Estado de la cotización.</param>
     /// <param name="clienteId">Identificador del cliente.</param>
+    /// <param name="pendienteRevision">true: solo solicitudes del portal sin preparar; false: solo cotizaciones preparadas.</param>
     /// <param name="pagina">Número de página desde 1.</param>
     /// <param name="tamanoPagina">Cantidad por página. Admite 10, 20, 50 o 100.</param>
     /// <response code="400">Un filtro o la paginación no tiene un valor válido.</response>
@@ -30,6 +31,7 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
     public async Task<IActionResult> Listar(string? busqueda,
             EstadoCotizacion? estado,
             Guid? clienteId,
+            bool? pendienteRevision,
             int pagina = 1,
             int tamanoPagina = 20)
     {
@@ -41,6 +43,9 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
             q = q.Where(x => x.ClienteId == clienteId);
         if (estado is not null)
             q = q.Where(x => x.Estado == estado);
+        // H-11: solicitudes del portal que Ventas todavía no preparó (sin vigencia ni importes).
+        if (pendienteRevision is not null)
+            q = q.Where(x => (x.VigenteHasta == null) == pendienteRevision);
         if (!string.IsNullOrWhiteSpace(busqueda))
             q = q.Where(x => x.Codigo.Contains(busqueda) || x.Cliente.Nombre.Contains(busqueda));
         return Ok(await q.OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Select(x => new
@@ -53,7 +58,10 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
             x.VigenteHasta,
             PendienteRevision = x.VigenteHasta == null,
             x.ClienteId,
-            Cliente = x.Cliente.Nombre
+            Cliente = x.Cliente.Nombre,
+            // M-10: una versión nueva tiene su propio código; se informa de qué cotización es versión.
+            x.CotizacionOrigenId,
+            OrigenCodigo = db.Cotizaciones.Where(o => o.Id == x.CotizacionOrigenId).Select(o => o.Codigo).FirstOrDefault()
         }).Paginar(pagina, tamanoPagina));
     }
     /// <summary>Consulta la cotización, sus productos, el total y sus referencias de versión y pedido.</summary>

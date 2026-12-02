@@ -88,7 +88,7 @@ public class ExportadorReportes
             ancho = page.Width.Point - 60;
             g = XGraphics.FromPdfPage(page);
             g.DrawString("SGCP · " + tabla.Titulo, titulo, XBrushes.DarkSlateGray, 30, 30);
-            g.DrawString("Página " + doc.PageCount + " · Fechas en UTC · " + tabla.Filas.Count + " registros", fuente, XBrushes.Gray, 30, 47);
+            g.DrawString("Página " + doc.PageCount + " · Fechas en hora de Bolivia · " + tabla.Filas.Count + " registros", fuente, XBrushes.Gray, 30, 47);
             y = 65;
             Fila(tabla.Columnas, true);
         }
@@ -149,7 +149,8 @@ public class ExportadorReportes
     }
     private static string Texto(object? valor) => valor switch
     {
-        DateTime fecha => fecha.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+        // H-13: el sistema guarda UTC; la constancia la lee el cliente en Bolivia (UTC-4, sin horario de verano).
+        DateTime fecha => fecha.AddHours(-4).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture),
         decimal numero => numero.ToString("0.###", CultureInfo.GetCultureInfo("es-BO")),
         bool b => b ? "Sí" : "No",
         _ => valor?.ToString() ?? "—"

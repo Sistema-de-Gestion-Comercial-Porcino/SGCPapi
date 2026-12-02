@@ -101,6 +101,9 @@ public static class Sprints234
             proveedor = "Proveedor",
             pesoIngreso = 100.125m
         }));
+        var areteRepetido = await Call("POST", "animales", new { identificacion = "AN-TEST", procedencia = "Granja", proveedor = "Proveedor", pesoIngreso = 90m });
+        Check(areteRepetido.Json?["codigo"]?.ToString() is "REGISTRO_DUPLICADO" or "ANIMAL_DUPLICADO" && areteRepetido.Json?["mensaje"]?.ToString()?.Contains("arete") == true,
+            "M-04 · Un arete repetido dice que el arete está repetido");
         object Orden(string? a, string tipo = "FAENEO") => new
         {
             tipo,
@@ -462,6 +465,7 @@ public static class Sprints234
         }), "No se anula entrada reservada");
         var cargo = (await Ok("GET", "cargos?pedidoId=" + pedido))["elementos"]![0]!;
         Check(cargo["importe"]!.GetValue<decimal>() == 80.50m, "Cargo de producto conserva el precio acordado con centavos");
+        Check(cargo["concepto"]!.ToString().StartsWith(productos.Single(x => Id(x!) == costilla)!["nombre"]!.ToString() + " · pedido "), "M-06 · El cargo nombra el producto");
         Check(await Error("FECHA_INVALIDA", "POST", "cargos", new
         {
             pedidoId = pedido,
@@ -486,6 +490,22 @@ public static class Sprints234
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
         }));
+        Check(await Error("SENA_MAYOR_AL_SALDO", "POST", "senas", new
+        {
+            pedidoId = pedido,
+            referenciaUnica = "SENA-EXCESO",
+            importe = 5000,
+            fecha = DateTime.UtcNow,
+            medio = "Efectivo"
+        }), "H-07 · Seña mayor que el saldo del pedido se rechaza");
+        Check(await Error("SENA_MAYOR_AL_SALDO", "POST", "senas", new
+        {
+            pedidoId = pedido,
+            referenciaUnica = "SENA-EXCESO2",
+            importe = 80.50m,
+            fecha = DateTime.UtcNow,
+            medio = "Efectivo"
+        }), "H-07 · Las señas pendientes de aplicar cuentan contra el saldo");
         await Ok("POST", "senas/" + sena + "/aplicar", new
         {
             cargoId = Id(cargo)
@@ -494,6 +514,12 @@ public static class Sprints234
         {
             cargoId = Id(cargo)
         }), "Seña se aplica una sola vez");
+        var referenciaRepetida = await Call("POST", "senas", new { pedidoId = pedido, referenciaUnica = "SENA234", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo" });
+        Check(referenciaRepetida.Json?["codigo"]?.ToString() == "REGISTRO_DUPLICADO" && referenciaRepetida.Json?["mensaje"]?.ToString()?.Contains("referencia") == true,
+            "M-04 · Una referencia de seña repetida dice que la referencia está repetida");
+        var senaListada = (await Ok("GET", "senas?pedidoId=" + pedido))["elementos"]!.AsArray().Single(x => Id(x!) == sena)!;
+        Check(senaListada["estado"]!.ToString() == "APLICADA" && senaListada["aplicadaA"]!.ToString() == cargo["concepto"]!.ToString(),
+            "H-08 · La lista de señas dice que la seña ya se aplicó y a qué cargo");
         await Ok("POST", "pagos", new
         {
             clienteId = cliente,
@@ -550,13 +576,25 @@ public static class Sprints234
         Check(await Error("VENCIMIENTO_REQUERIDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
-            importeAutorizado = 100
+            importeAutorizado = 50
         }), "Crédito sin vencimiento se rechaza");
+        Check(await Error("VENCIMIENTO_INVALIDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
+        {
+            modalidad = "CREDITO_ACORDADO",
+            importeAutorizado = 50,
+            vencimiento = DateTime.UtcNow.AddDays(-1)
+        }), "M-02 · Vencimiento pasado con mensaje de negocio");
+        Check(await Error("CREDITO_MAYOR_AL_SALDO", "POST", "pedidos/" + pedido + "/condiciones-pago", new
+        {
+            modalidad = "CREDITO_ACORDADO",
+            importeAutorizado = 2000,
+            vencimiento = DateTime.UtcNow.AddDays(10)
+        }), "H-06 · Crédito mayor que el saldo del pedido se rechaza");
         foreach (var ped in new[] { pedido, pedido2, pedidoAjeno })
             await Ok("POST", "pedidos/" + ped + "/condiciones-pago", new
             {
                 modalidad = "CREDITO_ACORDADO",
-                importeAutorizado = 100,
+                importeAutorizado = (await Ok("GET", "saldos?pedidoId=" + ped))["total"]!.GetValue<decimal>(),
                 vencimiento = DateTime.UtcNow.AddDays(10)
             });
         foreach (var e in new[] { entrega, entrega2, entregaAjena })
@@ -585,6 +623,8 @@ public static class Sprints234
         var propias = (await Ok("GET", "entregas"))["elementos"]!.AsArray();
         Check(propias.Count > 0 && propias.All(x => !string.IsNullOrEmpty(x!["pedidoCodigo"]?.ToString()) && !string.IsNullOrEmpty(x!["cliente"]?.ToString()))
             && !propias.ToJsonString().Contains(entregaAjena), "Sus entregas traen pedido y cliente, sin las ajenas");
+        Check(propias.Single(x => Id(x!) == entrega)!["rutaCodigo"]?.ToString() is { Length: > 0 }
+            && propias.Single(x => Id(x!) == entrega)!["rutaZona"]!.ToString() == "Centro", "H-10 · El repartidor ve el código y la zona de la ruta de su entrega");
         var png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNw6UgDIgYIBQAg/gTJYWpeAAAAAABJRU5ErkJggg==";
         object Captura(string e, int version, bool conforme = true) => new
         {
@@ -593,7 +633,7 @@ public static class Sprints234
             versionBase = version,
             autorId = reparto.Id,
             fechaReal = DateTime.UtcNow,
-            pesoRecibido = 1.950m,
+            pesoRecibido = conforme ? 2.000m : 1.950m,
             unidad = "kg",
             conforme,
             receptor = "Cliente receptor",
@@ -601,6 +641,16 @@ public static class Sprints234
             evidencias = new[] { new { tipo = "image/png", contenidoBase64 = png } }
         };
         var captura = Captura(entrega, 2);
+        Check(await Error("RECEPCION_CONTRADICTORIA", "POST", "recepciones/sincronizar", new
+        {
+            recepciones = new[] { new { claveUnica = Guid.NewGuid(), entregaId = entrega, versionBase = 2, autorId = reparto.Id, fechaReal = DateTime.UtcNow,
+                pesoRecibido = 2.000m, unidad = "kg", conforme = true, receptor = "Cliente", observacion = "Faltan 0,4 kg", evidencias = new[] { new { tipo = "image/png", contenidoBase64 = png } } } }
+        }), "H-03 · La API rechaza una recepción conforme con observación");
+        Check(await Error("PESO_DISTINTO", "POST", "recepciones/sincronizar", new
+        {
+            recepciones = new[] { new { claveUnica = Guid.NewGuid(), entregaId = entrega, versionBase = 2, autorId = reparto.Id, fechaReal = DateTime.UtcNow,
+                pesoRecibido = 1.950m, unidad = "kg", conforme = true, receptor = "Cliente", observacion = "", evidencias = new[] { new { tipo = "image/png", contenidoBase64 = png } } } }
+        }), "H-03 · Un peso recibido distinto del despachado impide la conformidad");
         Check(await Error("SIN_PERMISO", "POST", "recepciones/sincronizar", new
         {
             recepciones = new[] { captura, Captura(entregaAjena, 2) }
@@ -623,9 +673,11 @@ public static class Sprints234
         });
         var recepcion = sincronizada["resultados"]![0]!["recepcionId"]!.ToString();
         var recepcionConsultada = await Ok("GET", "recepciones/" + recepcion);
-        Check(recepcionConsultada["recepcion"]!["pesoRecibido"]!.GetValue<decimal>() == 1.950m && recepcionConsultada["recepcion"]!["unidad"]!.ToString() == "kg", "Recepción conserva peso real y unidad");
+        Check(recepcionConsultada["recepcion"]!["pesoRecibido"]!.GetValue<decimal>() == 2.000m && recepcionConsultada["recepcion"]!["unidad"]!.ToString() == "kg", "Recepción conserva peso real y unidad");
         Check(!recepcionConsultada.ToJsonString().Contains("saldo", StringComparison.OrdinalIgnoreCase), "Repartidor consulta la evidencia sin saldo comercial");
-        Check((await http.GetAsync("entregas/" + entrega + "/constancia")).StatusCode == System.Net.HttpStatusCode.Forbidden, "Constancia con saldo se limita a comprador y cobranza");
+        using (var suya = await http.GetAsync("entregas/" + entrega + "/constancia"))
+            Check(suya.IsSuccessStatusCode && (await suya.Content.ReadAsByteArrayAsync()).AsSpan(0, 4).SequenceEqual("%PDF"u8), "H-14 · El repartidor abre la constancia de su propia entrega");
+        Check((await http.GetAsync("entregas/" + entregaAjena + "/constancia")).StatusCode == System.Net.HttpStatusCode.Forbidden, "H-14 · El repartidor no abre la constancia de una entrega ajena");
         var repetida = await Ok("POST", "recepciones/sincronizar", new
         {
             recepciones = new[] { captura }
@@ -644,6 +696,20 @@ public static class Sprints234
         Token(token);
         var entregas = (await Ok("GET", "entregas"))["elementos"]!.AsArray();
         Check(entregas.Single(x => Id(x!) == entrega)!["estado"]!.ToString() == "ENTREGADA", "Recepción conforme cambia estado a ENTREGADA");
+        Check((await Ok("GET", "pedidos/" + pedido))["estadoEntrega"]!.ToString() == "ENTREGADA"
+            && (await Ok("GET", "pedidos?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == pedido)!["estadoEntrega"]!.ToString() == "ENTREGADA",
+            "H-05 · El pedido muestra el estado de su entrega en el detalle y en el listado");
+        var repPedidos = await Ok("GET", "reportes/PEDIDOS");
+        var colEntregaPedido = repPedidos["columnas"]!.AsArray().ToList().FindIndex(c => c?.ToString() == "Entrega");
+        Check(colEntregaPedido >= 0 && repPedidos["filas"]!.AsArray().Any(f => f![colEntregaPedido]?.ToString() == "ENTREGADA"), "H-05 · El reporte de pedidos trae el estado de la entrega");
+        Check(await Error("PEDIDO_CON_ENTREGA", "POST", "entregas", new
+        {
+            pedidoId = pedido,
+            responsableId = reparto.Id,
+            rutaId = rutaSync,
+            modalidad = "DOMICILIO",
+            fechaPrevista = DateTime.UtcNow.AddDays(1)
+        }), "H-05 · Preparar otra entrega para un pedido entregado avisa que ya tiene entrega");
         Check(entregas.Single(x => Id(x!) == entrega2)!["estado"]!.ToString() == "DESPACHADA", "Conflicto no sobrescribe estado del servidor");
         Token(ventas.Token);
         var localResp = (await Ok("GET", "responsables-entrega?modalidad=RETIRO_LOCAL")).AsArray();
@@ -675,6 +741,33 @@ public static class Sprints234
         Check(!(await Ok("GET", "recepciones/conflictos"))["elementos"]!.AsArray().Any(x => Id(x!) == conflictoId), "Ventas resuelve el conflicto con la versión leída de la API");
         Token(token);
         Check(await Error("RECEPCION_OBSERVADA", "GET", "entregas/" + entrega2 + "/constancia"), "Observada no emite constancia definitiva");
+        // H-04 · resolución comercial de la entrega observada de pedido2 (saldo 80,50).
+        var pedidoObservado = await Ok("GET", "pedidos/" + pedido2);
+        var versionObservada = pedidoObservado["versionEntrega"]!.GetValue<int>();
+        Check(pedidoObservado["estadoEntrega"]!.ToString() == "OBSERVADA" && Id(pedidoObservado) == pedido2
+            && (await Ok("GET", "pedidos?estadoEntrega=OBSERVADA&tamanoPagina=100"))["elementos"]!.AsArray().Any(x => Id(x!) == pedido2),
+            "H-04 · Ventas encuentra los pedidos con entrega observada");
+        object Resolucion(string tipo, decimal? importe = null, string? cargoId = null, int? version = null, string motivo = "Cliente acepta descuento por faltante")
+            => new { tipo, importe, cargoId, motivo, versionActual = version ?? versionObservada };
+        Token(reparto.Token);
+        Check((await Call("POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR"))).Estado == 403, "H-04 · El repartidor no resuelve entregas");
+        Token(ventas.Token);
+        Check(await Error("RESOLUCION_INVALIDA", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", importe: 5))
+            && await Error("DATOS_INVALIDOS", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", motivo: " "))
+            && await Error("VERSION_CONFLICTO", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", version: versionObservada - 1)),
+            "H-04 · La resolución exige motivo, datos coherentes y la versión vigente");
+        Check(await Error("DESCUENTO_MAYOR_AL_SALDO", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("DESCONTAR", importe: 1000)),
+            "H-04 · No se descuenta más que el saldo del pedido");
+        await Ok("POST", "entregas/" + entrega2 + "/resolucion", Resolucion("DESCONTAR", importe: 10.50m));
+        Check((await Ok("GET", "saldos?pedidoId=" + pedido2))["total"]!.GetValue<decimal>() == 70.00m, "H-04 · Descontar deja el saldo con lo acordado");
+        var resuelto = await Ok("GET", "pedidos/" + pedido2);
+        Check(resuelto["estadoEntrega"]!.ToString() == "ENTREGADA" && resuelto["resolucionComercial"]!.ToString().StartsWith("DESCONTAR: ") && resuelto["entregaResueltaEn"] is not null,
+            "H-04 · La entrega observada queda ENTREGADA con su resolución registrada");
+        Check(await Error("RESOLUCION_NO_APLICA", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", version: versionObservada + 1)),
+            "H-04 · Una entrega ya resuelta no se resuelve dos veces");
+        Token(token);
+        Check((await Ok("GET", "auditoria?modulo=Entrega&accion=RESOLVER_ENTREGA&tamanoPagina=100"))["elementos"]!.AsArray()
+            .Any(x => x!["entidadId"]!.ToString() == entrega2 && x["operacion"]!.ToString().Contains("DESCONTAR")), "H-04 · La resolución queda en la auditoría");
         Check((await Ok("GET", "saldos?pedidoId=" + pedido))["total"]!.GetValue<decimal>() == 60.25m, "Entrega confirmada mantiene deuda independiente");
         using (var pdf = await http.GetAsync("entregas/" + entrega + "/constancia"))
         {
@@ -687,6 +780,12 @@ public static class Sprints234
                 await File.WriteAllBytesAsync(Path.Combine(carpeta, "Constancia.pdf"), bytes);
             }
         }
+        var administrador = await Cuenta("ADMINISTRADOR", "administrador.s234");
+        Token(administrador.Token);
+        using (var deAdmin = await http.GetAsync("entregas/" + entrega + "/constancia"))
+            Check(deAdmin.IsSuccessStatusCode, "H-14 · El ADMINISTRADOR abre la constancia de una entrega");
+        using (var deAdminPedido = await http.GetAsync("pedidos/" + pedido + "/constancia"))
+            Check(deAdminPedido.IsSuccessStatusCode, "H-14 · El ADMINISTRADOR abre la constancia por pedido");
         Token(ventas.Token);
         var reporteEntregas = await Ok("GET", "reportes/ENTREGAS?versionVista=2");
         var columnasEntregas = reporteEntregas["columnas"]!.AsArray().Select(x => x!.ToString()).ToList();
@@ -773,7 +872,7 @@ public static class Sprints234
         await Ok("POST", "pedidos/" + pedidoRuta + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
-            importeAutorizado = 100,
+            importeAutorizado = (await Ok("GET", "saldos?pedidoId=" + pedidoRuta))["total"]!.GetValue<decimal>(),
             vencimiento = DateTime.UtcNow.AddDays(10)
         });
         var entregaRuta = Id(await Ok("POST", "entregas", new
@@ -803,6 +902,11 @@ public static class Sprints234
         await Ok("POST", "rutas/" + ruta + "/finalizar");
         Token(token);
         Check((await Ok("GET", "rutas"))["elementos"]!.AsArray().Single(x => Id(x!) == ruta)!["estado"]!.ToString() == "FINALIZADA", "El repartidor finaliza su ruta, con observación y sin liquidar deuda");
+        var cargoRuta = Id((await Ok("GET", "cargos?pedidoId=" + pedidoRuta))["elementos"]!.AsArray().First(x => x!["tipo"]!.ToString() == "PRODUCTO")!);
+        var versionRuta = (await Ok("GET", "pedidos/" + pedidoRuta))["versionEntrega"]!.GetValue<int>();
+        await Ok("POST", "entregas/" + entregaRuta + "/resolucion", new { tipo = "ANULAR_CARGO", cargoId = cargoRuta, motivo = "Producto devuelto; no se cobra", versionActual = versionRuta });
+        Check((await Ok("GET", "cargos?pedidoId=" + pedidoRuta))["elementos"]!.AsArray().Single(x => Id(x!) == cargoRuta)!["anulado"]!.GetValue<bool>()
+            && (await Ok("GET", "saldos?pedidoId=" + pedidoRuta))["total"]!.GetValue<decimal>() == 0, "H-04 · Anular el cargo del producto lo quita del saldo");
         await Ok("POST", "transportes/" + transporte + "/estado", new
         {
             activo = false
@@ -856,13 +960,26 @@ public static class Sprints234
         {
             motivo = "Se acuerda revisar la devolución presencialmente; aún no ejecutada"
         });
+        var senaResuelta = (await Ok("GET", "senas?pedidoId=" + pedidoCancelacion))["elementos"]!.AsArray().Single(x => Id(x!) == senaCancelacion)!;
+        Check(senaResuelta["estado"]!.ToString() == "RESUELTA"
+            && (await Ok("GET", "pagos?clienteId=" + cliente + "&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == senaResuelta["pagoId"]!.ToString())!["estadoSena"]!.ToString() == "RESUELTA",
+            "H-09 · Una seña con acuerdo de resolución tiene el mismo estado en Señas y en Cobranza");
         await Ok("POST", "pedidos/" + pedidoCancelacion + "/cancelar", new
         {
             motivo = "Cancelación acordada con resolución de seña registrada"
         });
-        Check((await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() == saldoAntes, "Acuerdo y cancelación no inventan devolución ni cobro");
+        Check(saldoAntes > 0 && (await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() == 0, "H-02 · Cancelar el pedido anula sus cargos: deja de sumar al saldo");
+        Check((await Ok("GET", "cargos?pedidoId=" + pedidoCancelacion))["elementos"]!.AsArray().All(x => x!["anulado"]!.GetValue<bool>()
+            && x["motivoAnulacion"]!.ToString().StartsWith("Pedido cancelado")), "H-02 · Los cargos del pedido cancelado quedan anulados con el motivo");
         Check((await Ok("GET", "entregas"))["elementos"]!.AsArray().Single(x => Id(x!) == entregaCancelacion)!["estado"]!.ToString() == "CANCELADA", "Cancelar pedido antes del despacho cancela su entrega preparada");
         Check((await Ok("GET", "reportes/PRODUCCION?clasificacionId=" + datosLomo["clasificacionProductoId"]!.ToString()))["filas"]!.AsArray().Count == 1, "Reporte filtra por tipo de corte o derivado");
+        var audCancelar = (await Ok("GET", "auditoria?modulo=Pedido&accion=CANCELAR&usuario=admin&desde=" + Uri.EscapeDataString(DateTime.UtcNow.AddHours(-1).ToString("o")) + "&tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(audCancelar.Count >= 1 && audCancelar.All(x => x!["entidad"]!.ToString() == "Pedido" && x["operacion"]!.ToString().Contains("CANCELAR") && x["usuario"]!.ToString().Contains("admin")),
+            "H-12 · La auditoría filtra por módulo, acción, usuario y fecha");
+        Check((await Ok("GET", "auditoria?hasta=" + Uri.EscapeDataString(DateTime.UtcNow.AddYears(-5).ToString("o"))))["elementos"]!.AsArray().Count == 0
+            && (await Ok("GET", "auditoria/modulos")).AsArray().Any(x => x!.ToString() == "Pedido")
+            && await Error("FILTRO_INVALIDO", "GET", "auditoria?desde=" + Uri.EscapeDataString(DateTime.UtcNow.ToString("o")) + "&hasta=" + Uri.EscapeDataString(DateTime.UtcNow.AddDays(-1).ToString("o"))),
+            "H-12 · Rango de fechas vacío, lista de módulos y rango invertido rechazado");
         await using (var scope = app.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SgcpContext>();
@@ -904,7 +1021,7 @@ public static class Sprints234
         await Ok("POST", "pedidos/" + pedidoCobro + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
-            importeAutorizado = 100,
+            importeAutorizado = (await Ok("GET", "saldos?pedidoId=" + pedidoCobro))["total"]!.GetValue<decimal>(),
             vencimiento = DateTime.UtcNow.AddDays(15)
         });
         var condicionCredito = Id((await Ok("GET", "pedidos/" + pedidoCobro + "/condiciones-pago")).AsArray()[0]!);

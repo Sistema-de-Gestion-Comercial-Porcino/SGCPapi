@@ -72,16 +72,44 @@ public class RolesController(SgcpContext db, ActorActual actor) : ControllerBase
         x.Accion
     }).ToListAsync());
     [HttpGet("api/v1/auditoria"), Authorize(Policy = "auditoria.consultar")]
-    public async Task<IActionResult> Auditoria(int pagina = 1, int tamanoPagina = 20) => Ok(await db.RegistrosAuditoria.OrderByDescending(x => x.Fecha).Select(x => new
+    // H-12: filtros por usuario (login o nombre), módulo (entidad), acción y rango de fechas UTC [desde, hasta).
+    public async Task<IActionResult> Auditoria(string? usuario, string? modulo, string? accion, DateTime? desde, DateTime? hasta,
+        int pagina = 1, int tamanoPagina = 20)
     {
-        x.Id,
-        x.Fecha,
-        x.Operacion,
-        x.Entidad,
-        x.EntidadId,
-        Usuario = x.Usuario.Login,
-        NombreUsuario = x.Usuario.Nombre
-    }).Paginar(pagina, tamanoPagina));
+        if (desde is not null && hasta is not null && hasta <= desde)
+            throw new ReglaException("FILTRO_INVALIDO", "La fecha «hasta» tiene que ser posterior a «desde».", 400);
+        var q = db.RegistrosAuditoria.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(usuario))
+            q = q.Where(x => x.Usuario.Login.Contains(usuario.Trim()) || x.Usuario.Nombre.Contains(usuario.Trim()));
+        if (!string.IsNullOrWhiteSpace(modulo))
+            q = q.Where(x => x.Entidad == modulo.Trim());
+        if (!string.IsNullOrWhiteSpace(accion))
+            q = q.Where(x => x.Operacion.Contains(accion.Trim()));
+        if (desde is not null)
+        {
+            var inicio = Consultas.Utc(desde.Value);
+            q = q.Where(x => x.Fecha >= inicio);
+        }
+        if (hasta is not null)
+        {
+            var fin = Consultas.Utc(hasta.Value);
+            q = q.Where(x => x.Fecha < fin);
+        }
+        return Ok(await q.OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Select(x => new
+        {
+            x.Id,
+            x.Fecha,
+            x.Operacion,
+            x.Entidad,
+            x.EntidadId,
+            Usuario = x.Usuario.Login,
+            NombreUsuario = x.Usuario.Nombre
+        }).Paginar(pagina, tamanoPagina));
+    }
+
+    /// <summary>Módulos (entidades) que aparecen en la auditoría, para el filtro de la pantalla.</summary>
+    [HttpGet("api/v1/auditoria/modulos"), Authorize(Policy = "auditoria.consultar")]
+    public async Task<IActionResult> Modulos() => Ok(await db.RegistrosAuditoria.AsNoTracking().Select(x => x.Entidad).Distinct().OrderBy(x => x).ToListAsync());
 }
 
 /// <summary>Nombre visible de las cuentas del personal, para mostrar quién registró cada operación. Solo id y nombre:
