@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -21,6 +22,22 @@ public static class Arranque
     {
         var b = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ApplicationName = typeof(Arranque).Assembly.FullName });
         b.Configuration.AddJsonFile("appsettings.Local.json", optional: true).AddEnvironmentVariables();
+        // 30-11-2026 · Para publicar la API detrás de un proxy inverso (la versión en línea).
+        // Sin esto, RemoteIpAddress es siempre la IP del proxy: el tope de 40 intentos por minuto
+        // de /auth (política "acceso") sería uno solo para todos los visitantes, y UseHttpsRedirection
+        // vería cada pedido como http y lo redirigiría en bucle. Solo se confía en redes privadas,
+        // que es donde vive el proxy; una cabecera X-Forwarded-For que llega de afuera se ignora.
+        b.Services.Configure<ForwardedHeadersOptions>(o =>
+        {
+            o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            o.KnownProxies.Clear();
+            o.KnownIPNetworks.Clear();
+            o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("10.0.0.0/8"));
+            o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("172.16.0.0/12"));
+            o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("192.168.0.0/16"));
+        });
+        // 30-11-2026 · No anunciar el servidor web en cada respuesta (cabecera Server).
+        b.WebHost.ConfigureKestrel(o => o.AddServerHeader = false);
         ConfiguracionBaseDatos.AgregarContexto(b.Services, b.Configuration);
         b.Services.AddHttpContextAccessor();
         b.Services.AddScoped<ActorActual>();
@@ -164,6 +181,8 @@ public static class Arranque
             o.AddSecurityRequirement(doc => new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", doc)] = [] });
         });
         var app = b.Build();
+        // 30-11-2026 · Primero de todo: los demás (errores, HTTPS, límite por IP) ya ven la IP y el esquema reales.
+        app.UseForwardedHeaders();
         app.UseMiddleware<ErroresMiddleware>();
         if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
         {
@@ -179,7 +198,12 @@ public static class Arranque
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapControllers();
-        app.MapGet("/salud", () => Results.Ok(new { Servicio = "SGCPapi", Estado = "Disponible" })).AllowAnonymous();
+        // 30-11-2026 · La salud también bajo /api/v1: detrás del proxy de la versión en línea solo /api/
+        // llega a la API (lo demás va a la web), y el despliegue la comprueba por ahí. "Slug" sale de
+        // Sitio:Slug y permite detectar si el proxy mandó este sitio a la API de otro.
+        var salud = () => Results.Ok(new { Servicio = "SGCPapi", Estado = "Disponible", Slug = app.Configuration["Sitio:Slug"] ?? "" });
+        app.MapGet("/salud", salud).AllowAnonymous();
+        app.MapGet("/api/v1/salud", salud).AllowAnonymous();
         return app;
     }
     public static async Task Inicializar(WebApplication app)
