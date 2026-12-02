@@ -982,6 +982,38 @@ public static class Sprints234
             "H-12 · Rango de fechas vacío, lista de módulos y rango invertido rechazado");
         await using (var scope = app.Services.CreateAsyncScope())
         {
+            // Datos guardados antes de v5.1.22: el pedido cancelado con sus cargos vigentes y de concepto genérico, y una
+            // resolución con el código del tipo. El arranque los corrige una sola vez y no vuelve a tocarlos.
+            var db = scope.ServiceProvider.GetRequiredService<SgcpContext>();
+            var idCancelado = Guid.Parse(pedidoCancelacion);
+            var cargosViejos = await db.Cargos.Where(c => c.PedidoId == idCancelado).ToListAsync();
+            var codigoCancelado = await db.Pedidos.Where(p => p.Id == idCancelado).Select(p => p.Codigo).SingleAsync();
+            foreach (var c in cargosViejos)
+            {
+                c.Anulado = false; c.MotivoAnulacion = "";
+                if (c.Tipo == SGCP.Api.Dominio.Enumeraciones.TipoCargo.PRODUCTO) c.Concepto = "Producto del pedido " + codigoCancelado;
+            }
+            var resuelta = await db.Entregas.FirstAsync(e => e.ResolucionComercial != "");
+            resuelta.ResolucionComercial = "ACEPTAR: Prueba de dato anterior";
+            await db.SaveChangesAsync();
+            Check((await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() > 0, "Dato anterior simulado: el pedido cancelado volvía a sumar al saldo");
+            var config = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+            await DatosIniciales.Sembrar(db, config);
+            var primera = await db.Cargos.AsNoTracking().Where(c => c.PedidoId == idCancelado).Select(c => c.MotivoAnulacion + "|" + c.Concepto).ToListAsync();
+            await DatosIniciales.Sembrar(db, config);
+            var segunda = await db.Cargos.AsNoTracking().Where(c => c.PedidoId == idCancelado).Select(c => c.MotivoAnulacion + "|" + c.Concepto).ToListAsync();
+            var cargosCorregidos = await db.Cargos.AsNoTracking().Where(c => c.PedidoId == idCancelado).ToListAsync();
+            Check(cargosCorregidos.All(c => c.Anulado && c.MotivoAnulacion.StartsWith("Pedido cancelado: "))
+                && (await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() == 0,
+                "H-02 · Al arrancar se anulan los cargos que quedaron vigentes en pedidos cancelados antes de la corrección");
+            Check(cargosCorregidos.Where(c => c.Tipo == SGCP.Api.Dominio.Enumeraciones.TipoCargo.PRODUCTO).All(c => !c.Concepto.StartsWith("Producto del pedido") && c.Concepto.EndsWith(" · pedido " + codigoCancelado)),
+                "M-06 · Al arrancar los cargos anteriores toman el nombre del producto");
+            Check((await db.Entregas.AsNoTracking().SingleAsync(e => e.Id == resuelta.Id)).ResolucionComercial == "Acepta lo entregado tal cual: Prueba de dato anterior",
+                "H-04 · Al arrancar las resoluciones anteriores pasan del código a la frase legible");
+            Check(primera.SequenceEqual(segunda), "La corrección de datos anteriores es idempotente");
+        }
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
             var db = scope.ServiceProvider.GetRequiredService<SgcpContext>();
             Check(await db.Recepciones.CountAsync(x => x.EntregaId == Guid.Parse(entrega)) == 1, "MySQL contiene una sola recepción tras reintentar");
             Check(await db.EntradasInventario.CountAsync(x => x.LoteId == Guid.Parse(lote1)) == 1, "MySQL contiene una sola entrada física");

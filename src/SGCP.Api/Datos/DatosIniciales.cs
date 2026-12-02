@@ -119,6 +119,45 @@ public static class DatosIniciales
             }
         }
         await db.SaveChangesAsync();
+        await CorregirCargosAnteriores(db);
         await tx.CommitAsync();
+    }
+
+    // Corrección de datos de los pedidos registrados antes de H-02 y M-06 (v5.1.22). Es idempotente: una
+    // segunda pasada no encuentra nada que cambiar.
+    //  · H-02: un pedido cancelado sin despachar dejaba sus cargos vigentes y seguía sumando al saldo del cliente.
+    //    Se anulan con el mismo motivo que pone hoy la cancelación. Si el cargo tiene un pago aplicado no se toca:
+    //    la cancelación actual también exige anular ese pago antes.
+    //  · M-06: los cargos de producto decían solo «Producto del pedido PED-00X»; pasan a llevar el nombre del producto.
+    private static async Task CorregirCargosAnteriores(SgcpContext db)
+    {
+        var cancelados = await db.Pedidos.Where(p => p.EstadoComercial == EstadoComercial.CANCELADO
+                && !db.Entregas.Any(e => e.PedidoId == p.Id && e.Estado != EstadoEntrega.PREPARADA && e.Estado != EstadoEntrega.CANCELADA))
+            .Select(p => new { p.Id, p.MotivoCancelacion }).ToListAsync();
+        var motivos = cancelados.ToDictionary(p => p.Id, p => p.MotivoCancelacion);
+        var idsCancelados = motivos.Keys.ToArray();
+        var vigentes = await db.Cargos.Where(c => idsCancelados.Contains(c.PedidoId) && !c.Anulado
+                && !db.AplicacionesPago.Any(a => a.CargoId == c.Id && a.SenaId == null && db.Pagos.Any(p => p.Id == a.PagoId && !p.Anulado)))
+            .ToListAsync();
+        foreach (var cargo in vigentes)
+        {
+            cargo.Anulado = true;
+            cargo.MotivoAnulacion = "Pedido cancelado: " + motivos[cargo.PedidoId].Trim();
+        }
+        var genericos = await db.Cargos.Where(c => c.Tipo == TipoCargo.PRODUCTO && c.DetallePedidoId != null && c.Concepto.StartsWith("Producto del pedido "))
+            .Join(db.DetallesPedido, c => c.DetallePedidoId, d => d.Id, (c, d) => new { Cargo = c, d.Producto.Nombre, d.Pedido.Codigo })
+            .ToListAsync();
+        foreach (var x in genericos)
+            x.Cargo.Concepto = x.Nombre + " · pedido " + x.Codigo;
+        // H-04: las primeras resoluciones guardaron el código del tipo («ACEPTAR: …»); se pasa a la frase legible.
+        (string Codigo, string Frase)[] tipos = [("ACEPTAR: ", "Acepta lo entregado tal cual: "), ("DESCONTAR: ", "Descuento acordado: "), ("ANULAR_CARGO: ", "Se anula el cargo de un producto: ")];
+        var resoluciones = await db.Entregas.Where(e => e.ResolucionComercial.StartsWith("ACEPTAR: ") || e.ResolucionComercial.StartsWith("DESCONTAR: ")
+            || e.ResolucionComercial.StartsWith("ANULAR_CARGO: ")).ToListAsync();
+        foreach (var e in resoluciones)
+        {
+            var t = tipos.First(t => e.ResolucionComercial.StartsWith(t.Codigo));
+            e.ResolucionComercial = t.Frase + e.ResolucionComercial[t.Codigo.Length..];
+        }
+        await db.SaveChangesAsync();
     }
 }
