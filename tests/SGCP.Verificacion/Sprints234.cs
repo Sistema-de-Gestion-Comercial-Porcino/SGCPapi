@@ -761,7 +761,7 @@ public static class Sprints234
         await Ok("POST", "entregas/" + entrega2 + "/resolucion", Resolucion("DESCONTAR", importe: 10.50m));
         Check((await Ok("GET", "saldos?pedidoId=" + pedido2))["total"]!.GetValue<decimal>() == 70.00m, "H-04 · Descontar deja el saldo con lo acordado");
         var resuelto = await Ok("GET", "pedidos/" + pedido2);
-        Check(resuelto["estadoEntrega"]!.ToString() == "ENTREGADA" && resuelto["resolucionComercial"]!.ToString().StartsWith("DESCONTAR: ") && resuelto["entregaResueltaEn"] is not null,
+        Check(resuelto["estadoEntrega"]!.ToString() == "ENTREGADA" && resuelto["resolucionComercial"]!.ToString().StartsWith("Descuento de Bs ") && resuelto["entregaResueltaEn"] is not null,
             "H-04 · La entrega observada queda ENTREGADA con su resolución registrada");
         Check(await Error("RESOLUCION_NO_APLICA", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", version: versionObservada + 1)),
             "H-04 · Una entrega ya resuelta no se resuelve dos veces");
@@ -980,6 +980,38 @@ public static class Sprints234
             && (await Ok("GET", "auditoria/modulos")).AsArray().Any(x => x!.ToString() == "Pedido")
             && await Error("FILTRO_INVALIDO", "GET", "auditoria?desde=" + Uri.EscapeDataString(DateTime.UtcNow.ToString("o")) + "&hasta=" + Uri.EscapeDataString(DateTime.UtcNow.AddDays(-1).ToString("o"))),
             "H-12 · Rango de fechas vacío, lista de módulos y rango invertido rechazado");
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            // Datos guardados antes de v5.1.22: el pedido cancelado con sus cargos vigentes y de concepto genérico, y una
+            // resolución con el código del tipo. El arranque los corrige una sola vez y no vuelve a tocarlos.
+            var db = scope.ServiceProvider.GetRequiredService<SgcpContext>();
+            var idCancelado = Guid.Parse(pedidoCancelacion);
+            var cargosViejos = await db.Cargos.Where(c => c.PedidoId == idCancelado).ToListAsync();
+            var codigoCancelado = await db.Pedidos.Where(p => p.Id == idCancelado).Select(p => p.Codigo).SingleAsync();
+            foreach (var c in cargosViejos)
+            {
+                c.Anulado = false; c.MotivoAnulacion = "";
+                if (c.Tipo == SGCP.Api.Dominio.Enumeraciones.TipoCargo.PRODUCTO) c.Concepto = "Producto del pedido " + codigoCancelado;
+            }
+            var resuelta = await db.Entregas.FirstAsync(e => e.ResolucionComercial != "");
+            resuelta.ResolucionComercial = "ACEPTAR: Prueba de dato anterior";
+            await db.SaveChangesAsync();
+            Check((await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() > 0, "Dato anterior simulado: el pedido cancelado volvía a sumar al saldo");
+            var config = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+            await DatosIniciales.Sembrar(db, config);
+            var primera = await db.Cargos.AsNoTracking().Where(c => c.PedidoId == idCancelado).Select(c => c.MotivoAnulacion + "|" + c.Concepto).ToListAsync();
+            await DatosIniciales.Sembrar(db, config);
+            var segunda = await db.Cargos.AsNoTracking().Where(c => c.PedidoId == idCancelado).Select(c => c.MotivoAnulacion + "|" + c.Concepto).ToListAsync();
+            var cargosCorregidos = await db.Cargos.AsNoTracking().Where(c => c.PedidoId == idCancelado).ToListAsync();
+            Check(cargosCorregidos.All(c => c.Anulado && c.MotivoAnulacion.StartsWith("Pedido cancelado: "))
+                && (await Ok("GET", "saldos?pedidoId=" + pedidoCancelacion))["total"]!.GetValue<decimal>() == 0,
+                "H-02 · Al arrancar se anulan los cargos que quedaron vigentes en pedidos cancelados antes de la corrección");
+            Check(cargosCorregidos.Where(c => c.Tipo == SGCP.Api.Dominio.Enumeraciones.TipoCargo.PRODUCTO).All(c => !c.Concepto.StartsWith("Producto del pedido") && c.Concepto.EndsWith(" · pedido " + codigoCancelado)),
+                "M-06 · Al arrancar los cargos anteriores toman el nombre del producto");
+            Check((await db.Entregas.AsNoTracking().SingleAsync(e => e.Id == resuelta.Id)).ResolucionComercial == "Acepta lo entregado tal cual: Prueba de dato anterior",
+                "H-04 · Al arrancar las resoluciones anteriores pasan del código a la frase legible");
+            Check(primera.SequenceEqual(segunda), "La corrección de datos anteriores es idempotente");
+        }
         await using (var scope = app.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SgcpContext>();
