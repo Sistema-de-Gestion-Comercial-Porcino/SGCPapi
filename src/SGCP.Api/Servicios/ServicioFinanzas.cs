@@ -90,11 +90,13 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         if (entrega.Version != p.VersionActual)
             throw new ReglaException("VERSION_CONFLICTO", "La entrega cambió; vuelve a revisarla.");
         var pedido = await PedidoVigente(entrega.PedidoId);
+        string acuerdo;
         switch (p.Tipo)
         {
             case TipoResolucion.ACEPTAR:
                 if (p.Importe is not null || p.CargoId is not null)
                     throw new ReglaException("RESOLUCION_INVALIDA", "Aceptar tal cual no lleva importe ni cargo.", 400);
+                acuerdo = "Acepta lo entregado tal cual";
                 break;
             case TipoResolucion.DESCONTAR:
                 if (p.CargoId is not null || p.Importe is null)
@@ -114,6 +116,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                     Fecha = DateTime.UtcNow,
                     PrestadoEn = DateTime.UtcNow
                 });
+                acuerdo = $"Descuento de Bs {p.Importe.Value.ToString("N2", Bolivia)}";
                 break;
             case TipoResolucion.ANULAR_CARGO:
                 if (p.Importe is not null || p.CargoId is null)
@@ -124,12 +127,14 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                     throw new ReglaException("CARGO_CON_PAGOS", "El cargo tiene pagos o señas aplicados; anula esos pagos o descuenta un importe.");
                 cargo.Anulado = true;
                 cargo.MotivoAnulacion = "Resolución comercial: " + motivo;
+                acuerdo = $"Se anula el cargo «{cargo.Concepto}»";
                 break;
             default:
                 throw new ReglaException("RESOLUCION_INVALIDA", "Tipo de resolución desconocido.", 400);
         }
         entrega.Estado = EstadoEntrega.ENTREGADA;
-        entrega.ResolucionComercial = p.Tipo + ": " + motivo;
+        // Texto para el cliente y el equipo: qué se acordó en palabras, no el código del tipo (ACEPTAR, DESCONTAR...).
+        entrega.ResolucionComercial = acuerdo + ": " + motivo;
         entrega.ResueltaEn = DateTime.UtcNow;
         entrega.ResueltaPorId = actor.Id;
         entrega.Version++;

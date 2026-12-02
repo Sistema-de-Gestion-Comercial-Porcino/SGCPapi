@@ -761,7 +761,7 @@ public static class Sprints234
         await Ok("POST", "entregas/" + entrega2 + "/resolucion", Resolucion("DESCONTAR", importe: 10.50m));
         Check((await Ok("GET", "saldos?pedidoId=" + pedido2))["total"]!.GetValue<decimal>() == 70.00m, "H-04 · Descontar deja el saldo con lo acordado");
         var resuelto = await Ok("GET", "pedidos/" + pedido2);
-        Check(resuelto["estadoEntrega"]!.ToString() == "ENTREGADA" && resuelto["resolucionComercial"]!.ToString().StartsWith("DESCONTAR: ") && resuelto["entregaResueltaEn"] is not null,
+        Check(resuelto["estadoEntrega"]!.ToString() == "ENTREGADA" && resuelto["resolucionComercial"]!.ToString().StartsWith("Descuento de Bs ") && resuelto["entregaResueltaEn"] is not null,
             "H-04 · La entrega observada queda ENTREGADA con su resolución registrada");
         Check(await Error("RESOLUCION_NO_APLICA", "POST", "entregas/" + entrega2 + "/resolucion", Resolucion("ACEPTAR", version: versionObservada + 1)),
             "H-04 · Una entrega ya resuelta no se resuelve dos veces");
