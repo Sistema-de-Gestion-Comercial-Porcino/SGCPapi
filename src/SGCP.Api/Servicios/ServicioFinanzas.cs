@@ -168,23 +168,23 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     {
         var pedido = await PedidoVigente(id);
         if (await db.Entregas.AnyAsync(x => x.PedidoId == id && x.Estado != EstadoEntrega.PREPARADA))
-            throw new ReglaException("CONDICION_HISTORICA", "No se sustituye el acuerdo de un pedido ya despachado.");
+            throw new ReglaException("CONDICION_HISTORICA", "No se sustituye el acuerdo de un pedido ya despachado.").ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
         if (p.Modalidad == FormaPago.CREDITO_ACORDADO)
         {
             Validar.Dinero(p.ImporteAutorizado);
             if (p.Vencimiento is null)
-                throw new ReglaException("VENCIMIENTO_REQUERIDO", "Acuerda el vencimiento, sin plazo por defecto.", 400);
+                throw new ReglaException("VENCIMIENTO_REQUERIDO", "Acuerda el vencimiento, sin plazo por defecto.", 400).ConDetalle("Vencimiento", p.Vencimiento, "Pedido " + pedido.Codigo);
             // M-02: mensaje de negocio en lugar del técnico de Validar.Previstas.
             if (p.Vencimiento.Value.Kind != DateTimeKind.Utc || p.Vencimiento.Value <= DateTime.UtcNow)
-                throw new ReglaException("VENCIMIENTO_INVALIDO", "El vencimiento tiene que ser posterior a hoy.", 400);
+                throw new ReglaException("VENCIMIENTO_INVALIDO", "El vencimiento tiene que ser posterior a hoy.", 400).ConDetalle("Vencimiento", p.Vencimiento, "Pedido " + pedido.Codigo);
             // H-06: el crédito autorizado no supera lo que el pedido debe.
             var saldo = (await Saldos(pedidoId: id)).Sum(x => x.Saldo);
             if (p.ImporteAutorizado > saldo)
                 throw new ReglaException("CREDITO_MAYOR_AL_SALDO",
-                    $"El crédito autorizado (Bs {p.ImporteAutorizado.ToString("N2", Bolivia)}) no puede superar el saldo del pedido (Bs {saldo.ToString("N2", Bolivia)}).", 400);
+                    $"El crédito autorizado (Bs {p.ImporteAutorizado.ToString("N2", Bolivia)}) no puede superar el saldo del pedido (Bs {saldo.ToString("N2", Bolivia)}).", 400).ConDetalle("ImporteAutorizado", p.ImporteAutorizado, "Pedido " + pedido.Codigo);
         }
         else if (p.ImporteAutorizado != 0 || p.Vencimiento is not null)
-            throw new ReglaException("CONDICION_INVALIDA", "Contado no lleva importe de crédito ni vencimiento.", 400);
+            throw new ReglaException("CONDICION_INVALIDA", "Contado no lleva importe de crédito ni vencimiento.", 400).ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
         var anterior = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == id && x.Activa);
         if (anterior is not null)
         {
@@ -210,7 +210,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public async Task AutorizarDespacho(Guid id)
     {
         var condicion = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == id && x.Activa)
-            ?? throw new ReglaException("CONDICION_PENDIENTE", "Registra primero la condición acordada de esta operación.");
+            ?? throw new ReglaException("CONDICION_PENDIENTE", "Registra primero la condición acordada de esta operación.").ConDetalle("CondicionPago", null, "Operación de cobranza seleccionada");
         var saldo = (await Saldos(pedidoId: id)).Sum(x => x.Saldo);
         estrategias.Para(condicion.Modalidad).Validar(condicion, saldo);
     }
