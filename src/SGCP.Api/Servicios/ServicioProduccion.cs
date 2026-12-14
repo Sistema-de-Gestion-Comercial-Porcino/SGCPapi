@@ -111,12 +111,18 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
             Observacion = (p.Observacion?.Trim() ?? "")
         };
         db.OrdenesProduccion.Add(orden);
-        foreach (var prevision in p.Previsiones ?? [])
+        var previsiones = p.Previsiones ?? [];
+        for (var i = 0; i < previsiones.Count; i++)
         {
+            var prevision = previsiones[i];
+            var campo = $"Previsiones[{i}].ProductoId";
             Validar.Cantidad(prevision.CantidadEstimada);
-            var producto = await db.Productos.Include(x => x.ClasificacionProducto).SingleOrDefaultAsync(x => x.Id == prevision.ProductoId);
+            var producto = await db.Productos.Include(x => x.ClasificacionProducto).SingleOrDefaultAsync(x => x.Id == prevision.ProductoId)
+                ?? throw new ReglaException("PRODUCTO_NO_ENCONTRADO",
+                    $"El producto de la previsión {i + 1} no existe. Actualiza la lista de productos y elígelo de nuevo.", 404,
+                    new { campo, valor = prevision.ProductoId, motivo = "No existe" });
             var familia = p.Tipo == TipoOrdenProduccion.FAENEO ? TipoProducto.CARNE_FRESCA : TipoProducto.DERIVADO;
-            if (producto is null || !producto.Activo || !producto.ClasificacionProducto.Activo ||
+            if (!producto.Activo || !producto.ClasificacionProducto.Activo ||
                 producto.UnidadVenta != prevision.Unidad || producto.ClasificacionProducto.Familia != familia)
                 throw new ReglaException("PREVISION_INVALIDA", "La previsión requiere producto activo, familia y unidad compatibles.");
             db.PrevisionesProducto.Add(new PrevisionProducto
