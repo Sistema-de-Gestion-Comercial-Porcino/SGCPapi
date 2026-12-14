@@ -57,20 +57,20 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
     public async Task<TablaReporte> Consultar(TipoReporte tipo, FiltroReporte f)
     {
         if (!Disponibles().Contains(tipo))
-            throw new ReglaException("REPORTE_NO_PERMITIDO", "Tu perfil no puede consultar este reporte.", 403);
+            throw new ReglaException("REPORTE_NO_PERMITIDO", "Tu perfil no puede consultar este reporte.", 403).ConDetalle("Tipo", null, "Reporte seleccionado");
         if ((f.Desde is not null && f.Desde.Value.Kind != DateTimeKind.Utc) || (f.Hasta is not null && f.Hasta.Value.Kind != DateTimeKind.Utc) || f.Desde > f.Hasta)
-            throw new ReglaException("FILTRO_INVALIDO", "Usa un intervalo UTC válido.", 400);
+            throw new ReglaException("FILTRO_INVALIDO", "Usa un intervalo UTC válido.", 400).ConDetalle("Hasta", null, "Reporte seleccionado");
         if ((f.ProductoId is not null || f.ClasificacionId is not null) && tipo is TipoReporte.CLIENTES or TipoReporte.PAGOS)
-            throw new ReglaException("FILTRO_INVALIDO", "Este reporte no admite filtro por producto.", 400);
+            throw new ReglaException("FILTRO_INVALIDO", "Este reporte no admite filtro por producto.", 400).ConDetalle("ProductoId", null, "Reporte seleccionado");
         if (f.ClienteId is not null && tipo is TipoReporte.PRODUCCION or TipoReporte.INVENTARIO)
-            throw new ReglaException("FILTRO_INVALIDO", "Este reporte no admite filtro por cliente.", 400);
+            throw new ReglaException("FILTRO_INVALIDO", "Este reporte no admite filtro por cliente.", 400).ConDetalle("ClienteId", null, "Reporte seleccionado");
         if (actor.Comprador)
         {
             if (f.ClienteId is Guid cliente)
                 actor.VerCliente(cliente);
             f = f with
             {
-                ClienteId = actor.ClienteId ?? throw new ReglaException("SIN_CLIENTE", "Cuenta sin cliente asociado.", 403)
+                ClienteId = actor.ClienteId ?? throw new ReglaException("SIN_CLIENTE", "Cuenta sin cliente asociado.", 403).ConDetalle("ClienteId", null, "Reporte seleccionado")
             };
         }
         var costos = actor.Tiene("costos.consultar") && !actor.Comprador;
@@ -82,7 +82,7 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
             case TipoReporte.CLIENTES:
                 {
                     bool? activo = f.Estado is null ? null : f.Estado == "ACTIVO" ? true : f.Estado == "INACTIVO" ? false :
-                        throw new ReglaException("FILTRO_INVALIDO", "Estado: ACTIVO o INACTIVO.", 400);
+                        throw new ReglaException("FILTRO_INVALIDO", "Estado: ACTIVO o INACTIVO.", 400).ConDetalle("Estado", null, "Reporte seleccionado");
                     var filas = await db.Clientes.AsNoTracking().Where(x => x.FechaAlta >= desde && x.FechaAlta <= hasta &&
                         (f.ClienteId == null || x.Id == f.ClienteId) && (activo == null || x.Activo == activo))
                         .OrderBy(x => x.Nombre).ThenBy(x => x.Id).Select(x => new { x.IdentificacionFiscal, x.Nombre, x.Tipo, x.Telefono, x.Activo }).Take(10001).ToListAsync();
@@ -196,7 +196,7 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
             case TipoReporte.PAGOS:
                 {
                     bool? anulado = f.Estado is null ? null : f.Estado == "ANULADO" ? true : f.Estado == "REGISTRADO" ? false :
-                        throw new ReglaException("FILTRO_INVALIDO", "Estado: REGISTRADO o ANULADO.", 400);
+                        throw new ReglaException("FILTRO_INVALIDO", "Estado: REGISTRADO o ANULADO.", 400).ConDetalle("Estado", null, "Reporte seleccionado");
                     var filas = await (from p in db.Pagos.AsNoTracking()
                                        join c in db.Clientes on p.ClienteId equals c.Id
                                        where p.Fecha >= desde && p.Fecha <= hasta && (f.ClienteId == null || p.ClienteId == f.ClienteId) && (anulado == null || p.Anulado == anulado)
@@ -243,10 +243,10 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
                     break;
                 }
             default:
-                throw new ReglaException("REPORTE_INVALIDO", "Reporte no disponible.", 400);
+                throw new ReglaException("REPORTE_INVALIDO", "Reporte no disponible.", 400).ConDetalle("Tipo", null, "Reporte seleccionado");
         }
         if (tabla.Filas.Count > 10000)
-            throw new ReglaException("REPORTE_MUY_AMPLIO", "Acota los filtros a un máximo de 10000 filas.", 400);
+            throw new ReglaException("REPORTE_MUY_AMPLIO", "Acota los filtros a un máximo de 10000 filas.", 400).ConDetalle("Desde", null, "Reporte seleccionado");
         db.RegistrosAuditoria.Add(new SGCP.Api.Dominio.Entidades.RegistroAuditoria { UsuarioId = actor.Id,
             Entidad = "Reporte", EntidadId = Guid.Empty, Operacion = "CONSULTAR_" + tipo, Fecha = DateTime.UtcNow });
         await db.SaveChangesAsync();
