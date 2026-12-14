@@ -65,6 +65,22 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         return eliminacion.Eliminar(t, "Transporte", id, motivo, vinculos);
     });
 
+    /// <summary>Ruta: se borra si no tiene entregas; con entregas va a la papelera. No se elimina mientras está EN_REPARTO.</summary>
+    public Task<EliminacionRespuesta> EliminarRuta(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var r = await db.Rutas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Ruta no encontrada.", 404);
+        if (r.Estado == EstadoRuta.EN_REPARTO)
+            throw new ReglaException("RUTA_EN_REPARTO",
+                $"La ruta {r.Codigo} ({r.Zona}) está en reparto. Finalízala antes de eliminarla.",
+                409, new { campo = "id", valor = r.Codigo, motivo = "En reparto" });
+        var entregas = await db.Entregas.Where(x => x.RutaId == id).Select(x => x.Estado).ToListAsync();
+        if (entregas.Any(x => x == EstadoEntrega.PREPARADA) && r.Estado == EstadoRuta.PLANIFICADA && r.EliminadoEn is null)
+            throw new ReglaException("RUTA_CON_ENTREGAS_PENDIENTES",
+                $"La ruta {r.Codigo} tiene {entregas.Count(x => x == EstadoEntrega.PREPARADA)} entrega(s) preparada(s). Reasígnalas a otra ruta antes de eliminarla.",
+                409, new { campo = "id", valor = r.Codigo, motivo = "Entregas por despachar" });
+        return eliminacion.Eliminar(r, "Ruta", id, motivo, ServicioEliminacion.Vinculos((entregas.Count > 0, "entregas")));
+    });
+
     /// <summary>A domicilio (y en una ruta) responde un repartidor (rol ENTREGA). En retiro en local responde el vendedor (VENTAS)
     /// que atiende al cliente o, si está libre en el local, un repartidor.</summary>
     private async Task Responsable(Guid id, ModalidadEntrega modalidad)

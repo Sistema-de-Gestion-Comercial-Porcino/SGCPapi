@@ -41,11 +41,16 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         .OrderBy(x => x.Nombre)
         .Select(x => new { x.Id, x.Nombre, Rol = x.Roles.Any(r => r.Nombre == "ENTREGA") ? "ENTREGA" : "VENTAS" }).ToListAsync());
     [HttpGet("rutas"), Authorize(Policy = "entregas.administrar")]
-    public async Task<IActionResult> Rutas(int pagina = 1, int tamanoPagina = 20) => Ok(await db.Rutas.AsNoTracking()
+    public async Task<IActionResult> Rutas(int pagina = 1, int tamanoPagina = 20) => Ok(await db.Rutas.AsNoTracking().Vigentes()
         .Where(x => actor.GestionGlobal || actor.Principal.IsInRole("ADMINISTRADOR") || x.ResponsableId == actor.Id)
         .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
     [HttpPost("rutas"), Authorize(Policy = "entregas.administrar")]
     public async Task<IActionResult> Ruta(RutaPeticion p) => StatusCode(201, new { Id = await servicio.CrearRuta(p) });
+    /// <summary>Elimina una ruta: definitiva si no tiene entregas; si no, a la papelera. No mientras esté en reparto.</summary>
+    /// <param name="id">Ruta.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    [HttpDelete("rutas/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarRuta(Guid id, string? motivo) => Ok(await servicio.EliminarRuta(id, motivo));
     // El repartidor finaliza su propia ruta (app); la gestión de rutas puede finalizar cualquiera.
     [HttpPost("rutas/{id:guid}/finalizar"), Authorize(Policy = "rutas.finalizar")]
     public async Task<IActionResult> Finalizar(Guid id)
