@@ -59,12 +59,31 @@ public static class MigracionHistorica
             await historico.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Clientes (Id,Nombre,Tipo,Telefono,Direccion,IdentificacionFiscal,CondicionHabitual,Activo,FechaAlta,Observaciones) VALUES ({cliente.Id},{cliente.Nombre},{cliente.Tipo},{cliente.Telefono},{cliente.Direccion},{cliente.IdentificacionFiscal},{cliente.CondicionHabitual.ToString()},{cliente.Activo},{cliente.FechaAlta},{cliente.Observaciones})");
             historico.AddRange(clasificacion, producto, cotizacion, pedido);
             await historico.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            await db.GetService<IMigrator>().MigrateAsync("20261201125112_ResolucionComercialEntrega");
+            var usuario = new Usuario { Nombre = "Usuario histórico", Login = "historico", Correo = "historico@prueba.local", HashClave = "Cuenta sintética sin acceso", CreadoEn = DateTime.UtcNow };
+            var pago = new Pago { ClienteId = cliente.Id, ReferenciaUnica = "H-SENA", Importe = 25, Fecha = DateTime.UtcNow.AddDays(-1), Medio = "QR", Tipo = TipoPago.SENA, ResponsableId = usuario.Id };
+            historico.AddRange(usuario, pago);
+            await historico.SaveChangesAsync();
+            var senaId = Guid.NewGuid();
+            var acuerdo = "Acuerdo histórico: no inferir una devolución de este texto";
+            var resueltaEn = DateTime.UtcNow;
+            // El esquema anterior no tiene las columnas nuevas: insertar con su contrato real.
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Senas (Id,PagoId,PedidoId,AcuerdoResolucion,ResueltaEn) VALUES ({senaId},{pago.Id},{pedido.Id},{acuerdo},{resueltaEn})");
+            db.ChangeTracker.Clear();
             await db.Database.MigrateAsync();
             await db.Database.MigrateAsync();
             var cargo = await db.Cargos.SingleAsync(x => x.PedidoId == pedido.Id);
             var conservado = await db.Pedidos.SingleAsync(x => x.Id == pedido.Id);
             if (cargo.Importe != 80.50m || conservado.MargenEstimadoConfirmado != 20.50m)
                 throw new Exception("La actualización alteró los importes históricos.");
+            var sena = await db.Senas.SingleAsync(x => x.Id == senaId);
+            var pagoConservado = await db.Pagos.SingleAsync(x => x.Id == pago.Id);
+            if (sena.AcuerdoResolucion != acuerdo || sena.ResueltaEn is null || sena.ImporteDevuelto is not null || sena.FechaDevolucion is not null
+                || sena.MedioDevolucion is not null || sena.ReferenciaDevolucion is not null || sena.ResponsableDevolucionId is not null
+                || pagoConservado.Importe != 25 || pagoConservado.Anulado)
+                throw new Exception("La migración modificó la seña histórica o inventó una devolución.");
+            Console.WriteLine("OK MIGRACIÓN · Seña previa conserva pago y acuerdo; columnas de devolución vacías sin inventar movimientos.");
             Console.WriteLine("OK MIGRACIÓN · Base Sprint 1 con pedido existente actualizada dos veces; cargo 80,50 y margen 20,50 conservados.");
         }
         finally
