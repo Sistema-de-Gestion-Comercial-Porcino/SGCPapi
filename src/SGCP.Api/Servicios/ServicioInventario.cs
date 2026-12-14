@@ -71,8 +71,10 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
 
     public Task<Guid> Pesar(PesajePeticion p) => unidad.Ejecutar(async () =>
     {
-        Validar.Cantidad(p.PesoBruto);
-        if (p.Tara < 0 || p.Tara >= p.PesoBruto || decimal.Round(p.Tara, 3) != p.Tara)
+        var bruto = p.PesoBruto ?? 0;
+        var tara = p.Tara ?? 0;
+        Validar.Cantidad(bruto);
+        if (tara < 0 || tara >= bruto || decimal.Round(tara, 3) != tara)
             throw new ReglaException("TARA_INVALIDA", "La tara debe ser no negativa y menor al peso bruto.", 400);
         var lote = await LoteApto(p.LoteId);
         if (lote.Unidad != p.Unidad)
@@ -83,9 +85,9 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         {
             LoteId = lote.Id,
             ProductoId = lote.ProductoId,
-            PesoBruto = p.PesoBruto,
-            Tara = p.Tara,
-            Neto = p.PesoBruto - p.Tara,
+            PesoBruto = bruto,
+            Tara = tara,
+            Neto = bruto - tara,
             Unidad = p.Unidad,
             Fecha = DateTime.UtcNow,
             ResponsableId = actor.Id,
