@@ -29,7 +29,7 @@ public class ClientesController(SgcpContext db, ServicioClientes servicio, Actor
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ResultadoPaginado<ClienteRespuesta>>> Listar(string? busqueda, bool? activo, string? tipo, int pagina = 1, int tamanoPagina = 20)
     {
-        var q = db.Clientes.AsNoTracking();
+        var q = db.Clientes.AsNoTracking().Vigentes();
         if (!string.IsNullOrWhiteSpace(busqueda))
             q = q.Where(x => x.Nombre.Contains(busqueda) || x.Telefono.Contains(busqueda) || x.IdentificacionFiscal.Contains(busqueda));
         if (activo is not null)
@@ -74,21 +74,21 @@ public class ClientesController(SgcpContext db, ServicioClientes servicio, Actor
         ClienteRespuesta.Desde(await servicio.Guardar(id, p));
 
     /// <summary>
-    /// Elimina un cliente sin historial. Si tiene cotizaciones, pedidos, pagos o una cuenta de comprador responde 409:
-    /// borrarlo rompería la trazabilidad de sus saldos, así que se desactiva en lugar de borrarse.
+    /// Elimina un cliente. Sin cotizaciones, pedidos, pagos ni cuenta se borra de la base (modo FISICO); con historial va a la
+    /// papelera (modo LOGICO), queda inactivo y sus cuentas de comprador se deshabilitan. Necesita registros.eliminar.
     /// </summary>
-    /// <response code="204">Cliente eliminado y registrado en la auditoría.</response>
+    /// <param name="id">Identificador del cliente.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    /// <response code="200">Cliente eliminado: modo y vínculos.</response>
+    /// <response code="400">Falta el motivo.</response>
     /// <response code="404">El cliente no existe.</response>
-    /// <response code="409">CLIENTE_CON_HISTORIAL: hay que desactivarlo.</response>
-    [HttpDelete("{id:guid}"), Authorize(Policy = "clientes.administrar")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    /// <response code="409">CLIENTE_CON_PEDIDOS, CLIENTE_CON_COTIZACIONES o CLIENTE_CON_SALDO.</response>
+    [HttpDelete("{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    [ProducesResponseType(typeof(EliminacionRespuesta), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> Eliminar(Guid id)
-    {
-        await servicio.Eliminar(id);
-        return NoContent();
-    }
+    public async Task<ActionResult<EliminacionRespuesta>> Eliminar(Guid id, string? motivo) => Ok(await servicio.Eliminar(id, motivo));
 
     /// <summary>Pedidos del cliente (recurso relacionado), del más reciente al más antiguo. El comprador solo ve los suyos.</summary>
     /// <param name="id">Identificador del cliente.</param>
