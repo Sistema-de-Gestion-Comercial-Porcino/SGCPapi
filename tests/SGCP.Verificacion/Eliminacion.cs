@@ -104,6 +104,7 @@ public static class Eliminacion
         await Senas();
         await Seguimientos();
         await Entregas();
+        await Papelera();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -633,5 +634,60 @@ public static class Eliminacion
         var rl = await Borrar($"entregas/{cancelada}");
         Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado("entregas?tamanoPagina=100", cancelada),
             "Entrega cancelada: a la papelera y fuera del listado");
+    }
+
+    private static async Task<JsonNode?> EnPapelera(string tipo, string busqueda) =>
+        (await Ok("GET", $"papelera?tipo={tipo}&busqueda={Uri.EscapeDataString(busqueda)}&tamanoPagina=100"))["elementos"]!.AsArray().FirstOrDefault();
+
+    private static Task<(int Estado, JsonNode? Json)> Restaurar(string tipo, string id, string? motivo = "Se eliminó por error") =>
+        Call("POST", $"papelera/{tipo}/{id}/restaurar" + (motivo is null ? "" : "?motivo=" + Uri.EscapeDataString(motivo)));
+
+    private static async Task Papelera()
+    {
+        var todo = await Ok("GET", "papelera?tamanoPagina=100");
+        var tipos = todo["elementos"]!.AsArray().Select(x => x!["tipo"]!.ToString()).ToHashSet();
+        Check(todo["totalRegistros"]!.GetValue<int>() > 0 && new[] { "Producto", "Animal", "Pago", "Cargo", "Pedido", "Entrega" }.All(tipos.Contains),
+            "La papelera reúne los registros eliminados de todos los tipos");
+        var animal = await EnPapelera("Animal", "ELANI-2");
+        Check(animal is not null && animal["motivo"]!.ToString() == "Prueba del verificador" && animal["eliminadoPor"]!.ToString() != ""
+            && animal["etiqueta"]!.ToString() == "Animal", "Cada elemento dice qué es, quién lo eliminó y por qué");
+        Check((await Call("GET", "papelera?tipo=Factura")).Json?["codigo"]?.ToString() == "TIPO_INVALIDO", "Un tipo desconocido responde TIPO_INVALIDO");
+        Token(await Login("comprador.elim", "Comprador-Elim-2026!"));
+        Check((await Call("GET", "papelera")).Estado == 403, "Sin registros.eliminar la papelera responde 403");
+        Token(admin);
+
+        var repetido = await Call("POST", "animales", new { identificacion = "ELANI-2", procedencia = "Granja de prueba", proveedor = "Proveedor elim", pesoIngreso = 95.5m });
+        Check(repetido.Estado == 409, "El arete de un animal en la papelera sigue reservado: no se registra otro igual");
+        Check((await Restaurar("Animal", Id(animal!), null)).Json?["codigo"]?.ToString() == "MOTIVO_REQUERIDO", "Restaurar pide motivo");
+        var ok = await Restaurar("Animal", Id(animal!));
+        Check(ok.Estado == 200 && ok.Json!["aviso"]!.ToString().Contains("inactivo") && await EnPapelera("Animal", "ELANI-2") is null
+            && (await Ok("GET", "animales?busqueda=ELANI-2"))["elementos"]!.AsArray().Any(x => Id(x!) == Id(animal!)),
+            "Restaurado: sale de la papelera, vuelve al listado y avisa que quedó inactivo");
+        Check((await Restaurar("Animal", Id(animal!))).Json?["codigo"]?.ToString() == "REGISTRO_VIGENTE", "Restaurar algo vigente responde REGISTRO_VIGENTE");
+        var auditoria = (await Ok("GET", "auditoria?modulo=Animal"))["elementos"]!.AsArray();
+        Check(auditoria.Any(x => x!["entidadId"]!.ToString() == Id(animal!) && x["operacion"]!.ToString() == "RESTAURAR: Se eliminó por error"),
+            "La auditoría guarda la restauración con su motivo");
+
+        var producto = (await EnPapelera("Producto", "ELPRD3"))!;
+        var padre = await Restaurar("Producto", Id(producto));
+        Check(padre.Estado == 409 && padre.Json!["codigo"]!.ToString() == "PADRE_ELIMINADO" && padre.Json["mensaje"]!.ToString().Contains("ELCLS3"),
+            "Un producto cuya clasificación está en la papelera: PADRE_ELIMINADO con la clasificación");
+        var clasificacion = Id((await EnPapelera("ClasificacionProducto", "ELCLS3"))!);
+        await Ok("POST", $"papelera/ClasificacionProducto/{clasificacion}/restaurar?motivo=Se%20sigue%20usando");
+        await Ok("POST", $"clasificaciones/{clasificacion}/estado", new { activo = true });
+        Check((await Restaurar("Producto", Id(producto))).Estado == 200 && (await Call("POST", $"productos/{Id(producto)}/estado", new { activo = true })).Estado == 204
+            && (await Ok("GET", $"productos/{Id(producto)}"))["activo"]!.GetValue<bool>(),
+            "Restaurada y activada la clasificación, el producto se restaura y se puede volver a activar");
+
+        var pago = (await Ok("GET", "papelera?tipo=Pago&tamanoPagina=100"))["elementos"]!.AsArray().First()!;
+        var saldo = await SaldoCobro();
+        var rp = await Restaurar("Pago", Id(pago));
+        var listado = (await Ok("GET", $"pagos?clienteId={clienteCobro}&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == Id(pago))!;
+        Check(rp.Estado == 200 && rp.Json!["aviso"]!.ToString().Contains("sigue anulado") && listado["anulado"]!.GetValue<bool>() && await SaldoCobro() == saldo,
+            "Un pago restaurado vuelve a Cobranza pero sigue anulado: el saldo no cambia");
+        var cargo = (await Ok("GET", "papelera?tipo=Cargo&tamanoPagina=100"))["elementos"]!.AsArray().First()!;
+        var rc = await Restaurar("Cargo", Id(cargo));
+        Check(rc.Estado == 200 && rc.Json!["aviso"]!.ToString().Contains("sigue anulado") && await SaldoCobro() == saldo,
+            "Un cargo restaurado sigue anulado");
     }
 }
