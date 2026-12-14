@@ -57,6 +57,10 @@ public static class Eliminacion
         new { codigo, modalidad = "PROPIO", transportista = "Prueba", contacto = "70000013", placa = codigo, descripcionVehiculo = "Furgón", conservacion = "Refrigerado" }));
     private static async Task<string> Ruta(string transporte, string zona) => Id(await Ok("POST", "rutas",
         new { transporteId = transporte, responsableId = repartidor, fecha = DateTime.UtcNow.AddDays(1), zona }));
+    private static async Task<string> Animal(string arete) => Id(await Ok("POST", "animales",
+        new { identificacion = arete, procedencia = "Granja de prueba", proveedor = "Proveedor elim", pesoIngreso = 95.5m }));
+    private static async Task<string> Control(string animal, string resultado, int minutosAtras) => Id(await Ok("POST", $"animales/{animal}/controles-sanitarios",
+        new { resultado, observacion = resultado == "APROBADO" ? "Sin observaciones" : "Lesiones en la piel", fecha = DateTime.UtcNow.AddMinutes(-minutosAtras) }));
     private static async Task<string> Clasificacion(string codigo) =>
         Id(await Ok("POST", "clasificaciones", new { codigo, nombre = "Elim " + codigo, familia = "CARNE_FRESCA", descripcion = "" }));
     private static async Task<string> Producto(string codigo, string clasificacion, string unidad = "kg") =>
@@ -84,6 +88,7 @@ public static class Eliminacion
         await Usuarios();
         await Transportes();
         await Rutas();
+        await Animales();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -221,5 +226,25 @@ public static class Eliminacion
         Check(await Modo($"rutas/{ruta}") == "FISICO", "Ruta sin entregas: borrado físico");
         Check(!(await Ok("GET", "rutas?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == ruta), "Y sale del listado");
         Check((await Borrar($"rutas/{Guid.NewGuid()}")).Estado == 404, "Eliminar una ruta que no existe responde 404");
+    }
+
+    private static async Task Animales()
+    {
+        var nuevo = await Animal("ELANI-1");
+        Check(await Modo($"animales/{nuevo}") == "FISICO", "Animal sin controles: borrado físico");
+        var controlado = await Animal("ELANI-2");
+        await Control(controlado, "APROBADO", 30);
+        var r = await Borrar($"animales/{controlado}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "controles sanitarios"),
+            "Animal con controles sanitarios: a la papelera");
+        Check(!(await Ok("GET", "animales?busqueda=ELANI-2"))["elementos"]!.AsArray().Any(), "El animal eliminado sale del listado");
+        Check((await Call("POST", "ordenes-produccion", new { tipo = "FAENEO", animalId = controlado, inicioPrevisto = DateTime.UtcNow.AddHours(1), finPrevisto = DateTime.UtcNow.AddHours(3) })).Json?["codigo"]?.ToString() == "ANIMAL_RECHAZADO",
+            "Una orden nueva no puede usar un animal eliminado");
+        var enOrden = await Animal("ELANI-3");
+        await Control(enOrden, "APROBADO", 30);
+        await Ok("POST", "ordenes-produccion", new { tipo = "FAENEO", animalId = enOrden, inicioPrevisto = DateTime.UtcNow.AddHours(1), finPrevisto = DateTime.UtcNow.AddHours(3) });
+        var rp = await Borrar($"animales/{enOrden}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "ANIMAL_EN_PRODUCCION" && rp.Json["mensaje"]!.ToString().Contains("ELANI-3"),
+            "Animal con una orden planificada: ANIMAL_EN_PRODUCCION con su arete");
     }
 }
