@@ -97,6 +97,13 @@ public static class Eliminacion
         await Reservas();
         await ControlesFrio();
         await Incidencias();
+        await Cotizaciones();
+        await Pedidos();
+        await Cargos();
+        await Pagos();
+        await Senas();
+        await Seguimientos();
+        await Entregas();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -391,6 +398,8 @@ public static class Eliminacion
     }
 
     private static int pedidos;
+    private static string ultimaCotizacion = "";
+    private static string ultimoPedido = "";
     /// <summary>Pedido confirmado a crédito, de un cliente nuevo, por la cantidad indicada del producto. Devuelve el pedido y su detalle.</summary>
     private static async Task<(string Pedido, string Detalle)> PedidoConfirmado(string producto, decimal cantidad)
     {
@@ -402,6 +411,7 @@ public static class Eliminacion
         }));
         await Ok("POST", $"cotizaciones/{cotizacion}/presentar");
         await Ok("POST", $"cotizaciones/{cotizacion}/aceptar");
+        ultimaCotizacion = cotizacion;
         var pedido = Id(await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CREDITO_ACORDADO" }));
         return (pedido, Id((await Ok("GET", $"pedidos/{pedido}"))["detalles"]![0]!));
     }
@@ -469,5 +479,159 @@ public static class Eliminacion
         var auditoria = (await Ok("GET", "auditoria?accion=ELIMINAR_LOGICO&modulo=Incidencia"))["elementos"]!.AsArray();
         Check(auditoria.Any(x => x!["entidadId"]!.ToString() == incidencia && x["operacion"]!.ToString().Contains("(lote)")),
             "La auditoría guarda la eliminación lógica con su vínculo");
+    }
+
+    private static async Task<string> Cotizacion(string producto) => Id(await Ok("POST", "cotizaciones", new
+    {
+        clienteId = Id(await Ok("POST", "clientes", new { nombre = $"Cliente elim cotización {++pedidos}", tipo = "Restaurante", telefono = "70000016", direccion = "", identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" })),
+        canal = "WHATSAPP", vigenteHasta = DateTime.UtcNow.AddHours(2),
+        detalles = new[] { new { productoId = producto, cantidad = 2, unidad = "kg", precioUnitario = 35 } }
+    }));
+
+    private static async Task Cotizaciones()
+    {
+        var borrador = await Cotizacion(productoAlmacen);
+        Check(await EnListado("cotizaciones?tamanoPagina=100", borrador), "La cotización nueva aparece en el listado");
+        Check(await Modo($"cotizaciones/{borrador}") == "FISICO" && (await Call("GET", $"cotizaciones/{borrador}")).Estado == 404,
+            "Cotización en borrador: borrado físico, con sus productos");
+        var rechazada = await Cotizacion(productoAlmacen);
+        await Ok("POST", $"cotizaciones/{rechazada}/presentar");
+        await Ok("POST", $"cotizaciones/{rechazada}/rechazar", new { motivo = "El cliente consiguió otro precio" });
+        var r = await Borrar($"cotizaciones/{rechazada}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado("cotizaciones?tamanoPagina=100", rechazada),
+            "Cotización rechazada: a la papelera y fuera del listado");
+        Check((await Call("POST", $"cotizaciones/{rechazada}/nueva-version", new { vigenteHasta = DateTime.UtcNow.AddHours(3) })).Json?["codigo"]?.ToString() == "REGISTRO_ELIMINADO",
+            "De una cotización en la papelera no se hacen versiones nuevas");
+        var (pedido, _) = await PedidoConfirmado(productoAlmacen, 1);
+        var rp = await Borrar($"cotizaciones/{ultimaCotizacion}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "COTIZACION_CON_PEDIDO" && rp.Json["mensaje"]!.ToString().Contains("PED-"),
+            "Cotización con un pedido vigente: COTIZACION_CON_PEDIDO con el pedido");
+        ultimoPedido = pedido;
+    }
+
+    private static async Task Pedidos()
+    {
+        var r = await Borrar($"pedidos/{ultimoPedido}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "PEDIDO_ABIERTO" && r.Json["mensaje"]!.ToString().Contains("PED-"),
+            "Pedido abierto: PEDIDO_ABIERTO con su código");
+        await Ok("POST", $"pedidos/{ultimoPedido}/cancelar", new { motivo = "El cliente ya no lo necesita" });
+        var rl = await Borrar($"pedidos/{ultimoPedido}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && rl.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "cargos"),
+            "Pedido cancelado: a la papelera, con el vínculo «cargos»");
+        Check(!await EnListado("pedidos?tamanoPagina=100", ultimoPedido) && (await Call("GET", $"pedidos/{ultimoPedido}")).Estado == 200,
+            "El pedido eliminado sale del listado, pero su detalle sigue disponible para la cobranza");
+        var rc = await Borrar($"cotizaciones/{ultimaCotizacion}");
+        Check(rc.Estado == 200 && rc.Json!["modo"]!.ToString() == "LOGICO" && rc.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "pedido"),
+            "Con el pedido cancelado, su cotización ya se puede eliminar: a la papelera");
+    }
+
+    private static string pedidoCobro = "", clienteCobro = "";
+    private static async Task<string> CargoServicio(string concepto, decimal importe) => Id(await Ok("POST", "cargos",
+        new { pedidoId = pedidoCobro, concepto, importe, acuerdoServicio = "Acordado por teléfono", prestadoEn = DateTime.UtcNow.AddMinutes(-10) }));
+    private static async Task<string> Pagar(string cargo, decimal importe) => Id(await Ok("POST", "pagos", new
+    {
+        clienteId = clienteCobro, referenciaUnica = "ELPAG-" + Guid.NewGuid().ToString("N")[..8], importe, fecha = DateTime.UtcNow.AddMinutes(-1),
+        medio = "Efectivo", aplicaciones = new[] { new { cargoId = cargo, importe } }
+    }));
+    private static async Task<decimal> SaldoCobro() => (await Ok("GET", $"saldos?pedidoId={pedidoCobro}"))["total"]!.GetValue<decimal>();
+
+    private static async Task Cargos()
+    {
+        (pedidoCobro, _) = await PedidoConfirmado(productoAlmacen, 2);
+        clienteCobro = (await Ok("GET", $"pedidos/{pedidoCobro}"))["clienteId"]!.ToString();
+        var antes = await SaldoCobro();
+        var servicio = await CargoServicio("Despiece especial", 15);
+        Check(await SaldoCobro() == antes + 15, "El cargo de servicio suma Bs 15 al saldo del pedido");
+        var r = await Borrar($"cargos/{servicio}", "Se cobró por error");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && await SaldoCobro() == antes,
+            "Cargo vigente sin pagos: se anula (el saldo vuelve) y va a la papelera");
+        Check(!await EnListado($"cargos?pedidoId={pedidoCobro}", servicio), "El cargo eliminado sale del listado del pedido");
+        var pagado = await CargoServicio("Entrega en horario especial", 10);
+        await Pagar(pagado, 10);
+        var rp = await Borrar($"cargos/{pagado}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "CARGO_CON_PAGOS", "Cargo con pagos aplicados: CARGO_CON_PAGOS");
+    }
+
+    private static string senaCobro = "";
+    private static async Task Pagos()
+    {
+        var cargo = await CargoServicio("Embalaje al vacío", 12);
+        var antes = await SaldoCobro();
+        var pago = await Pagar(cargo, 12);
+        Check(await SaldoCobro() == antes - 12 && await EnListado($"pagos?clienteId={clienteCobro}", pago), "El pago baja el saldo y aparece en Cobranza");
+        var r = await Borrar($"pagos/{pago}", "Se registró dos veces");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "aplicaciones a cargos") && await SaldoCobro() == antes,
+            "Pago vigente: se anula (el saldo vuelve) y va a la papelera");
+        Check(!await EnListado($"pagos?clienteId={clienteCobro}", pago), "El pago eliminado sale de Cobranza");
+        var anulado = await Pagar(cargo, 5);
+        await Ok("POST", $"pagos/{anulado}/anular", new { motivo = "Billete falso" });
+        Check(await Modo($"pagos/{anulado}") == "LOGICO", "Pago ya anulado: a la papelera");
+        senaCobro = Id(await Ok("POST", "senas", new { pedidoId = pedidoCobro, referenciaUnica = "ELSEN-1", importe = 10m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "QR" }));
+        var pagoSena = (await Ok("GET", $"pagos?clienteId={clienteCobro}&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["referenciaUnica"]!.ToString() == "ELSEN-1")!;
+        Check(await Rechazo($"pagos/{Id(pagoSena)}") == "SENA_REQUIERE_ACUERDO", "El pago de una seña no se elimina como pago: SENA_REQUIERE_ACUERDO");
+    }
+
+    private static async Task Senas()
+    {
+        var r = await Borrar($"senas/{senaCobro}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "SENA_SIN_RESOLVER" && r.Json["mensaje"]!.ToString().Contains("ELSEN-1"),
+            "Seña sin resolver: SENA_SIN_RESOLVER con su referencia");
+        await Ok("POST", $"senas/{senaCobro}/resolver", new { motivo = "Se devolvió en efectivo al cliente" });
+        var rl = await Borrar($"senas/{senaCobro}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado($"senas?pedidoId={pedidoCobro}", senaCobro),
+            "Seña resuelta: a la papelera y fuera del listado");
+        Check(!(await Ok("GET", $"pagos?clienteId={clienteCobro}&tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["referenciaUnica"]!.ToString() == "ELSEN-1"),
+            "El pago de la seña eliminada ya no aparece en Cobranza");
+    }
+
+    private static async Task Seguimientos()
+    {
+        await Ok("POST", $"pedidos/{pedidoCobro}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = await SaldoCobro(), vencimiento = DateTime.UtcNow.AddDays(15) });
+        var condicion = Id((await Ok("GET", $"pedidos/{pedidoCobro}/condiciones-pago")).AsArray()[0]!);
+        async Task<string> Seguimiento() => Id(await Ok("POST", $"condiciones-pago/{condicion}/seguimientos", new { proximaFecha = DateTime.UtcNow.AddDays(5) }));
+        var nuevo = await Seguimiento();
+        Check(await EnListado("seguimientos-cobro?tamanoPagina=100", nuevo), "El seguimiento nuevo aparece en el listado");
+        Check(await Modo($"seguimientos-cobro/{nuevo}") == "FISICO" && !await EnListado("seguimientos-cobro?tamanoPagina=100", nuevo),
+            "Seguimiento sin gestiones: borrado físico");
+        var gestionado = await Seguimiento();
+        await Ok("POST", $"seguimientos-cobro/{gestionado}/gestion", new { resultado = "Pidió una semana más", proximaFecha = DateTime.UtcNow.AddDays(7) });
+        Check(await Rechazo($"seguimientos-cobro/{gestionado}") == "SEGUIMIENTO_CON_GESTIONES", "Seguimiento abierto con gestiones: SEGUIMIENTO_CON_GESTIONES");
+        foreach (var c in (await Ok("GET", $"saldos?pedidoId={pedidoCobro}"))["cargos"]!.AsArray().Where(c => c!["saldo"]!.GetValue<decimal>() > 0))
+            await Pagar(c!["cargoId"]!.ToString(), c["saldo"]!.GetValue<decimal>());
+        Check((await Ok("POST", $"seguimientos-cobro/{gestionado}/gestion", new { resultado = "Pagó todo" }))["estado"]!.ToString() == "CERRADO",
+            "Con el saldo pagado, la gestión cierra el seguimiento");
+        var rl = await Borrar($"seguimientos-cobro/{gestionado}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado("seguimientos-cobro?tamanoPagina=100", gestionado),
+            "Seguimiento cerrado con gestiones: a la papelera y fuera del listado");
+    }
+
+    private static async Task Entregas()
+    {
+        var lote = await LoteExterno("ELLOT-12");
+        await Entrar(await Pesar(lote, 10.5m));
+        var existencia = Id(await Existencia(lote));
+        async Task<(string Pedido, string Entrega)> Preparada()
+        {
+            var (pedido, detalle) = await PedidoConfirmado(productoAlmacen, 2);
+            await Reservar(detalle, existencia, 2);
+            return (pedido, Id(await Ok("POST", "entregas", new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) })));
+        }
+        var (pedido, preparada) = await Preparada();
+        Check(await EnListado("entregas?tamanoPagina=100", preparada), "La entrega preparada aparece en el listado");
+        Check(await Modo($"entregas/{preparada}") == "FISICO" && !await EnListado("entregas?tamanoPagina=100", preparada),
+            "Entrega preparada: borrado físico");
+        var otraVez = Id(await Ok("POST", "entregas", new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) }));
+        Check(otraVez != preparada, "El pedido queda sin entrega y se puede preparar otra vez, con sus reservas");
+        var total = (await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]!.GetValue<decimal>();
+        await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = total, vencimiento = DateTime.UtcNow.AddDays(10) });
+        await Ok("POST", $"entregas/{otraVez}/despachar");
+        var r = await Borrar($"entregas/{otraVez}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "ENTREGA_EN_CURSO" && r.Json["mensaje"]!.ToString().Contains("PED-"),
+            "Entrega despachada: ENTREGA_EN_CURSO con el pedido");
+        var (cancelado, cancelada) = await Preparada();
+        await Ok("POST", $"pedidos/{cancelado}/cancelar", new { motivo = "El cliente cerró su local" });
+        var rl = await Borrar($"entregas/{cancelada}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado("entregas?tamanoPagina=100", cancelada),
+            "Entrega cancelada: a la papelera y fuera del listado");
     }
 }

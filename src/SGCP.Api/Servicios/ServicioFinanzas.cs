@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -13,7 +14,7 @@ public record SaldoCargo(Guid CargoId, Guid PedidoId, Guid ClienteId, TipoCargo 
     decimal Importe, decimal Aplicado, decimal Saldo, string Condicion, DateTime? Vencimiento);
 
 public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
-    ServicioAuditoria auditoria, SelectorCondicion estrategias)
+    ServicioAuditoria auditoria, SelectorCondicion estrategias, ServicioEliminacion eliminacion)
 {
     private static readonly System.Globalization.CultureInfo Bolivia = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
     public async Task<List<SaldoCargo>> Saldos(Guid? clienteId = null, Guid? pedidoId = null)
@@ -67,6 +68,14 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var cargo = await db.Cargos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cargo no encontrado.", 404);
         if (cargo.Anulado)
             throw new ReglaException("CARGO_ANULADO", "El cargo ya está anulado.");
+        await Anular(cargo, motivo);
+        return true;
+    });
+
+    /// <summary>Anula un cargo vigente: no se anula el producto de un pedido confirmado ni un cargo con pagos aplicados.</summary>
+    private async Task Anular(Cargo cargo, string motivo)
+    {
+        var id = cargo.Id;
         if (cargo.Tipo == TipoCargo.PRODUCTO && await db.Pedidos.AnyAsync(x => x.Id == cargo.PedidoId && x.EstadoComercial == EstadoComercial.CONFIRMADO))
             throw new ReglaException("CARGO_HISTORICO", "No se anula el producto de un pedido confirmado; resuelve primero el pedido.");
         if (await db.AplicacionesPago.AnyAsync(x => x.CargoId == id && db.Pagos.Any(p => p.Id == x.PagoId && !p.Anulado)))
@@ -74,7 +83,20 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         cargo.Anulado = true;
         cargo.MotivoAnulacion = motivo.Trim();
         auditoria.Registrar("ANULAR_CARGO", "Cargo", id);
-        return true;
+    }
+
+    /// <summary>
+    /// Cargo: nunca se borra de la base, porque el saldo del pedido se explica con él. Uno anulado va a la papelera; uno
+    /// vigente se anula primero con el mismo motivo (las reglas de siempre) y después va a la papelera. Con pagos aplicados
+    /// no se elimina: CARGO_CON_PAGOS.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarCargo(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var cargo = await db.Cargos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cargo no encontrado.", 404);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        if (cargo.EliminadoEn is null && !cargo.Anulado)
+            await Anular(cargo, texto);
+        return eliminacion.Eliminar(cargo, "Cargo", id, texto, ["pedido"]);
     });
 
     /// <summary>H-04 · Resolución comercial de una entrega OBSERVADA o de un pedido ya DESPACHADO: aceptar tal cual, descontar un
@@ -294,10 +316,52 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             throw new ReglaException("SENA_REQUIERE_ACUERDO", "Una seña requiere acuerdo explícito; no se anula automáticamente.");
         if (pago.Anulado)
             throw new ReglaException("PAGO_ANULADO", "El pago ya está anulado.");
+        Anular(pago, motivo);
+        return true;
+    });
+
+    private void Anular(Pago pago, string motivo)
+    {
         pago.Anulado = true;
         pago.MotivoAnulacion = motivo.Trim();
-        auditoria.Registrar("ANULAR_PAGO", "Pago", id);
-        return true;
+        auditoria.Registrar("ANULAR_PAGO", "Pago", pago.Id);
+    }
+
+    /// <summary>
+    /// Pago: sin aplicaciones ni seña se borra de la base. Con aplicaciones va a la papelera; si está vigente se anula antes
+    /// con el mismo motivo (el saldo de los cargos vuelve). El pago de una seña no se elimina aquí: SENA_REQUIERE_ACUERDO
+    /// (se resuelve y se elimina la seña).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarPago(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var pago = await db.Pagos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pago no encontrado.", 404);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        if (pago.Tipo == TipoPago.SENA)
+            throw new ReglaException("SENA_REQUIERE_ACUERDO",
+                $"El pago {pago.ReferenciaUnica} es una seña. Registra su acuerdo de resolución y elimina la seña desde Señas.",
+                409, new { campo = "id", valor = pago.ReferenciaUnica, motivo = "Seña" });
+        var aplicaciones = await db.AplicacionesPago.Where(x => x.PagoId == id).ToListAsync();
+        var vinculos = ServicioEliminacion.Vinculos((aplicaciones.Count > 0, "aplicaciones a cargos"));
+        if (vinculos.Length > 0 && pago.EliminadoEn is null && !pago.Anulado)
+            Anular(pago, texto);
+        return eliminacion.Eliminar(pago, "Pago", id, texto, vinculos);
+    });
+
+    /// <summary>
+    /// Seña: nunca se borra de la base, porque su pago y el pedido la nombran. Una resuelta (con acuerdo) o ya aplicada a un
+    /// cargo va a la papelera y su pago deja de verse en Cobranza. Una seña sin resolver no se elimina: SENA_SIN_RESOLVER.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarSena(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404);
+        var pago = (await db.Pagos.FindAsync(sena.PagoId))!;
+        var aplicada = await db.AplicacionesPago.AnyAsync(x => x.SenaId == id);
+        if (sena.ResueltaEn is null && !aplicada && !pago.Anulado)
+            throw new ReglaException("SENA_SIN_RESOLVER",
+                $"La seña {pago.ReferenciaUnica} de Bs {pago.Importe.ToString("N2", Bolivia)} no está resuelta. Aplícala a un cargo o registra su acuerdo de resolución primero.",
+                409, new { campo = "id", valor = pago.ReferenciaUnica, motivo = "Sin resolver" });
+        var vinculos = ServicioEliminacion.Vinculos((true, "pago"), (aplicada, "aplicación a un cargo"));
+        return eliminacion.Eliminar(sena, "Sena", id, motivo, vinculos);
     });
 
     public Task<Guid> CrearSeguimiento(Guid condicionId, DateTime proximaFecha) => unidad.Ejecutar(async () =>
@@ -360,6 +424,22 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         seguimiento.Estado = EstadoSeguimiento.CERRADO;
         auditoria.Registrar("CERRAR_SEGUIMIENTO_COBRO", "SeguimientoCobro", id);
         return true;
+    });
+
+    /// <summary>
+    /// Seguimiento de cobro: sin gestiones registradas se borra de la base. Uno cerrado con gestiones va a la papelera.
+    /// Uno abierto con gestiones no se elimina: SEGUIMIENTO_CON_GESTIONES (cerrarlo primero, cuando el saldo quede en cero).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarSeguimiento(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var seguimiento = await db.SeguimientosCobro.FindAsync(id)
+            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404);
+        var gestiones = seguimiento.FechaGestion is not null;
+        if (gestiones && seguimiento.Estado != EstadoSeguimiento.CERRADO)
+            throw new ReglaException("SEGUIMIENTO_CON_GESTIONES",
+                $"El seguimiento ya tiene gestiones registradas (la última, {seguimiento.FechaGestion!.Value.AddHours(-4):dd/MM/yyyy HH:mm}) y sigue abierto. Ciérralo primero.",
+                409, new { campo = "id", valor = id, motivo = "Abierto con gestiones" });
+        return eliminacion.Eliminar(seguimiento, "SeguimientoCobro", id, motivo, ServicioEliminacion.Vinculos((gestiones, "gestiones de cobro")));
     });
 
     private async Task<decimal> SaldoPedido(Guid pedidoId) => (await Saldos(pedidoId: pedidoId)).Sum(x => x.Saldo);

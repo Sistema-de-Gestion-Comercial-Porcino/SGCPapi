@@ -29,7 +29,7 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     }
     [HttpGet("cargos"), Authorize(Policy = "cargos.administrar")]
     public async Task<IActionResult> Cargos(Guid? pedidoId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Cargos.AsNoTracking().Where(x => pedidoId == null || x.PedidoId == pedidoId)
+        Ok(await db.Cargos.AsNoTracking().Vigentes().Where(x => pedidoId == null || x.PedidoId == pedidoId)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
     [HttpPost("cargos"), Authorize(Policy = "cargos.administrar")]
     public async Task<IActionResult> Cargo(CargoPeticion p) => StatusCode(201, new { Id = await servicio.CargoServicio(p) });
@@ -39,6 +39,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         await servicio.AnularCargo(id, p.Motivo);
         return NoContent();
     }
+    [HttpDelete("cargos/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarCargo(Guid id, string? motivo) => Ok(await servicio.EliminarCargo(id, motivo));
     /// <summary>H-04 · Resolución comercial de una entrega observada o de un pedido despachado (Ventas y Finanzas).</summary>
     [HttpPost("entregas/{id:guid}/resolucion"), Authorize(Policy = "cargos.administrar")]
     public async Task<IActionResult> ResolverEntrega(Guid id, ResolucionPeticion p)
@@ -53,7 +55,9 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     public async Task<IActionResult> Condicion(Guid id, CondicionPeticion p) => StatusCode(201, new { Id = await servicio.Condicion(id, p) });
     [HttpGet("pagos"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Pagos(Guid? clienteId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Pagos.AsNoTracking().Where(x => clienteId == null || x.ClienteId == clienteId)
+        Ok(await db.Pagos.AsNoTracking().Vigentes().Where(x => clienteId == null || x.ClienteId == clienteId)
+            // El pago de una seña eliminada sale de Cobranza junto con ella.
+            .Where(x => !db.Senas.Any(sn => sn.PagoId == x.Id && sn.EliminadoEn != null))
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id)
             .Select(x => new
             {
@@ -65,6 +69,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
             }).Paginar(pagina, tamanoPagina));
     [HttpPost("pagos"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Pago(PagoPeticion p) => StatusCode(201, new { Id = await servicio.Pago(p) });
+    [HttpDelete("pagos/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarPago(Guid id, string? motivo) => Ok(await servicio.EliminarPago(id, motivo));
     [HttpPost("pagos/{id:guid}/anular"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> AnularPago(Guid id, MotivoPeticion p)
     {
@@ -73,7 +79,7 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     }
     [HttpGet("senas"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Senas(Guid? pedidoId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Senas.AsNoTracking().Where(x => pedidoId == null || x.PedidoId == pedidoId)
+        Ok(await db.Senas.AsNoTracking().Vigentes().Where(x => pedidoId == null || x.PedidoId == pedidoId)
             .OrderBy(x => x.Id)
             .Select(x => new
             {
@@ -86,6 +92,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
             }).Paginar(pagina, tamanoPagina));
     [HttpPost("senas"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Sena(SenaPeticion p) => StatusCode(201, new { Id = await servicio.Sena(p) });
+    [HttpDelete("senas/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarSena(Guid id, string? motivo) => Ok(await servicio.EliminarSena(id, motivo));
     [HttpPost("senas/{id:guid}/aplicar"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Aplicar(Guid id, AplicarSenaPeticion p)
     {
@@ -108,7 +116,7 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Seguimientos(Guid? clienteId, EstadoSeguimiento? estado, int pagina = 1, int tamanoPagina = 20)
     {
-        var q = db.SeguimientosCobro.AsNoTracking().Where(x => estado == null || x.Estado == estado);
+        var q = db.SeguimientosCobro.AsNoTracking().Vigentes().Where(x => estado == null || x.Estado == estado);
         if (clienteId is not null)
             q = q.Where(x => db.CondicionesPago.Any(c => c.Id == x.CondicionPagoId
                 && db.Pedidos.Any(p => p.Id == c.PedidoId && p.ClienteId == clienteId)));
@@ -122,6 +130,10 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
                         PedidoId = p.Id, Pedido = p.Codigo, p.ClienteId, Cliente = cliente.Nombre, c.Vencimiento };
         return Ok(await filas.Paginar(pagina, tamanoPagina));
     }
+
+    /// <summary>Elimina un seguimiento de cobro: sin gestiones se borra; cerrado va a la papelera.</summary>
+    [HttpDelete("seguimientos-cobro/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarSeguimiento(Guid id, string? motivo) => Ok(await servicio.EliminarSeguimiento(id, motivo));
 
     /// <summary>Abre un seguimiento en PENDIENTE para una condición a crédito con saldo pendiente.</summary>
     /// <response code="201">Seguimiento creado.</response>

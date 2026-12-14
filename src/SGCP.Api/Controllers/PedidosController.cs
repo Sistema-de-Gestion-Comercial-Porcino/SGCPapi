@@ -33,7 +33,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             int pagina = 1,
             int tamanoPagina = 20)
     {
-        var q = db.Pedidos.AsNoTracking();
+        var q = db.Pedidos.AsNoTracking().Vigentes();
         if (actor.Comprador)
             q = q.Where(x => x.ClienteId == actor.ClienteId);
         if (clienteId is not null)
@@ -151,4 +151,11 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
         await servicio.Cancelar(id, p.Motivo);
         return NoContent();
     }
+    /// <summary>Elimina un pedido cancelado o cerrado (va a la papelera). Uno abierto responde PEDIDO_ABIERTO.</summary>
+    /// <param name="id">Identificador del pedido.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio).</param>
+    [HttpDelete("{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    [ProducesResponseType(typeof(EliminacionRespuesta), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Eliminar(Guid id, string? motivo) => Ok(await servicio.Eliminar(id, motivo));
 }

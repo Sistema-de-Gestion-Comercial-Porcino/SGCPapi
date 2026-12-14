@@ -36,7 +36,7 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
             int tamanoPagina = 20)
     {
         await servicio.Vencer();
-        var q = servicio.Consulta().AsNoTracking();
+        var q = servicio.Consulta().AsNoTracking().Vigentes();
         if (actor.Comprador)
             q = q.Where(x => x.ClienteId == actor.ClienteId);
         if (clienteId is not null)
@@ -193,6 +193,14 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
     public async Task<IActionResult> Rechazar(Guid id,
             MotivoPeticion p)
     { await servicio.Cambiar(id, EstadoCotizacion.RECHAZADA, p.Motivo); return NoContent(); }
+    /// <summary>Elimina la cotización: borrador sin versiones se borra; con historial va a la papelera.</summary>
+    /// <param name="id">Identificador de la cotización.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio).</param>
+    /// <response code="409">La cotización tiene un pedido vigente o ya está en la papelera.</response>
+    [HttpDelete("{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    [ProducesResponseType(typeof(EliminacionRespuesta), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Eliminar(Guid id, string? motivo) => Ok(await servicio.Eliminar(id, motivo));
     /// <summary>Crea una versión de la cotización con una nueva fecha de vencimiento.</summary>
     /// <param name="id">Identificador de la cotización de origen.</param>
     /// <param name="p">Fecha de vencimiento de la nueva versión.</param>
