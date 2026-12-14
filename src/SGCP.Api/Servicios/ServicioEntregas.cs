@@ -145,19 +145,19 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<Guid> Preparar(EntregaPeticion p) => unidad.Ejecutar(async () =>
     {
         var pedido = await db.Pedidos.Include(x => x.Detalles).SingleOrDefaultAsync(x => x.Id == p.PedidoId)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", p.PedidoId, "Pedido seleccionado");
         if (pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.");
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.").ConDetalle("PedidoId", p.PedidoId, "Pedido " + pedido.Codigo);
         // H-05: un pedido tiene una sola entrega; antes se caía en el mensaje de reservas, que confundía.
         var existente = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == pedido.Id).Select(e => (EstadoEntrega?)e.Estado).FirstOrDefaultAsync();
         if (existente is not null)
-            throw new ReglaException("PEDIDO_CON_ENTREGA", "El pedido ya tiene su entrega (" + existente.ToString()!.ToLowerInvariant() + "); no se prepara otra.");
+            throw new ReglaException("PEDIDO_CON_ENTREGA", "El pedido ya tiene su entrega (" + existente.ToString()!.ToLowerInvariant() + "); no se prepara otra.").ConDetalle("PedidoId", p.PedidoId, "Pedido " + pedido.Codigo);
         if (p.Modalidad != ModalidadEntrega.RETIRO_LOCAL && !actor.Tiene("entregas.administrar"))
-            throw new ReglaException("SIN_PERMISO", "Ventas prepara solo retiros en el local; la entrega a domicilio la prepara Administración o Reparto.", 403);
+            throw new ReglaException("SIN_PERMISO", "Ventas prepara solo retiros en el local; la entrega a domicilio la prepara Administración o Reparto.", 403).ConDetalle("", null, "Pedido " + pedido.Codigo);
         await Responsable(p.ResponsableId, p.Modalidad);
         await ValidarRuta(p.RutaId, p.ResponsableId, p.Modalidad);
         if (p.FechaPrevista.Kind != DateTimeKind.Utc || p.FechaPrevista.Year < 2020 || p.OrdenEnRuta < 1)
-            throw new ReglaException("ENTREGA_INVALIDA", "Indica fecha UTC y posición positiva.", 400);
+            throw new ReglaException("ENTREGA_INVALIDA", "Indica fecha UTC y posición positiva.", 400).ConDetalle("FechaPrevista", p.FechaPrevista, "Pedido " + pedido.Codigo);
         await ReservasCompletas(pedido);
         var entrega = new Entrega
         {
