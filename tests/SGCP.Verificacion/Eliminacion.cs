@@ -99,6 +99,7 @@ public static class Eliminacion
         await Incidencias();
         await Cotizaciones();
         await Pedidos();
+        await Cargos();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -518,5 +519,32 @@ public static class Eliminacion
         var rc = await Borrar($"cotizaciones/{ultimaCotizacion}");
         Check(rc.Estado == 200 && rc.Json!["modo"]!.ToString() == "LOGICO" && rc.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "pedido"),
             "Con el pedido cancelado, su cotización ya se puede eliminar: a la papelera");
+    }
+
+    private static string pedidoCobro = "", clienteCobro = "";
+    private static async Task<string> CargoServicio(string concepto, decimal importe) => Id(await Ok("POST", "cargos",
+        new { pedidoId = pedidoCobro, concepto, importe, acuerdoServicio = "Acordado por teléfono", prestadoEn = DateTime.UtcNow.AddMinutes(-10) }));
+    private static async Task<string> Pagar(string cargo, decimal importe) => Id(await Ok("POST", "pagos", new
+    {
+        clienteId = clienteCobro, referenciaUnica = "ELPAG-" + Guid.NewGuid().ToString("N")[..8], importe, fecha = DateTime.UtcNow.AddMinutes(-1),
+        medio = "Efectivo", aplicaciones = new[] { new { cargoId = cargo, importe } }
+    }));
+    private static async Task<decimal> SaldoCobro() => (await Ok("GET", $"saldos?pedidoId={pedidoCobro}"))["total"]!.GetValue<decimal>();
+
+    private static async Task Cargos()
+    {
+        (pedidoCobro, _) = await PedidoConfirmado(productoAlmacen, 2);
+        clienteCobro = (await Ok("GET", $"pedidos/{pedidoCobro}"))["clienteId"]!.ToString();
+        var antes = await SaldoCobro();
+        var servicio = await CargoServicio("Despiece especial", 15);
+        Check(await SaldoCobro() == antes + 15, "El cargo de servicio suma Bs 15 al saldo del pedido");
+        var r = await Borrar($"cargos/{servicio}", "Se cobró por error");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && await SaldoCobro() == antes,
+            "Cargo vigente sin pagos: se anula (el saldo vuelve) y va a la papelera");
+        Check(!await EnListado($"cargos?pedidoId={pedidoCobro}", servicio), "El cargo eliminado sale del listado del pedido");
+        var pagado = await CargoServicio("Entrega en horario especial", 10);
+        await Pagar(pagado, 10);
+        var rp = await Borrar($"cargos/{pagado}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "CARGO_CON_PAGOS", "Cargo con pagos aplicados: CARGO_CON_PAGOS");
     }
 }
