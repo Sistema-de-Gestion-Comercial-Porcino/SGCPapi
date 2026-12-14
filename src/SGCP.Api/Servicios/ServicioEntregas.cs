@@ -181,13 +181,13 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     private async Task ValidarRuta(Guid? rutaId, Guid responsable, ModalidadEntrega modalidad)
     {
         if (modalidad == ModalidadEntrega.DOMICILIO && rutaId is null)
-            throw new ReglaException("RUTA_REQUERIDA", "La entrega a domicilio requiere ruta.");
+            throw new ReglaException("RUTA_REQUERIDA", "La entrega a domicilio requiere ruta.").ConDetalle("RutaId", null, "Entrega seleccionada");
         if (rutaId is not null)
         {
             var ruta = await db.Rutas.FindAsync(rutaId);
             Validar.NoEliminado(ruta, $"La ruta {ruta?.Codigo}", "rutaId");
             if (ruta is null || ruta.ResponsableId != responsable || ruta.Estado != EstadoRuta.PLANIFICADA)
-                throw new ReglaException("RUTA_INVALIDA", "La ruta debe estar planificada y corresponder al responsable.");
+                throw new ReglaException("RUTA_INVALIDA", "La ruta debe estar planificada y corresponder al responsable.").ConDetalle("RutaId", null, ruta is null ? "Ruta seleccionada" : "Ruta " + ruta.Codigo);
         }
     }
 
@@ -197,13 +197,13 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var reservas = await db.Reservas.Where(x => ids.Contains(x.DetallePedidoId) && x.Estado == EstadoReserva.ACTIVA).ToListAsync();
         foreach (var detalle in pedido.Detalles)
             if (reservas.Where(x => x.DetallePedidoId == detalle.Id).Sum(x => x.Cantidad) != detalle.CantidadConfirmada)
-                throw new ReglaException("PEDIDO_INCOMPLETO", "Reserva toda la cantidad confirmada de cada producto antes de preparar o despachar.");
+                throw new ReglaException("PEDIDO_INCOMPLETO", "Reserva toda la cantidad confirmada de cada producto antes de preparar o despachar.").ConDetalle("FechaComprometida", null, "Pedido " + pedido.Codigo);
         foreach (var r in reservas)
         {
             var existencia = (await db.Existencias.FindAsync(r.ExistenciaId))!;
             await inventario.LoteApto(existencia.LoteId);
             if (existencia.CantidadFisica < r.Cantidad)
-                throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Stock físico insuficiente.");
+                throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Stock físico insuficiente.").ConDetalle("Cantidad", null, "Pedido " + pedido.Codigo);
         }
         return reservas;
     }
