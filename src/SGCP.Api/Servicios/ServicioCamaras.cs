@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -11,7 +12,7 @@ namespace SGCP.Api.Servicios;
 /// Cámaras y lugares de almacén (S-E). Cada error dice qué cámara, qué está mal y qué hacer, con el campo en
 /// <c>detalles</c> para que la web lo muestre junto al control correspondiente.
 /// </summary>
-public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria)
+public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria, ServicioEliminacion eliminacion)
 {
     public Task<Guid> Crear(CamaraPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -46,6 +47,21 @@ public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         camara.Activa = activa;
         auditoria.Registrar("ESTADO_CAMARA", "Camara", id);
         return true;
+    });
+
+    /// <summary>
+    /// Cámara: se borra de la base si nunca tuvo existencias ni controles de frío; con historial va a la papelera e
+    /// inactiva. Con stock se rechaza (CAMARA_CON_STOCK).
+    /// </summary>
+    public Task<EliminacionRespuesta> Eliminar(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var camara = await Buscar(id);
+        await ExigirVacia(camara, "eliminar");
+        var vinculos = ServicioEliminacion.Vinculos(
+            (await db.Existencias.AnyAsync(x => x.CamaraId == id), "existencias"),
+            (await db.ControlesFrio.AnyAsync(x => x.CamaraId == id), "controles de frío"));
+        camara.Activa = false;
+        return eliminacion.Eliminar(camara, "Camara", id, motivo, vinculos);
     });
 
     /// <summary>CAMARA_CON_STOCK si la cámara todavía guarda lotes con cantidad: dice los kg, las unidades y cuántos lotes.</summary>
