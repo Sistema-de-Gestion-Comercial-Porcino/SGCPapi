@@ -35,13 +35,13 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     });
     public Task<bool> Estado(Guid id, bool activo) => unidad.Ejecutar(async () =>
     {
-        var c = await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
+        var c = await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", null, "Cliente seleccionado");
         if (!activo)
             await VerificarDependenciasAsync(id);
         if (activo
             && c.IdentificacionFiscal != ""
             && await db.Clientes.AnyAsync(x => x.Id != id && x.Activo && x.IdentificacionFiscal == c.IdentificacionFiscal))
-            throw new ReglaException("CLIENTE_DUPLICADO", "Otra ficha activa usa esa identificación.");
+            throw new ReglaException("CLIENTE_DUPLICADO", "Otra ficha activa usa esa identificación.").ConDetalle("IdentificacionFiscal", null, "Cliente " + c.Nombre);
         c.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "Cliente", id);
         return true;
@@ -90,8 +90,9 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     public async Task VerificarDependenciasAsync(Guid id)
     {
         await VerificarPendientesAsync(id, "el cliente", "desactivar");
+        var nombre = await db.Clientes.Where(x => x.Id == id).Select(x => x.Nombre).FirstOrDefaultAsync() ?? "seleccionado";
         if (await db.Usuarios.AnyAsync(x => x.ClienteId == id && x.Estado != EstadoUsuario.DESHABILITADO))
-            throw new ReglaException("CLIENTE_CON_CUENTA", "Deshabilita primero sus cuentas de acceso.");
+            throw new ReglaException("CLIENTE_CON_CUENTA", "Deshabilita primero sus cuentas de acceso.").ConDetalle("Activo", null, "Cliente " + nombre);
     }
     /// <summary>Pedidos abiertos o cotizaciones pendientes: impiden desactivar o eliminar un cliente.</summary>
     private async Task VerificarPendientesAsync(Guid id, string quien, string accion)
