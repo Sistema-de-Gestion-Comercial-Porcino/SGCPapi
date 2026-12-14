@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Enumeraciones;
 using SGCP.Api.Patrones.Comercial;
@@ -11,7 +12,8 @@ public class ServicioConfirmarPedido(SgcpContext db,
         ServicioCotizaciones cotizaciones,
         ServicioPrecios precios,
         GeneradorCodigo codigos,
-        ServicioAuditoria auditoria)
+        ServicioAuditoria auditoria,
+        ServicioEliminacion eliminacion)
 {
     public Task<Guid> ConfirmarAsync(PedidoPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -106,5 +108,23 @@ public class ServicioConfirmarPedido(SgcpContext db,
             d.Estado = EstadoDetalle.CANCELADO;
         auditoria.Registrar("CANCELAR: " + motivo.Trim(), "Pedido", id);
         return true;
+    });
+
+    /// <summary>
+    /// Pedido: nunca se borra de la base, porque sus cargos, pagos, reservas y entrega lo nombran. Uno CANCELADO o CERRADO
+    /// va a la papelera; uno abierto no se elimina: PEDIDO_ABIERTO (cancelarlo primero, con su motivo).
+    /// </summary>
+    public Task<EliminacionRespuesta> Eliminar(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var pedido = await db.Pedidos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+        if (pedido.EstadoComercial is not (EstadoComercial.CANCELADO or EstadoComercial.CERRADO))
+            throw new ReglaException("PEDIDO_ABIERTO",
+                $"El pedido {pedido.Codigo} sigue abierto. Cancélalo primero con su motivo (o espera a que se cierre) para eliminarlo.",
+                409, new { campo = "id", valor = pedido.Codigo, motivo = "Abierto" });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (true, "cotización"),
+            (await db.Cargos.AnyAsync(x => x.PedidoId == id), "cargos"),
+            (await db.Entregas.AnyAsync(x => x.PedidoId == id), "entrega"));
+        return eliminacion.Eliminar(pedido, "Pedido", id, motivo, vinculos);
     });
 }
