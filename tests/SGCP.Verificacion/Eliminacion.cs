@@ -328,7 +328,7 @@ public static class Eliminacion
     }));
     private static async Task<string> Pesar(string lote, decimal bruto = 10.5m) =>
         Id(await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = bruto, tara = 0.5m, unidad = "kg" }));
-    private static async Task<string> Entrar(string pesaje) => Id(await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, ubicacion = "Cámara elim" }));
+    private static async Task<string> Entrar(string pesaje) => Id(await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = await CamarasDePrueba.Id(http, "Cámara elim") }));
 
     private static async Task Lotes()
     {

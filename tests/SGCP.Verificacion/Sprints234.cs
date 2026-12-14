@@ -157,7 +157,7 @@ public static class Sprints234
             var entrada = Id(await Ok("POST", "entradas-inventario", new
             {
                 pesajeId = peso,
-                ubicacion
+                camaraId = await CamarasDePrueba.Id(http, ubicacion)
             }));
             var e = (await Ok("GET", "existencias"))["elementos"]!.AsArray().Single(x => x!["loteId"]!.ToString() == lote)!;
             Check(e["cantidadFisica"]!.GetValue<decimal>() == bruto - 0.125m, "Entrada física suma neto exacto con tres decimales");
@@ -197,7 +197,7 @@ public static class Sprints234
         Check(await Error("ENTRADA_YA_REGISTRADA", "POST", "entradas-inventario", new
         {
             pesajeId = entrada1.Pesaje,
-            ubicacion = "Cámara 1"
+            camaraId = await CamarasDePrueba.Id(http, "Cámara 1")
         }), "Entrada duplicada rechazada");
         var fabricacion = Id(await Ok("POST", "ordenes-produccion", Orden(null, "FABRICACION")));
         await Ok("POST", "ordenes-produccion/" + fabricacion + "/iniciar");

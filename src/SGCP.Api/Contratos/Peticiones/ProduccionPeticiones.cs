@@ -24,7 +24,8 @@ public record LoteExternoPeticion(Guid ProductoId, [Required, StringLength(80)] 
     DateTime FechaProduccion, DateTime Vencimiento);
 public record PesajePeticion(Guid LoteId, decimal PesoBruto, decimal Tara,
     [Required, StringLength(20)] string Unidad, [StringLength(1000)] string Observacion = "");
-public record EntradaPeticion(Guid PesajeId, [Required, StringLength(180)] string Ubicacion);
+/// <summary>Entrada física: se elige la cámara de la lista; <paramref name="Ubicacion"/> es un detalle opcional (estante o nivel).</summary>
+public record EntradaPeticion(Guid PesajeId, Guid CamaraId, [StringLength(90)] string? Ubicacion = null);
 public record ReservaPeticion(Guid DetallePedidoId, Guid ExistenciaId, decimal Cantidad);
 public record FrioPeticion(Guid? LoteId, decimal Temperatura, [property: JsonRequired] EvaluacionFrio Evaluacion,
     [Required, StringLength(180)] string Ubicacion, DateTime Fecha,

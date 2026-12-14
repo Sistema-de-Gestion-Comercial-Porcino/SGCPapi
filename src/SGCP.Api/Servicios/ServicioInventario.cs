@@ -109,7 +109,18 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         await LoteApto(peso.LoteId);
         if (await db.EntradasInventario.AnyAsync(x => x.LoteId == peso.LoteId && x.ProductoId == peso.ProductoId))
             throw new ReglaException("ENTRADA_YA_REGISTRADA", "Este lote y producto ya tienen una entrada física.");
-        var existencia = new Existencia { LoteId = peso.LoteId, ProductoId = peso.ProductoId, Ubicacion = p.Ubicacion.Trim() };
+        var camara = await db.Camaras.FindAsync(p.CamaraId) ?? throw new ReglaException("CAMARA_NO_ENCONTRADA",
+            "Elige una cámara de la lista para guardar el lote.", 404, new { campo = "camaraId", valor = p.CamaraId, motivo = "No existe" });
+        Validar.NoEliminado(camara, $"La cámara {camara.Nombre}", "camaraId");
+        // El texto conserva el nombre de la cámara (y el estante, si se indicó) para el historial y las lecturas antiguas.
+        var detalle = p.Ubicacion?.Trim() ?? "";
+        var existencia = new Existencia
+        {
+            LoteId = peso.LoteId,
+            ProductoId = peso.ProductoId,
+            CamaraId = camara.Id,
+            Ubicacion = detalle.Length == 0 ? camara.Nombre : camara.Nombre + " · " + detalle
+        };
         var entrada = new EntradaInventario
         {
             PesajeId = peso.Id,
