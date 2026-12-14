@@ -47,22 +47,22 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     public Task<Guid> Sanidad(Guid id, SanidadPeticion p) => unidad.Ejecutar(async () =>
     {
         Validar.FechaReal(p.Fecha);
-        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404).ConDetalle("Id", null, "Animal seleccionado");
         // Un animal rechazado o faenado ya no admite controles: ni un «Aprobado» que lo rehabilite ni un segundo rechazo
         // que duplique la incidencia.
         if (animal.Estado == EstadoAnimal.BLOQUEADO)
             throw new ReglaException("ANIMAL_NO_REHABILITABLE", p.Resultado == ResultadoSanitario.APROBADO
                 ? "No se revierte un bloqueo ni un faeneo mediante otro control."
-                : "El animal ya está rechazado: su incidencia está registrada y no se rechaza otra vez.");
+                : "El animal ya está rechazado: su incidencia está registrada y no se rechaza otra vez.").ConDetalle("Resultado", p.Resultado, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         if (animal.Estado == EstadoAnimal.FAENADO)
-            throw new ReglaException("ANIMAL_NO_REHABILITABLE", "No se revierte un bloqueo ni un faeneo mediante otro control.");
+            throw new ReglaException("ANIMAL_NO_REHABILITABLE", "No se revierte un bloqueo ni un faeneo mediante otro control.").ConDetalle("Resultado", p.Resultado, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         if (await db.ControlesSanitarios.AnyAsync(x => x.AnimalId == id && x.Fecha >= p.Fecha))
-            throw new ReglaException("CONTROL_FUERA_DE_ORDEN", "La fecha debe ser posterior al último control.");
+            throw new ReglaException("CONTROL_FUERA_DE_ORDEN", "La fecha debe ser posterior al último control.").ConDetalle("Fecha", p.Fecha, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         var observacion = p.Observacion?.Trim() ?? "";
         if (p.Resultado == ResultadoSanitario.RECHAZADO && observacion.Length < 3)
             throw new ReglaException("MOTIVO_REQUERIDO", animal.Estado == EstadoAnimal.APTO
                 ? "El animal estaba apto: explica en la observación qué le pasó para rechazarlo ahora."
-                : "Explica en la observación el motivo del rechazo.", 400);
+                : "Explica en la observación el motivo del rechazo.", 400).ConDetalle("Observacion", p.Observacion, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         var estadoAnterior = animal.Estado;
         var c = new ControlSanitario { AnimalId = id, Resultado = p.Resultado, Fecha = p.Fecha, Observacion = observacion, ResponsableId = actor.Id };
         db.ControlesSanitarios.Add(c);
@@ -88,7 +88,7 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         var animal = id is null ? null : await db.Animales.FindAsync(id);
         if (animal is null || !animal.Activo || animal.Estado != EstadoAnimal.APTO)
-            throw new ReglaException("ANIMAL_RECHAZADO", "Se requiere un animal activo con control sanitario aprobado.");
+            throw new ReglaException("ANIMAL_RECHAZADO", "Se requiere un animal activo con control sanitario aprobado.").ConDetalle("AnimalId", null, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
     }
 
     public Task<Guid> Crear(OrdenPeticion p) => unidad.Ejecutar(async () =>
