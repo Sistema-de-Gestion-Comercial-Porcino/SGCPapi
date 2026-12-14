@@ -59,6 +59,7 @@ public static class PendientesSebastian
         {
             productoKg = await Producto("kg");
             await PesajePorUnidad();
+            await PesajeEnKg();
             await CamarasAltaEdicionEstado();
             await EntradaSinEspacioEInactiva();
             await RechazoDeUnaCamara();
@@ -91,6 +92,21 @@ public static class PendientesSebastian
         var existencia = (await Ok("GET", $"existencias?camaraId={camara}"))["elementos"]!.AsArray().Single()!;
         Check(existencia["cantidadFisica"]!.GetValue<decimal>() == 5 && existencia["disponible"]!.GetValue<decimal>() == 5 && existencia["unidad"]!.ToString() == "unidad",
             "Al dar entrada hay 5 unidades disponibles, no 5 kg");
+    }
+
+    /// <summary>S-A · en kg el pesaje sigue igual: bruto menos tara, y no admite una cantidad.</summary>
+    private static async Task PesajeEnKg()
+    {
+        var lote = await LoteExterno(productoKg);
+        var conCantidad = await Call("POST", "pesajes", new { loteId = lote, unidad = "kg", pesoBruto = 12.5m, tara = 0.5m, cantidad = 12m });
+        Check(conCantidad.Estado == 400 && Codigo(conCantidad.Json) == "PESAJE_CANTIDAD_NO_CORRESPONDE" && Campo(conCantidad.Json) == "Cantidad",
+            "En un lote en kg, enviar Cantidad responde PESAJE_CANTIDAD_NO_CORRESPONDE");
+        var taraMala = await Call("POST", "pesajes", new { loteId = lote, unidad = "kg", pesoBruto = 12.5m, tara = 13m });
+        Check(taraMala.Estado == 400 && Codigo(taraMala.Json) == "TARA_INVALIDA" && Campo(taraMala.Json) == "Tara",
+            "La tara mayor que el bruto sigue rechazada, ahora en el campo Tara y con el lote");
+        await Ok("POST", "pesajes", new { loteId = lote, unidad = "kg", pesoBruto = 12.5m, tara = 0.5m });
+        var guardado = (await Ok("GET", $"pesajes?loteId={lote}"))["elementos"]!.AsArray().Single()!;
+        Check(guardado["neto"]!.GetValue<decimal>() == 12 && guardado["tara"]!.GetValue<decimal>() == 0.5m, "Bruto 12,5 y tara 0,5 dan neto 12 kg, como antes");
     }
 
     private static async Task CamarasAltaEdicionEstado()
