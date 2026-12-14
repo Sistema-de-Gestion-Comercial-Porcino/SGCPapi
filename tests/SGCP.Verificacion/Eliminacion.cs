@@ -90,6 +90,7 @@ public static class Eliminacion
         await Rutas();
         await Animales();
         await ControlesSanitarios();
+        await Ordenes();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -268,5 +269,40 @@ public static class Eliminacion
         Check((await Ok("GET", "animales?busqueda=ELANI-5"))["elementos"]!.AsArray().Single()!["estado"]!.ToString() == "PENDIENTE",
             "Sin controles, el animal vuelve a PENDIENTE");
         Check(await Estado() == "BLOQUEADO", "El animal con el rechazo conservado sigue bloqueado");
+    }
+
+    private static async Task<string> Orden(string tipo, string? animal, string? producto = null) => Id(await Ok("POST", "ordenes-produccion", new
+    {
+        tipo, animalId = animal, inicioPrevisto = DateTime.UtcNow, finPrevisto = DateTime.UtcNow.AddHours(4), observacion = "Prueba elim",
+        previsiones = producto is null ? null : new[] { new { productoId = producto, cantidadEstimada = 12.5m, unidad = "kg" } }
+    }));
+
+    private static async Task Ordenes()
+    {
+        var producto = await Producto("ELPRD9", await Clasificacion("ELCLS9"));
+        var animal = await Animal("ELANI-6");
+        await Control(animal, "APROBADO", 30);
+        var planificada = await Orden("FAENEO", animal, producto);
+        Check((await Ok("GET", $"ordenes-produccion/{planificada}"))["previsiones"]!.AsArray().Count == 1, "La orden planificada tiene su previsión");
+        Check(await Modo($"ordenes-produccion/{planificada}") == "FISICO" && (await Call("GET", $"ordenes-produccion/{planificada}")).Estado == 404,
+            "Orden planificada: borrado físico, junto con sus previsiones");
+        var enProceso = await Orden("FABRICACION", null);
+        await Ok("POST", $"ordenes-produccion/{enProceso}/iniciar");
+        var r = await Borrar($"ordenes-produccion/{enProceso}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "ORDEN_EN_PROCESO" && r.Json["mensaje"]!.ToString().Contains("OP-"),
+            "Orden en proceso: ORDEN_EN_PROCESO con su código");
+        await Ok("POST", $"ordenes-produccion/{enProceso}/anular", new { motivo = "Se programó por error" });
+        Check(await Modo($"ordenes-produccion/{enProceso}") == "FISICO", "Orden anulada sin consumos ni resultados: borrado físico");
+        var confirmada = await Orden("FAENEO", animal);
+        await Ok("POST", $"ordenes-produccion/{confirmada}/iniciar");
+        await Ok("POST", $"ordenes-produccion/{confirmada}/confirmar", new
+        {
+            resultados = new[] { new { productoId = producto, codigoLote = "ELLOT-OP", vencimiento = DateTime.UtcNow.AddDays(10) } }
+        });
+        var rc = await Borrar($"ordenes-produccion/{confirmada}");
+        Check(rc.Estado == 200 && rc.Json!["modo"]!.ToString() == "LOGICO" && rc.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "lotes"),
+            "Orden confirmada: a la papelera, con el vínculo «lotes»");
+        Check(!await EnListado("ordenes-produccion?tamanoPagina=100", confirmada) && (await Call("GET", $"ordenes-produccion/{confirmada}")).Estado == 200,
+            "La orden eliminada sale del listado, pero su detalle sigue disponible para la trazabilidad del lote");
     }
 }
