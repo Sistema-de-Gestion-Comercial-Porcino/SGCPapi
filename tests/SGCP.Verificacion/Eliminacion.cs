@@ -73,6 +73,7 @@ public static class Eliminacion
             "La sesión del superadministrador lleva el permiso");
 
         await Clasificaciones();
+        await Productos();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -95,5 +96,29 @@ public static class Eliminacion
         var auditoria = (await Ok("GET", "auditoria?accion=ELIMINAR_FISICO&modulo=ClasificacionProducto"))["elementos"]!.AsArray();
         Check(auditoria.Any(x => x!["entidadId"]!.ToString() == vacia && x["operacion"]!.ToString().EndsWith("Prueba del verificador")),
             "La auditoría guarda el modo y el motivo");
+    }
+
+    private static async Task Productos()
+    {
+        var clasificacion = await Clasificacion("ELCLS3");
+        var nuevo = await Producto("ELPRD2", clasificacion);
+        Check(await Modo($"productos/{nuevo}") == "FISICO" && (await Call("GET", $"productos/{nuevo}")).Estado == 404,
+            "Producto sin uso: borrado físico");
+        var conPrecio = await Producto("ELPRD3", clasificacion);
+        await Ok("POST", $"productos/{conPrecio}/precios", new { costoReferencia = 20, precioVenta = 30, vigenteDesde = DateTime.UtcNow.AddMinutes(-5) });
+        var r = await Borrar($"productos/{conPrecio}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "precios"),
+            "Producto con precios: a la papelera, con el vínculo «precios»");
+        Check(!await EnListado("productos?busqueda=ELPRD3", conPrecio) && (await Ok("GET", $"productos/{conPrecio}"))["activo"]!.GetValue<bool>() == false,
+            "El producto eliminado sale del listado, pero su ficha sigue disponible para el historial");
+        Check((await Call("POST", $"productos/{conPrecio}/estado", new { activo = true })).Json?["codigo"]?.ToString() == "REGISTRO_ELIMINADO",
+            "Un producto en la papelera no se puede reactivar");
+        Check(await Rechazo($"productos/{conPrecio}") == "REGISTRO_ELIMINADO", "Eliminar dos veces responde REGISTRO_ELIMINADO");
+        Check(await Modo($"clasificaciones/{clasificacion}") == "LOGICO",
+            "Clasificación cuyos productos están todos eliminados: a la papelera");
+        var enPedido = (await Ok("GET", "productos?busqueda=CU05PRD"))["elementos"]!.AsArray().Single()!;
+        var rp = await Borrar($"productos/{Id(enPedido)}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "PRODUCTO_CON_PEDIDOS" && rp.Json["mensaje"]!.ToString().Contains("CU05PRD"),
+            "Producto en un pedido abierto: PRODUCTO_CON_PEDIDOS con su nombre y el pedido");
     }
 }
