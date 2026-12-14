@@ -17,7 +17,11 @@ public abstract class FabricaResultado
         OrdenProduccion orden, Producto producto, string codigo, DateTime vence, string procedencia, TipoProducto familia)
     {
         if (producto.ClasificacionProducto.Familia != familia)
-            throw new ReglaException("PRODUCTO_INCOMPATIBLE", "El tipo de producto no corresponde a esta producción.");
+            throw new ReglaException("PRODUCTO_INCOMPATIBLE",
+                orden.Tipo == TipoOrdenProduccion.FAENEO
+                    ? $"Un faeneo solo produce carne fresca; “{producto.Nombre}” es {NombreFamilia(producto.ClasificacionProducto.Familia)}."
+                    : $"Una fabricación solo produce derivados; “{producto.Nombre}” es {NombreFamilia(producto.ClasificacionProducto.Familia)}.", 400,
+                new { campo = "ProductoId", valor = producto.Nombre, motivo = "Familia incompatible" });
         var lote = new Lote
         {
             Codigo = codigo.Trim(),
@@ -38,6 +42,14 @@ public abstract class FabricaResultado
             FechaRegistro = DateTime.UtcNow
         });
     }
+
+    /// <summary>Familia en palabras: «carne fresca», «un derivado» o «un insumo».</summary>
+    protected static string NombreFamilia(TipoProducto familia) => familia switch
+    {
+        TipoProducto.CARNE_FRESCA => "carne fresca",
+        TipoProducto.DERIVADO => "un derivado",
+        _ => "un insumo"
+    };
 }
 
 public class FabricaFaeneo : FabricaResultado
@@ -61,5 +73,5 @@ public class SelectorFabrica(IEnumerable<FabricaResultado> fabricas)
 {
     private readonly IReadOnlyDictionary<TipoOrdenProduccion, FabricaResultado> disponibles = fabricas.ToDictionary(x => x.Tipo);
     public FabricaResultado Para(TipoOrdenProduccion tipo) => disponibles.TryGetValue(tipo, out var fabrica)
-        ? fabrica : throw new ReglaException("TIPO_NO_IMPLEMENTADO", "Tipo de producción no disponible.", 400);
+        ? fabrica : throw new ReglaException("TIPO_NO_IMPLEMENTADO", $"El tipo de producción {tipo} no está disponible.", 400);
 }

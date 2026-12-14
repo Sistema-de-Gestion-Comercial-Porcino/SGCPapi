@@ -216,11 +216,23 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
             }
         }
         var ids = new List<Guid>();
-        foreach (var r in p.Resultados)
+        for (var i = 0; i < p.Resultados.Count; i++)
         {
+            var r = p.Resultados[i];
+            var campo = $"Resultados[{i}].ProductoId";
             Validar.Previstas(DateTime.UtcNow, r.Vencimiento);
-            var producto = await db.Productos.Include(x => x.ClasificacionProducto).SingleOrDefaultAsync(x => x.Id == r.ProductoId && x.Activo && x.ClasificacionProducto.Activo)
-                ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona productos activos del catálogo.");
+            var producto = await db.Productos.Include(x => x.ClasificacionProducto).SingleOrDefaultAsync(x => x.Id == r.ProductoId)
+                ?? throw new ReglaException("PRODUCTO_NO_ENCONTRADO",
+                    $"El producto del resultado {i + 1} no existe. Actualiza la lista de productos y elígelo de nuevo.", 404,
+                    new { campo, valor = r.ProductoId, motivo = "No existe" });
+            if (!producto.ClasificacionProducto.Activo)
+                throw new ReglaException("PRODUCTO_NO_ACTIVO",
+                    $"La clasificación “{producto.ClasificacionProducto.Nombre}” del producto “{producto.Nombre}” está inactiva: actívala en Clasificaciones (y luego el producto) o quita el producto.", 409,
+                    new { campo, valor = producto.Nombre, motivo = "Clasificación inactiva" });
+            if (!producto.Activo)
+                throw new ReglaException("PRODUCTO_NO_ACTIVO",
+                    $"El producto “{producto.Nombre}” está inactivo: actívalo en Productos o quítalo de los resultados.", 409,
+                    new { campo, valor = producto.Nombre, motivo = "Inactivo" });
             var (lote, resultado) = fabricas.Para(orden.Tipo).Crear(orden, producto, r.CodigoLote, r.Vencimiento, origen);
             db.Lotes.Add(lote);
             db.ResultadosProduccion.Add(resultado);
