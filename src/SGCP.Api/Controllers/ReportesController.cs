@@ -36,7 +36,7 @@ public class ReportesController(ReportesFacade facade, ExportadorReportes export
         {
             "pdf" => File(exportador.PdfReporte(reporte, tipo, await facade.FiltrosPdf(tipo, filtro)), "application/pdf", "SGCP_" + tipo + ".pdf"),
             "xlsx" => File(exportador.Excel(reporte), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "SGCP_" + tipo + ".xlsx"),
-            _ => throw new ReglaException("FORMATO_INVALIDO", "Selecciona pdf o xlsx.", 400)
+            _ => throw new ReglaException("FORMATO_INVALIDO", "Selecciona pdf o xlsx.", 400).ConDetalle("Formato", null, "Reporte seleccionado")
         };
     }
 }
@@ -46,21 +46,21 @@ public class ConstanciasController(SgcpContext db, ActorActual actor, Exportador
 {
     [HttpGet("entregas/{id:guid}/constancia")]
     public async Task<IActionResult> Constancia(Guid id) => await Emitir(await db.Entregas.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id)
-        ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404));
+        ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404).ConDetalle("EntregaId", null, "Entrega seleccionada"));
 
     // Para quien solo conoce el pedido (Ventas, comprador): toma la entrega ENTREGADA más reciente del pedido.
     [HttpGet("pedidos/{pedidoId:guid}/constancia")]
     public async Task<IActionResult> ConstanciaPorPedido(Guid pedidoId)
     {
         if (!actor.Comprador && !actor.Tiene("saldos.consultar") && !actor.Principal.IsInRole("ADMINISTRADOR"))
-            throw new ReglaException("SIN_PERMISO", "No tienes acceso a esta constancia.", 403);
+            throw new ReglaException("SIN_PERMISO", "No tienes acceso a esta constancia.", 403).ConDetalle("", null, "Reporte seleccionado");
         var clienteId = await db.Pedidos.AsNoTracking().Where(x => x.Id == pedidoId).Select(x => (Guid?)x.ClienteId).SingleOrDefaultAsync()
-            ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", null, "Pedido seleccionado");
         if (actor.Comprador)
             actor.VerCliente(clienteId);
         var entrega = await db.Entregas.AsNoTracking().Where(x => x.PedidoId == pedidoId && x.Estado == EstadoEntrega.ENTREGADA)
             .OrderByDescending(x => x.FechaReal).ThenBy(x => x.Id).FirstOrDefaultAsync()
-            ?? throw new ReglaException("RECEPCION_PENDIENTE", "El pedido todavía no tiene una entrega confirmada.");
+            ?? throw new ReglaException("RECEPCION_PENDIENTE", "El pedido todavía no tiene una entrega confirmada.").ConDetalle("Id", null, "Reporte seleccionado");
         return await Emitir(entrega);
     }
 
@@ -72,12 +72,12 @@ public class ConstanciasController(SgcpContext db, ActorActual actor, Exportador
             actor.VerCliente(pedido.ClienteId);
         // H-14 (decisión del equipo): además de Ventas/Finanzas, la abren el ADMINISTRADOR y el repartidor responsable de esa entrega.
         else if (!actor.Tiene("saldos.consultar") && !actor.Principal.IsInRole("ADMINISTRADOR") && entrega.ResponsableId != actor.Id)
-            throw new ReglaException("SIN_PERMISO", "No tienes acceso a esta constancia.", 403);
+            throw new ReglaException("SIN_PERMISO", "No tienes acceso a esta constancia.", 403).ConDetalle("", null, "Pedido " + pedido.Codigo);
         var recepcion = await db.Recepciones.AsNoTracking().SingleOrDefaultAsync(x => x.EntregaId == id && x.Estado == EstadoRecepcion.CONFIRMADA);
         if (recepcion is null)
-            throw new ReglaException("RECEPCION_PENDIENTE", "La recepción todavía no está confirmada en el servidor.");
+            throw new ReglaException("RECEPCION_PENDIENTE", "La recepción todavía no está confirmada en el servidor.").ConDetalle("Id", null, "Pedido " + pedido.Codigo);
         if (!recepcion.Conforme || entrega.Estado != EstadoEntrega.ENTREGADA)
-            throw new ReglaException("RECEPCION_OBSERVADA", "Una recepción observada no emite constancia definitiva.");
+            throw new ReglaException("RECEPCION_OBSERVADA", "Una recepción observada no emite constancia definitiva.").ConDetalle("Id", null, "Pedido " + pedido.Codigo);
         var evidencias = await db.EvidenciasRecepcion.AsNoTracking().Where(x => x.RecepcionId == recepcion.Id).ToListAsync();
         var tabla = new TablaReporte("Constancia de entrega", ["Dato", "Valor"],
         [
@@ -105,5 +105,5 @@ public class FiscalController(ServicioFiscal servicio, SgcpContext db) : Control
     public async Task<IActionResult> Registrar(Guid pedidoId) => Ok(await servicio.Registrar(pedidoId));
     [HttpGet]
     public async Task<IActionResult> Consultar(Guid pedidoId) => Ok(await db.ComprobantesFiscales.AsNoTracking()
-        .SingleOrDefaultAsync(x => x.PedidoId == pedidoId) ?? throw new ReglaException("NO_ENCONTRADO", "Operación fiscal no registrada.", 404));
+        .SingleOrDefaultAsync(x => x.PedidoId == pedidoId) ?? throw new ReglaException("NO_ENCONTRADO", "Operación fiscal no registrada.", 404).ConDetalle("Id", null, "Operación fiscal no registrada"));
 }
