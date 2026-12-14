@@ -75,6 +75,7 @@ public static class Eliminacion
         await Clasificaciones();
         await Productos();
         await Precios();
+        await Clientes();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -140,5 +141,29 @@ public static class Eliminacion
         Check(await Modo($"precios/{pasado}") == "LOGICO", "Precio que ya rigió: a la papelera");
         lista = (await Ok("GET", $"productos/{producto}/precios")).AsArray();
         Check(lista.Count == 1 && lista[0]!["id"]!.ToString() == actual, "El historial de precios ya no muestra los eliminados");
+    }
+
+    private static async Task Clientes()
+    {
+        object Ficha(string nombre) => new { nombre, tipo = "Restaurante", telefono = "70000010", direccion = "", identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" };
+        var nuevo = Id(await Ok("POST", "clientes", Ficha("Cliente elim nuevo")));
+        Check(await Modo($"clientes/{nuevo}") == "FISICO", "Cliente sin historial: borrado físico");
+        await Ok("POST", "auth/registro-comprador", new { nombre = "Comprador papelera", login = "comprador.papelera", correo = "comprador.papelera@prueba.local", clave = "Comprador-Elim-2026!", telefono = "70000011" });
+        var sesion = await Ok("POST", "auth/login", new { login = "comprador.papelera", clave = "Comprador-Elim-2026!" });
+        var conCuenta = sesion["usuario"]!["clienteId"]!.ToString();
+        var r = await Borrar($"clientes/{conCuenta}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "cuenta de comprador"),
+            "Cliente con cuenta de comprador: a la papelera");
+        Check(!await EnListado("clientes?busqueda=Comprador%20papelera", conCuenta), "El cliente eliminado sale del listado");
+        Check((await Call("POST", "auth/login", new { login = "comprador.papelera", clave = "Comprador-Elim-2026!" })).Estado is 401 or 403,
+            "Su cuenta de comprador queda deshabilitada");
+        Token(sesion["token"]!.ToString());
+        Check((await Call("GET", "auth/yo")).Estado == 401, "Y la sesión abierta se cierra");
+        Token(admin);
+        var conPedido = (await Ok("POST", "auth/login", new { login = "comprador.cu05", clave = "Comprador-CU08-2026!" }))["usuario"]!["clienteId"]!.ToString();
+        Token(admin);
+        var rp = await Borrar($"clientes/{conPedido}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() is "CLIENTE_CON_PEDIDOS" or "CLIENTE_CON_SALDO",
+            "Cliente con pedidos abiertos: se rechaza y dice qué resolver");
     }
 }
