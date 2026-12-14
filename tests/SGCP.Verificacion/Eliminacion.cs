@@ -96,6 +96,7 @@ public static class Eliminacion
         await Entradas();
         await Reservas();
         await ControlesFrio();
+        await Incidencias();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -450,5 +451,23 @@ public static class Eliminacion
         Check((await Ok("GET", "lotes?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == lote)!["estado"]!.ToString() == "BLOQUEADO",
             "El lote sigue bloqueado aunque se elimine el control que lo bloqueó");
         Check((await Borrar($"controles-frio/{Guid.NewGuid()}")).Estado == 404, "Eliminar un control de frío que no existe responde 404");
+    }
+
+    private static async Task Incidencias()
+    {
+        var lote = await LoteExterno("ELLOT-11");
+        await Ok("POST", $"lotes/{lote}/rechazar", new { motivo = "Olor extraño al abrir la caja" });
+        var incidencia = Id((await Ok("GET", "incidencias?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["loteId"]?.ToString() == lote)!);
+        var r = await Borrar($"incidencias/{incidencia}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "INCIDENCIA_ABIERTA" && r.Json["mensaje"]!.ToString().Contains("Olor extraño"),
+            "Incidencia abierta: INCIDENCIA_ABIERTA con su motivo");
+        await Ok("POST", $"incidencias/{incidencia}/resolver", new { motivo = "Se devolvió al proveedor" });
+        var rl = await Borrar($"incidencias/{incidencia}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && rl.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "lote"),
+            "Incidencia resuelta: a la papelera, con el vínculo «lote»");
+        Check(!await EnListado("incidencias?tamanoPagina=100", incidencia), "La incidencia eliminada sale del listado");
+        var auditoria = (await Ok("GET", "auditoria?accion=ELIMINAR_LOGICO&modulo=Incidencia"))["elementos"]!.AsArray();
+        Check(auditoria.Any(x => x!["entidadId"]!.ToString() == incidencia && x["operacion"]!.ToString().Contains("(lote)")),
+            "La auditoría guarda la eliminación lógica con su vínculo");
     }
 }
