@@ -83,6 +83,7 @@ public static class Eliminacion
         await Clientes();
         await Usuarios();
         await Transportes();
+        await Rutas();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -211,5 +212,14 @@ public static class Eliminacion
             "El transporte eliminado sale del listado");
         Check((await Call("POST", "rutas", new { transporteId = usado, responsableId = repartidor, fecha = DateTime.UtcNow.AddDays(1), zona = "Otra" })).Json?["codigo"]?.ToString() == "TRANSPORTE_INACTIVO",
             "Una ruta nueva no puede usar un transporte eliminado");
+    }
+
+    private static async Task Rutas()
+    {
+        var ruta = await Ruta(await Transporte("ELTRA3"), "Zona elim 2");
+        Check((await Ok("GET", "rutas?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == ruta), "La ruta nueva aparece en el listado");
+        Check(await Modo($"rutas/{ruta}") == "FISICO", "Ruta sin entregas: borrado físico");
+        Check(!(await Ok("GET", "rutas?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == ruta), "Y sale del listado");
+        Check((await Borrar($"rutas/{Guid.NewGuid()}")).Estado == 404, "Eliminar una ruta que no existe responde 404");
     }
 }
