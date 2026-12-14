@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -10,7 +11,8 @@ using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
 public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
-    ServicioAuditoria auditoria, ServicioInventario inventario, SelectorFabrica fabricas, GeneradorCodigo codigos)
+    ServicioAuditoria auditoria, ServicioInventario inventario, SelectorFabrica fabricas, GeneradorCodigo codigos,
+    ServicioEliminacion eliminacion)
 {
     public Task<Guid> Animal(Guid? id, AnimalPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -35,6 +37,8 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         if (!activo && await db.OrdenesProduccion.AnyAsync(x => x.AnimalId == id &&
             (x.Estado == EstadoOrdenProduccion.PLANIFICADA || x.Estado == EstadoOrdenProduccion.EN_PROCESO)))
             throw new ReglaException("ANIMAL_EN_PRODUCCION", "Anula o concluye primero la orden pendiente.");
+        if (activo)
+            Validar.NoEliminado(animal, $"El animal {animal.Identificacion}", "id");
         animal.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "Animal", id);
         return true;
@@ -224,4 +228,25 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
 
     private async Task<OrdenProduccion> Orden(Guid id) => await db.OrdenesProduccion.FindAsync(id)
         ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404);
+
+    /// <summary>
+    /// Animal: se borra si no tiene controles sanitarios, incidencias ni órdenes; con historial va a la papelera e inactivo.
+    /// No se elimina mientras tenga una orden PLANIFICADA o EN_PROCESO.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarAnimal(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+        var pendiente = await db.OrdenesProduccion.Where(x => x.AnimalId == id &&
+            (x.Estado == EstadoOrdenProduccion.PLANIFICADA || x.Estado == EstadoOrdenProduccion.EN_PROCESO)).Select(x => x.Codigo).FirstOrDefaultAsync();
+        if (pendiente is not null)
+            throw new ReglaException("ANIMAL_EN_PRODUCCION",
+                $"El animal {animal.Identificacion} está en la orden {pendiente}, que sigue pendiente. Anúlala o confírmala antes de eliminarlo.",
+                409, new { campo = "id", valor = animal.Identificacion, motivo = "Orden pendiente" });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (await db.ControlesSanitarios.AnyAsync(x => x.AnimalId == id), "controles sanitarios"),
+            (await db.Incidencias.AnyAsync(x => x.AnimalId == id), "incidencias"),
+            (await db.OrdenesProduccion.AnyAsync(x => x.AnimalId == id), "órdenes de producción"));
+        animal.Activo = false;
+        return eliminacion.Eliminar(animal, "Animal", id, motivo, vinculos);
+    });
 }

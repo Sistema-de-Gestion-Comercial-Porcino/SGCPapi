@@ -17,7 +17,7 @@ public class ProduccionController(SgcpContext db, ServicioProduccion servicio) :
     [HttpGet("animales")]
     public async Task<IActionResult> Animales(string? busqueda, EstadoAnimal? estado, int pagina = 1, int tamanoPagina = 20)
     {
-        var q = db.Animales.AsNoTracking();
+        var q = db.Animales.AsNoTracking().Vigentes();
         if (!string.IsNullOrWhiteSpace(busqueda))
             q = q.Where(x => x.Identificacion.Contains(busqueda.Trim()) || x.Proveedor.Contains(busqueda.Trim()));
         if (estado is not null)
@@ -37,6 +37,12 @@ public class ProduccionController(SgcpContext db, ServicioProduccion servicio) :
         await servicio.CambiarEstadoAnimal(id, p.Activo);
         return NoContent();
     }
+
+    /// <summary>Elimina un animal: definitivo si no tiene controles, incidencias ni órdenes; si no, a la papelera e inactivo.</summary>
+    /// <param name="id">Animal.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    [HttpDelete("animales/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarAnimal(Guid id, string? motivo) => Ok(await servicio.EliminarAnimal(id, motivo));
 
     [HttpGet("animales/{id:guid}/controles-sanitarios")]
     public async Task<IActionResult> Controles(Guid id) => Ok(await db.ControlesSanitarios.AsNoTracking()
