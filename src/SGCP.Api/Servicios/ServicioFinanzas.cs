@@ -23,7 +23,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         {
             if (clienteId is not null)
                 actor.VerCliente(clienteId.Value);
-            clienteId = actor.ClienteId ?? throw new ReglaException("SIN_CLIENTE", "Cuenta sin cliente asociado.", 403);
+            clienteId = actor.ClienteId ?? throw new ReglaException("SIN_CLIENTE", "Cuenta sin cliente asociado.", 403).ConDetalle("ClienteId", null, "Operación de cobranza seleccionada");
         }
         var filas = await (from c in db.Cargos.AsNoTracking()
                            join p in db.Pedidos on c.PedidoId equals p.Id
@@ -446,9 +446,9 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
 
     private async Task<Pedido> PedidoVigente(Guid id)
     {
-        var pedido = await db.Pedidos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+        var pedido = await db.Pedidos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", null, "Pedido seleccionado");
         if (pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.");
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.").ConDetalle("PedidoId", null, "Pedido " + pedido.Codigo);
         return pedido;
     }
 }
