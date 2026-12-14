@@ -124,6 +124,36 @@ public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
             decimal.Round(Math.Max(0, camara.CapacidadKg - kg), 3), porcentaje, unidades, lotes.Count, lotes);
     }
 
+    /// <summary>
+    /// Listado de cámaras vigentes con su ocupación. La búsqueda por código o nombre no distingue mayúsculas ni tildes
+    /// («camara» encuentra «Cámara 1»). Usa el mismo ResultadoPaginado y los mismos tamaños de página que el resto.
+    /// </summary>
+    public async Task<ResultadoPaginado<CamaraResumen>> Listar(bool? activa, string? busqueda, int pagina, int tamano)
+    {
+        if (pagina < 1 || pagina > 100000 || !new[] { 10, 20, 50, 100 }.Contains(tamano))
+            throw new ReglaException("PAGINACION_INVALIDA", "Usa una página positiva y tamaño 10, 20, 50 o 100.", 400);
+        var camaras = await db.Camaras.AsNoTracking().Vigentes().Where(x => activa == null || x.Activa == activa).ToListAsync();
+        var clave = Datos.DatosIniciales.ClaveUbicacion(busqueda ?? "");
+        if (clave.Length > 0)
+            camaras = [.. camaras.Where(c => Datos.DatosIniciales.ClaveUbicacion(c.Codigo + " " + c.Nombre).Contains(clave))];
+        var ids = camaras.Select(c => c.Id).ToList();
+        var filas = await (from e in db.Existencias
+                           join l in db.Lotes on e.LoteId equals l.Id
+                           where e.CamaraId != null && ids.Contains(e.CamaraId.Value) && e.CantidadFisica > 0
+                           select new { CamaraId = e.CamaraId!.Value, e.CantidadFisica, l.Unidad }).ToListAsync();
+        var porCamara = filas.GroupBy(x => x.CamaraId).ToDictionary(g => g.Key, g => g.ToList());
+        var total = camaras.Count;
+        var elementos = camaras.OrderBy(c => c.Codigo).Skip((pagina - 1) * tamano).Take(tamano).Select(c =>
+        {
+            var propias = porCamara.GetValueOrDefault(c.Id) ?? [];
+            var kg = decimal.Round(propias.Sum(x => EnKg(x.CantidadFisica, x.Unidad)), 3);
+            return new CamaraResumen(c.Id, c.Codigo, c.Nombre, c.Tipo.ToString(), c.CapacidadKg, c.TemperaturaMinima, c.TemperaturaMaxima,
+                c.Activa, kg, decimal.Round(Math.Max(0, c.CapacidadKg - kg), 3), c.CapacidadKg > 0 ? decimal.Round(kg * 100m / c.CapacidadKg, 1) : 0m,
+                propias.Where(x => x.Unidad == "unidad").Sum(x => x.CantidadFisica), propias.Count);
+        }).ToList();
+        return new(elementos, pagina, tamano, total, (int)Math.Ceiling((double)total / tamano));
+    }
+
     /// <summary>Cantidad expresada en kg; 0 para «unidad».</summary>
     public static decimal EnKg(decimal cantidad, string unidad) => unidad switch
     {
@@ -181,3 +211,7 @@ public record LoteEnCamara(Guid ExistenciaId, Guid LoteId, string Lote, string P
 /// <summary>Ocupación de una cámara en kg, con las unidades aparte.</summary>
 public record OcupacionCamara(Guid Id, string Codigo, string Nombre, decimal CapacidadKg, decimal KgOcupados, decimal KgLibres,
     decimal Porcentaje, decimal Unidades, int CantidadLotes, IReadOnlyList<LoteEnCamara> Lotes);
+
+/// <summary>Una cámara del listado, con su ocupación resumida.</summary>
+public record CamaraResumen(Guid Id, string Codigo, string Nombre, string Tipo, decimal CapacidadKg, decimal? TemperaturaMinima,
+    decimal? TemperaturaMaxima, bool Activa, decimal KgOcupados, decimal KgLibres, decimal Porcentaje, decimal Unidades, int CantidadLotes);
