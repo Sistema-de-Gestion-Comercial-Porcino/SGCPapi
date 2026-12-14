@@ -95,6 +95,8 @@ public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
             Codigo = db.Lotes.Where(l => l.Id == x.LoteId).Select(l => l.Codigo).FirstOrDefault()
                 ?? db.Animales.Where(a => a.Id == x.AnimalId).Select(a => a.Identificacion).FirstOrDefault(), Detalle = x.Motivo,
             EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion })),
+        new("Camara", "Cámara", db => Eliminados(db.Camaras).Select(x => new Fila { Id = x.Id, Codigo = x.Codigo, Detalle = x.Nombre,
+            EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion })),
         new("Transporte", "Transporte", db => Eliminados(db.Transportes).Select(x => new Fila { Id = x.Id, Codigo = x.Codigo, Detalle = x.Placa,
             EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion })),
         new("Ruta", "Ruta", db => Eliminados(db.Rutas).Select(x => new Fila { Id = x.Id, Codigo = x.Codigo, Detalle = x.Zona,
@@ -170,7 +172,7 @@ public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         Cargo { Anulado: true } => "El cargo sigue anulado: restaurarlo no lo vuelve a sumar al saldo del pedido.",
         EntradaInventario { Anulada: true } => "La entrada sigue anulada: su stock no vuelve.",
         Animal { Activo: false } or Cliente { Activo: false } or Producto { Activo: false } or ClasificacionProducto { Activo: false }
-            or Transporte { Activo: false } => "Quedó inactivo: actívalo desde su ficha para volver a usarlo.",
+            or Transporte { Activo: false } or Camara { Activa: false } => "Quedó inactivo: actívalo desde su ficha para volver a usarlo.",
         _ => ""
     };
 
@@ -200,6 +202,7 @@ public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         EntradaInventario e => await Padre(db.Lotes, e.LoteId, x => x.Codigo, "el lote"),
         ControlFrio c => await Padre(db.Lotes, c.LoteId, x => x.Codigo, "el lote"),
         Transporte t => await EnUso(db.Transportes.AnyAsync(x => x.Id != t.Id && x.EliminadoEn == null && x.Codigo == t.Codigo), "transporte", t.Codigo),
+        Camara c => await EnUso(db.Camaras.AnyAsync(x => x.Id != c.Id && x.EliminadoEn == null && x.Codigo == c.Codigo), "cámara", c.Codigo),
         Ruta r => await EnUso(db.Rutas.AnyAsync(x => x.Id != r.Id && x.EliminadoEn == null && x.Codigo == r.Codigo), "ruta", r.Codigo),
         _ => null
     };
