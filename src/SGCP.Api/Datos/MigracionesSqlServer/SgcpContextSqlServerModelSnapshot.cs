@@ -46,6 +46,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<bool>("Activo")
                         .HasColumnType("bit");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -58,6 +64,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .IsRequired()
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<decimal>("PesoIngreso")
                         .HasPrecision(12, 3)
@@ -139,6 +150,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid?>("DetallePedidoId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime2");
 
@@ -147,6 +164,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("decimal(12,2)");
 
                     b.Property<string>("MotivoAnulacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("MotivoEliminacion")
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -192,10 +214,21 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(400)
                         .HasColumnType("nvarchar(400)");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Familia")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Nombre")
                         .IsRequired()
@@ -229,6 +262,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(250)
                         .HasColumnType("nvarchar(250)");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("FechaAlta")
                         .HasColumnType("datetime2");
 
@@ -242,6 +281,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)")
                         .HasComputedColumnSql("CASE WHEN [IdentificacionFiscal] <> '' THEN [IdentificacionFiscal] ELSE NULL END", true);
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Nombre")
                         .IsRequired()
@@ -381,6 +425,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid?>("EntregaId")
                         .HasColumnType("uniqueidentifier");
 
@@ -397,6 +447,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.Property<Guid?>("LoteId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Observacion")
                         .IsRequired()
@@ -440,8 +495,19 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid>("AnimalId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Observacion")
                         .IsRequired()
@@ -487,6 +553,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid?>("CotizacionOrigenId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -495,6 +567,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("MotivoRespuesta")
                         .IsRequired()
@@ -625,6 +702,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasPrecision(12, 3)
                         .HasColumnType("decimal(12,3)");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("ExistenciaId")
                         .HasColumnType("uniqueidentifier");
 
@@ -635,6 +718,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("MotivoAnulacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("MotivoEliminacion")
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -672,6 +760,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -690,6 +784,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .IsRequired()
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("ObservacionRecepcion")
                         .IsRequired()
@@ -812,6 +911,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid?>("AnimalId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime2");
 
@@ -819,6 +924,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Motivo")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("MotivoEliminacion")
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -903,6 +1013,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -910,6 +1026,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.Property<DateTime>("FechaProduccion")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<Guid?>("OrdenProduccionId")
                         .HasColumnType("uniqueidentifier");
@@ -1010,6 +1131,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -1029,6 +1156,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.Property<DateTime?>("InicioReal")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Observacion")
                         .IsRequired()
@@ -1070,6 +1202,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid>("ClienteId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime2");
 
@@ -1083,6 +1221,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("nvarchar(80)");
 
                     b.Property<string>("MotivoAnulacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("MotivoEliminacion")
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -1138,6 +1281,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid>("CotizacionId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("EstadoComercial")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -1163,6 +1312,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.HasKey("Id");
 
@@ -1217,11 +1371,22 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime2");
 
                     b.Property<Guid>("LoteId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<decimal>("Neto")
                         .HasPrecision(12, 3)
@@ -1272,6 +1437,17 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<decimal>("CostoReferencia")
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)");
+
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<decimal>("PrecioVenta")
                         .HasPrecision(12, 2)
@@ -1357,8 +1533,19 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(400)
                         .HasColumnType("nvarchar(400)");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("FechaAlta")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Nombre")
                         .IsRequired()
@@ -1570,6 +1757,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid>("DetallePedidoId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -1580,6 +1773,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("MotivoLiberacion")
                         .IsRequired()
@@ -1680,6 +1878,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -1687,6 +1891,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<Guid>("ResponsableId")
                         .HasColumnType("uniqueidentifier");
@@ -1726,6 +1935,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid>("CondicionPagoId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -1733,6 +1948,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.Property<DateTime?>("FechaGestion")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<DateTime>("ProximaFecha")
                         .HasColumnType("datetime2");
@@ -1756,6 +1976,17 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("AcuerdoResolucion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MotivoEliminacion")
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -1833,10 +2064,21 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Modalidad")
                         .IsRequired()
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Placa")
                         .IsRequired()
@@ -1873,6 +2115,12 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<DateTime>("CreadoEn")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Estado")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -1890,6 +2138,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .IsRequired()
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Nombre")
                         .IsRequired()
