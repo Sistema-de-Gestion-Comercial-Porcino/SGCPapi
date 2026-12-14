@@ -36,12 +36,33 @@ public static class Eliminacion
     private static void Token(string token) => http.DefaultRequestHeaders.Authorization = new("Bearer", token);
     private static string Id(JsonNode j) => j["id"]!.ToString();
     private static async Task<string> Login(string login, string clave) => (await Ok("POST", "auth/login", new { login, clave }))["token"]!.ToString();
+    private static string admin = "";
+    private static async Task<(int Estado, JsonNode? Json)> Borrar(string ruta, string? motivo = "Prueba del verificador") =>
+        await Call("DELETE", ruta + (motivo is null ? "" : "?motivo=" + Uri.EscapeDataString(motivo)));
+    private static async Task<string> Modo(string ruta, string? motivo = "Prueba del verificador")
+    {
+        var r = await Borrar(ruta, motivo);
+        if (r.Estado != 200) throw new Exception($"ELIMINACIÓN DELETE {ruta}: {r.Estado} {r.Json}");
+        return r.Json!["modo"]!.ToString();
+    }
+    private static async Task<string> Rechazo(string ruta)
+    {
+        var r = await Borrar(ruta);
+        return r.Estado == 409 ? r.Json!["codigo"]!.ToString() : $"estado {r.Estado}";
+    }
+    private static async Task<bool> EnListado(string ruta, string id) =>
+        (await Ok("GET", ruta))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == id);
+    private static async Task<string> Clasificacion(string codigo) =>
+        Id(await Ok("POST", "clasificaciones", new { codigo, nombre = "Elim " + codigo, familia = "CARNE_FRESCA", descripcion = "" }));
+    private static async Task<string> Producto(string codigo, string clasificacion, string unidad = "kg") =>
+        Id(await Ok("POST", "productos", new { codigo, nombre = "Elim " + codigo, presentacion = "Prueba", unidadVenta = unidad, descripcion = "", clasificacionProductoId = clasificacion }));
 
     public static async Task Ejecutar(HttpClient cliente)
     {
         http = cliente;
         numero = 0;
-        Token(await Login("admin", "Prueba-local-2026!"));
+        admin = await Login("admin", "Prueba-local-2026!");
+        Token(admin);
 
         var roles = (await Ok("GET", "roles")).AsArray();
         bool Puede(string rol) => roles.Single(x => x!["nombre"]!.ToString() == rol)!["permisos"]!.AsArray().Any(p => p!.ToString() == "registros.eliminar");
@@ -51,6 +72,28 @@ public static class Eliminacion
         Check((await Ok("GET", "auth/yo"))["permisos"]!.AsArray().Any(p => p!.ToString() == "registros.eliminar"),
             "La sesión del superadministrador lleva el permiso");
 
+        await Clasificaciones();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
+    }
+
+    private static async Task Clasificaciones()
+    {
+        var vacia = await Clasificacion("ELCLS1");
+        await Ok("POST", "auth/registro-comprador", new { nombre = "Comprador elim", login = "comprador.elim", correo = "comprador.elim@prueba.local", clave = "Comprador-Elim-2026!", telefono = "70000009" });
+        Token(await Login("comprador.elim", "Comprador-Elim-2026!"));
+        Check((await Borrar($"clasificaciones/{vacia}")).Estado == 403, "Sin registros.eliminar el DELETE responde 403");
+        Token(admin);
+        var sinMotivo = await Borrar($"clasificaciones/{vacia}", null);
+        Check(sinMotivo.Estado == 400 && sinMotivo.Json!["codigo"]!.ToString() == "MOTIVO_REQUERIDO", "Sin motivo responde 400 MOTIVO_REQUERIDO");
+        Check(await Modo($"clasificaciones/{vacia}") == "FISICO" && (await Call("GET", $"clasificaciones/{vacia}")).Estado == 404,
+            "Clasificación sin productos: borrado físico");
+        var conProducto = await Clasificacion("ELCLS2");
+        await Producto("ELPRD1", conProducto);
+        var r = await Borrar($"clasificaciones/{conProducto}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "CLASIFICACION_CON_PRODUCTOS" && r.Json["mensaje"]!.ToString().Contains("Elim ELPRD1"),
+            "Clasificación con productos vigentes: CLASIFICACION_CON_PRODUCTOS con sus nombres");
+        var auditoria = (await Ok("GET", "auditoria?accion=ELIMINAR_FISICO&modulo=ClasificacionProducto"))["elementos"]!.AsArray();
+        Check(auditoria.Any(x => x!["entidadId"]!.ToString() == vacia && x["operacion"]!.ToString().EndsWith("Prueba del verificador")),
+            "La auditoría guarda el modo y el motivo");
     }
 }
