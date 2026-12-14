@@ -211,14 +211,14 @@ public class RecepcionesController(SgcpContext db, ServicioEntregas servicio, SG
     {
         await Acceso(id);
         var e = await db.EvidenciasRecepcion.AsNoTracking().SingleOrDefaultAsync(x => x.Id == evidenciaId && x.RecepcionId == id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Evidencia no encontrada.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Evidencia no encontrada.", 404).ConDetalle("Id", null, "Evidencia seleccionada");
         Response.Headers["Cache-Control"] = "no-store";
         return File(e.Contenido, e.Tipo, e.Id + (e.Tipo == "image/png" ? ".png" : ".jpg"));
     }
     private async Task<(Recepcion Recepcion, Entrega Entrega)> Acceso(Guid id)
     {
         var r = await db.Recepciones.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Recepción no encontrada.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Recepción no encontrada.", 404).ConDetalle("Id", null, "Recepción seleccionada");
         var e = await servicio.Obtener(r.EntregaId);
         if (actor.Comprador)
         {
@@ -226,7 +226,7 @@ public class RecepcionesController(SgcpContext db, ServicioEntregas servicio, SG
             actor.VerCliente(cliente);
         }
         else if (!actor.Tiene("entregas.revisar") && e.ResponsableId != actor.Id && r.AutorId != actor.Id)
-            throw new ReglaException("SIN_PERMISO", "No tienes acceso a esta recepción.", 403);
+            throw new ReglaException("SIN_PERMISO", "No tienes acceso a esta recepción.", 403).ConDetalle("", null, "Registro seleccionado");
         return (r, e);
     }
 }
