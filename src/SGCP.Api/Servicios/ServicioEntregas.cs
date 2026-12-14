@@ -358,7 +358,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             var bo = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
             throw new ReglaException("PESO_DISTINTO",
                 $"El peso recibido ({recibido.ToString("0.000", bo)} kg) no coincide con el despachado ({despachado.ToString("0.000", bo)} kg). " +
-                "Registra la recepción como observada y anota la diferencia.", 400);
+                "Registra la recepción como observada y anota la diferencia.", 400).ConDetalle("PesoRecibido", null, "Entrega seleccionada");
         }
     }
 
