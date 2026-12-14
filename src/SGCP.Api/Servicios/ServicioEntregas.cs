@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -13,7 +14,8 @@ namespace SGCP.Api.Servicios;
 public record ResultadoSincronizacion(Guid ClaveUnica, Guid RecepcionId, EstadoRecepcion Estado, bool Duplicada, DateTime FechaSincronizacion);
 
 public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
-    ServicioAuditoria auditoria, ServicioFinanzas finanzas, ServicioInventario inventario, GeneradorCodigo codigos)
+    ServicioAuditoria auditoria, ServicioFinanzas finanzas, ServicioInventario inventario, GeneradorCodigo codigos,
+    ServicioEliminacion eliminacion)
 {
     public Task<Guid> Transporte(Guid? id, TransportePeticion p) => unidad.Ejecutar(async () =>
     {
@@ -39,9 +41,28 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var t = await db.Transportes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404);
         if (!activo && await db.Rutas.AnyAsync(x => x.TransporteId == id && x.Estado != EstadoRuta.FINALIZADA))
             throw new ReglaException("TRANSPORTE_EN_USO", "El transporte tiene rutas pendientes.");
+        if (activo)
+            Validar.NoEliminado(t, $"El transporte {t.Codigo}", "id");
         t.Activo = activo;
         auditoria.Registrar("ESTADO_TRANSPORTE", "Transporte", id);
         return true;
+    });
+
+    /// <summary>
+    /// Transporte: se borra si nunca tuvo rutas; con rutas va a la papelera e inactivo. No se elimina mientras está en una
+    /// ruta EN_REPARTO.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarTransporte(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var t = await db.Transportes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404);
+        var enReparto = await db.Rutas.Where(x => x.TransporteId == id && x.Estado == EstadoRuta.EN_REPARTO).Select(x => x.Codigo).FirstOrDefaultAsync();
+        if (enReparto is not null)
+            throw new ReglaException("TRANSPORTE_EN_REPARTO",
+                $"El transporte {t.Codigo} ({t.Placa}) está en la ruta {enReparto}, que sigue en reparto. Finaliza la ruta antes de eliminarlo.",
+                409, new { campo = "id", valor = t.Codigo, motivo = "En reparto" });
+        var vinculos = ServicioEliminacion.Vinculos((await db.Rutas.AnyAsync(x => x.TransporteId == id), "rutas"));
+        t.Activo = false;
+        return eliminacion.Eliminar(t, "Transporte", id, motivo, vinculos);
     });
 
     /// <summary>A domicilio (y en una ruta) responde un repartidor (rol ENTREGA). En retiro en local responde el vendedor (VENTAS)
@@ -59,7 +80,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<Guid> CrearRuta(RutaPeticion p) => unidad.Ejecutar(async () =>
     {
         await Responsable(p.ResponsableId, ModalidadEntrega.DOMICILIO);
-        if (!await db.Transportes.AnyAsync(x => x.Id == p.TransporteId && x.Activo))
+        if (!await db.Transportes.AnyAsync(x => x.Id == p.TransporteId && x.Activo && x.EliminadoEn == null))
             throw new ReglaException("TRANSPORTE_INACTIVO", "Selecciona un transporte activo.");
         if (p.Fecha.Kind != DateTimeKind.Utc || p.Fecha.Year < 2020)
             throw new ReglaException("FECHA_INVALIDA", "Indica fecha UTC.", 400);
@@ -120,6 +141,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         if (rutaId is not null)
         {
             var ruta = await db.Rutas.FindAsync(rutaId);
+            Validar.NoEliminado(ruta, $"La ruta {ruta?.Codigo}", "rutaId");
             if (ruta is null || ruta.ResponsableId != responsable || ruta.Estado != EstadoRuta.PLANIFICADA)
                 throw new ReglaException("RUTA_INVALIDA", "La ruta debe estar planificada y corresponder al responsable.");
         }
