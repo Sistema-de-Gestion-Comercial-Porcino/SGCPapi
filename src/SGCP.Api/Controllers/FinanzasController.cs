@@ -116,7 +116,7 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Seguimientos(Guid? clienteId, EstadoSeguimiento? estado, int pagina = 1, int tamanoPagina = 20)
     {
-        var q = db.SeguimientosCobro.AsNoTracking().Where(x => estado == null || x.Estado == estado);
+        var q = db.SeguimientosCobro.AsNoTracking().Vigentes().Where(x => estado == null || x.Estado == estado);
         if (clienteId is not null)
             q = q.Where(x => db.CondicionesPago.Any(c => c.Id == x.CondicionPagoId
                 && db.Pedidos.Any(p => p.Id == c.PedidoId && p.ClienteId == clienteId)));
@@ -130,6 +130,10 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
                         PedidoId = p.Id, Pedido = p.Codigo, p.ClienteId, Cliente = cliente.Nombre, c.Vencimiento };
         return Ok(await filas.Paginar(pagina, tamanoPagina));
     }
+
+    /// <summary>Elimina un seguimiento de cobro: sin gestiones se borra; cerrado va a la papelera.</summary>
+    [HttpDelete("seguimientos-cobro/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarSeguimiento(Guid id, string? motivo) => Ok(await servicio.EliminarSeguimiento(id, motivo));
 
     /// <summary>Abre un seguimiento en PENDIENTE para una condición a crédito con saldo pendiente.</summary>
     /// <response code="201">Seguimiento creado.</response>

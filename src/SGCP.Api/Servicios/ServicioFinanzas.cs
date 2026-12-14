@@ -426,6 +426,22 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         return true;
     });
 
+    /// <summary>
+    /// Seguimiento de cobro: sin gestiones registradas se borra de la base. Uno cerrado con gestiones va a la papelera.
+    /// Uno abierto con gestiones no se elimina: SEGUIMIENTO_CON_GESTIONES (cerrarlo primero, cuando el saldo quede en cero).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarSeguimiento(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var seguimiento = await db.SeguimientosCobro.FindAsync(id)
+            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404);
+        var gestiones = seguimiento.FechaGestion is not null;
+        if (gestiones && seguimiento.Estado != EstadoSeguimiento.CERRADO)
+            throw new ReglaException("SEGUIMIENTO_CON_GESTIONES",
+                $"El seguimiento ya tiene gestiones registradas (la última, {seguimiento.FechaGestion!.Value.AddHours(-4):dd/MM/yyyy HH:mm}) y sigue abierto. Ciérralo primero.",
+                409, new { campo = "id", valor = id, motivo = "Abierto con gestiones" });
+        return eliminacion.Eliminar(seguimiento, "SeguimientoCobro", id, motivo, ServicioEliminacion.Vinculos((gestiones, "gestiones de cobro")));
+    });
+
     private async Task<decimal> SaldoPedido(Guid pedidoId) => (await Saldos(pedidoId: pedidoId)).Sum(x => x.Saldo);
 
     private async Task<Pedido> PedidoVigente(Guid id)
