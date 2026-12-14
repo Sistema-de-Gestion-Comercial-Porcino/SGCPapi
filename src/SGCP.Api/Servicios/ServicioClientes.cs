@@ -53,7 +53,7 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     /// </summary>
     public Task<EliminacionRespuesta> Eliminar(Guid id, string? motivo) => unidad.Ejecutar(async () =>
     {
-        var c = await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
+        var c = await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", null, "Cliente seleccionado");
         ServicioEliminacion.Motivo(motivo);
         if (c.EliminadoEn is null)
         {
@@ -105,12 +105,12 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
             throw new ReglaException("CLIENTE_CON_PEDIDOS",
                 accion == "desactivar" ? "Resuelve los pedidos pendientes antes de desactivar."
                     : $"{quien} tiene pedidos abiertos ({string.Join(", ", pedidos.Take(5))}). Ciérralos o cancélalos antes de {accion}.",
-                409, new { campo = "id", valor = pedidos[0], motivo = "Pedido abierto" });
+                409, new { campo = "id", valor = pedidos[0], motivo = "Pedido abierto" }).ConDetalle("Activo", null, quien);
         if (await db.Cotizaciones.AnyAsync(x => x.ClienteId == id
             && x.Pedido == null
             && (x.Estado == EstadoCotizacion.BORRADOR || ((x.Estado == EstadoCotizacion.PRESENTADA || x.Estado == EstadoCotizacion.ACEPTADA) && x.VigenteHasta > ahora))))
             throw new ReglaException("CLIENTE_CON_COTIZACIONES",
                 accion == "desactivar" ? "Resuelve las cotizaciones pendientes antes de desactivar."
-                    : $"{quien} tiene cotizaciones pendientes. Recházalas o deja que venzan antes de {accion}.");
+                    : $"{quien} tiene cotizaciones pendientes. Recházalas o deja que venzan antes de {accion}.").ConDetalle("Activo", null, quien);
     }
 }
