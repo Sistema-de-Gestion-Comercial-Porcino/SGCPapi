@@ -207,7 +207,7 @@ public static class PendientesSebastian
         var lote = await LoteExterno(producto ?? productoKg);
         // Un lote por unidad se pesa con su cantidad entera (S-A).
         var pesaje = Id(await Ok("POST", "pesajes", unidad == "unidad"
-            ? new { loteId = lote, pesoBruto = (decimal?)neto + 0.5m, tara = (decimal?)0.5m, unidad, cantidad = (decimal?)neto }
+            ? new { loteId = lote, pesoBruto = (decimal?)null, tara = (decimal?)null, unidad, cantidad = (decimal?)neto }
             : new { loteId = lote, pesoBruto = (decimal?)neto + 0.5m, tara = (decimal?)0.5m, unidad, cantidad = (decimal?)null }));
         await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = camara });
         return lote;
