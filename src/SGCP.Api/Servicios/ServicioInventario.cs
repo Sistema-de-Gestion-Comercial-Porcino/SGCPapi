@@ -184,9 +184,9 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     public Task<bool> Liberar(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(motivo);
-        var r = await db.Reservas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Reserva no encontrada.", 404);
+        var r = await db.Reservas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Reserva no encontrada.", 404).ConDetalle("Id", null, "Reserva seleccionada");
         if (r.Estado != EstadoReserva.ACTIVA)
-            throw new ReglaException("RESERVA_NO_ACTIVA", "Solo se libera una reserva activa.");
+            throw new ReglaException("RESERVA_NO_ACTIVA", "Solo se libera una reserva activa.").ConDetalle("Id", null, "Lote seleccionado");
         await Liberar(r, motivo);
         return true;
     });
