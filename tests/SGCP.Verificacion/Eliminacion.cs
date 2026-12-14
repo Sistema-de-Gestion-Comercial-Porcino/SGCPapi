@@ -98,6 +98,7 @@ public static class Eliminacion
         await ControlesFrio();
         await Incidencias();
         await Cotizaciones();
+        await Pedidos();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -501,5 +502,21 @@ public static class Eliminacion
         Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "COTIZACION_CON_PEDIDO" && rp.Json["mensaje"]!.ToString().Contains("PED-"),
             "Cotización con un pedido vigente: COTIZACION_CON_PEDIDO con el pedido");
         ultimoPedido = pedido;
+    }
+
+    private static async Task Pedidos()
+    {
+        var r = await Borrar($"pedidos/{ultimoPedido}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "PEDIDO_ABIERTO" && r.Json["mensaje"]!.ToString().Contains("PED-"),
+            "Pedido abierto: PEDIDO_ABIERTO con su código");
+        await Ok("POST", $"pedidos/{ultimoPedido}/cancelar", new { motivo = "El cliente ya no lo necesita" });
+        var rl = await Borrar($"pedidos/{ultimoPedido}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && rl.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "cargos"),
+            "Pedido cancelado: a la papelera, con el vínculo «cargos»");
+        Check(!await EnListado("pedidos?tamanoPagina=100", ultimoPedido) && (await Call("GET", $"pedidos/{ultimoPedido}")).Estado == 200,
+            "El pedido eliminado sale del listado, pero su detalle sigue disponible para la cobranza");
+        var rc = await Borrar($"cotizaciones/{ultimaCotizacion}");
+        Check(rc.Estado == 200 && rc.Json!["modo"]!.ToString() == "LOGICO" && rc.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "pedido"),
+            "Con el pedido cancelado, su cotización ya se puede eliminar: a la papelera");
     }
 }
