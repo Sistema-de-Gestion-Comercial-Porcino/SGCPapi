@@ -9,8 +9,10 @@ namespace SGCP.Api.Servicios;
 /// <summary>
 /// La papelera reúne los registros eliminados de forma lógica (los que tenían historial y no se podían borrar de la
 /// base). Cada tipo dice cómo se muestra: un código para reconocerlo, una descripción y, si la tiene, un importe.
+/// Restaurar quita la marca de eliminado y nada más: un pago o un cargo anulado sigue anulado, y lo que se desactivó al
+/// eliminarlo sigue inactivo hasta que alguien lo active desde su ficha.
 /// </summary>
-public class ServicioPapelera(SgcpContext db)
+public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria)
 {
     /// <summary>Fila tal como sale de la base; el nombre de quien eliminó se completa después.</summary>
     private sealed class Fila
@@ -138,6 +140,81 @@ public class ServicioPapelera(SgcpContext db)
             .ToList();
         return new([.. elementos.Skip((pagina - 1) * tamano).Take(tamano)], pagina, tamano, elementos.Count,
             (int)Math.Ceiling((double)elementos.Count / tamano));
+    }
+
+    /// <summary>
+    /// Restaura un registro de la papelera. Se rechaza si otro registro vigente ya usa su código (CODIGO_EN_USO) o si el
+    /// registro del que depende también está en la papelera (PADRE_ELIMINADO): primero se restaura ese.
+    /// </summary>
+    public Task<RestauracionRespuesta> Restaurar(string tipo, Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var t = Buscar(tipo);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        var clase = typeof(IEliminable).Assembly.GetType("SGCP.Api.Dominio.Entidades." + t.Clave)!;
+        var registro = await db.FindAsync(clase, id) as IEliminable
+            ?? throw new ReglaException("NO_ENCONTRADO", $"No existe ese registro de {t.Etiqueta.ToLowerInvariant()}.", 404);
+        if (registro.EliminadoEn is null)
+            throw new ReglaException("REGISTRO_VIGENTE", $"Ese registro de {t.Etiqueta.ToLowerInvariant()} no está en la papelera.", 409);
+        if (await Impedimento(registro) is var (codigo, mensaje, valor))
+            throw new ReglaException(codigo, mensaje, 409, new { campo = "id", valor });
+        registro.EliminadoEn = null;
+        registro.EliminadoPorId = null;
+        registro.MotivoEliminacion = "";
+        auditoria.Registrar($"RESTAURAR: {texto}", t.Clave, id);
+        return new RestauracionRespuesta(t.Clave, id, Aviso(registro));
+    });
+
+    private static string Aviso(IEliminable registro) => registro switch
+    {
+        Pago { Anulado: true } => "El pago sigue anulado: restaurarlo no lo vuelve a aplicar al saldo.",
+        Cargo { Anulado: true } => "El cargo sigue anulado: restaurarlo no lo vuelve a sumar al saldo del pedido.",
+        EntradaInventario { Anulada: true } => "La entrada sigue anulada: su stock no vuelve.",
+        Animal { Activo: false } or Cliente { Activo: false } or Producto { Activo: false } or ClasificacionProducto { Activo: false }
+            or Transporte { Activo: false } => "Quedó inactivo: actívalo desde su ficha para volver a usarlo.",
+        _ => ""
+    };
+
+    private async Task<(string Codigo, string Mensaje, string Valor)?> Impedimento(IEliminable registro) => registro switch
+    {
+        Animal a => await EnUso(db.Animales.AnyAsync(x => x.Id != a.Id && x.EliminadoEn == null && x.Identificacion == a.Identificacion), "animal", a.Identificacion),
+        ControlSanitario c => await Padre(db.Animales, c.AnimalId, x => x.Identificacion, "el animal"),
+        ClasificacionProducto c => await EnUso(db.ClasificacionesProducto.AnyAsync(x => x.Id != c.Id && x.EliminadoEn == null && x.Codigo == c.Codigo), "clasificación", c.Codigo),
+        Producto p => await EnUso(db.Productos.AnyAsync(x => x.Id != p.Id && x.EliminadoEn == null && x.Codigo == p.Codigo), "producto", p.Codigo)
+            ?? await Padre(db.ClasificacionesProducto, p.ClasificacionProductoId, x => x.Codigo, "la clasificación"),
+        PrecioProducto p => await Padre(db.Productos, p.ProductoId, x => x.Codigo, "el producto"),
+        Cliente c => c.IdentificacionFiscal == "" ? null
+            : await EnUso(db.Clientes.AnyAsync(x => x.Id != c.Id && x.EliminadoEn == null && x.IdentificacionFiscal == c.IdentificacionFiscal), "cliente", c.IdentificacionFiscal),
+        Usuario u => await EnUso(db.Usuarios.AnyAsync(x => x.Id != u.Id && x.EliminadoEn == null && (x.Login == u.Login || x.Correo == u.Correo)), "usuario", u.Login),
+        Cotizacion c => await EnUso(db.Cotizaciones.AnyAsync(x => x.Id != c.Id && x.EliminadoEn == null && x.Codigo == c.Codigo), "cotización", c.Codigo)
+            ?? await Padre(db.Clientes, c.ClienteId, x => x.Nombre, "el cliente"),
+        Pedido p => await EnUso(db.Pedidos.AnyAsync(x => x.Id != p.Id && x.EliminadoEn == null && x.Codigo == p.Codigo), "pedido", p.Codigo)
+            ?? await Padre(db.Clientes, p.ClienteId, x => x.Nombre, "el cliente"),
+        Cargo c => await Padre(db.Pedidos, c.PedidoId, x => x.Codigo, "el pedido"),
+        Sena s => await Padre(db.Pedidos, s.PedidoId, x => x.Codigo, "el pedido"),
+        Entrega e => await Padre(db.Pedidos, e.PedidoId, x => x.Codigo, "el pedido"),
+        Pago p => await Padre(db.Clientes, p.ClienteId, x => x.Nombre, "el cliente"),
+        OrdenProduccion o => await EnUso(db.OrdenesProduccion.AnyAsync(x => x.Id != o.Id && x.EliminadoEn == null && x.Codigo == o.Codigo), "orden", o.Codigo),
+        Lote l => await EnUso(db.Lotes.AnyAsync(x => x.Id != l.Id && x.EliminadoEn == null && x.Codigo == l.Codigo), "lote", l.Codigo)
+            ?? await Padre(db.Productos, l.ProductoId, x => x.Codigo, "el producto"),
+        Pesaje p => await Padre(db.Lotes, p.LoteId, x => x.Codigo, "el lote"),
+        EntradaInventario e => await Padre(db.Lotes, e.LoteId, x => x.Codigo, "el lote"),
+        ControlFrio c => await Padre(db.Lotes, c.LoteId, x => x.Codigo, "el lote"),
+        Transporte t => await EnUso(db.Transportes.AnyAsync(x => x.Id != t.Id && x.EliminadoEn == null && x.Codigo == t.Codigo), "transporte", t.Codigo),
+        Ruta r => await EnUso(db.Rutas.AnyAsync(x => x.Id != r.Id && x.EliminadoEn == null && x.Codigo == r.Codigo), "ruta", r.Codigo),
+        _ => null
+    };
+
+    private static async Task<(string, string, string)?> EnUso(Task<bool> usado, string que, string codigo) =>
+        await usado ? ("CODIGO_EN_USO", $"Otro registro vigente ({que}) ya usa «{codigo}». Cámbialo o elimínalo antes de restaurar este.", codigo) : null;
+
+    private async Task<(string, string, string)?> Padre<T>(DbSet<T> set, Guid? id, Func<T, string> codigo, string que) where T : class, IEliminable
+    {
+        if (id is null)
+            return null;
+        var padre = await set.FindAsync(id.Value);
+        return padre is { EliminadoEn: not null }
+            ? ("PADRE_ELIMINADO", $"{char.ToUpperInvariant(que[0])}{que[1..]} {codigo(padre)} también está en la papelera. Restáuralo primero.", codigo(padre))
+            : null;
     }
 
     private static Tipo Buscar(string tipo) => PorClave.GetValueOrDefault(tipo.Trim())

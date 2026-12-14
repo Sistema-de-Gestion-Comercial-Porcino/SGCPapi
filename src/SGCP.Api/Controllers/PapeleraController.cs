@@ -14,4 +14,7 @@ public class PapeleraController(ServicioPapelera servicio) : ControllerBase
 
     [HttpGet("tipos")]
     public IActionResult Tipos() => Ok(ServicioPapelera.TiposDisponibles());
+
+    [HttpPost("{tipo}/{id:guid}/restaurar")]
+    public async Task<IActionResult> Restaurar(string tipo, Guid id, string? motivo) => Ok(await servicio.Restaurar(tipo, id, motivo));
 }
