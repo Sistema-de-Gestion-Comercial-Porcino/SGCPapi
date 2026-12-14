@@ -117,7 +117,7 @@ public class ServicioAutenticacion(SgcpContext db,
             || r.UtilizadoEn is not null
             || r.ExpiraEn <= DateTime.UtcNow
             || r.Usuario.Estado != EstadoUsuario.ACTIVO)
-            throw new ReglaException("TOKEN_NO_VALIDO", "El enlace venció o ya fue utilizado.", 400);
+            throw new ReglaException("TOKEN_NO_VALIDO", "El enlace venció o ya fue utilizado.", 400).ConDetalle("Token", null, null);
         r.UtilizadoEn = DateTime.UtcNow;
         r.Usuario.HashClave = hasher.HashPassword(r.Usuario, p.Clave);
         r.Usuario.IntentosFallidos = 0;
