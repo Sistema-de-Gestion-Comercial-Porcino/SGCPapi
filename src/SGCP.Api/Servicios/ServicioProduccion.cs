@@ -122,11 +122,15 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
                     $"El producto de la previsión {i + 1} no existe. Actualiza la lista de productos y elígelo de nuevo.", 404,
                     new { campo, valor = prevision.ProductoId, motivo = "No existe" });
             var familia = p.Tipo == TipoOrdenProduccion.FAENEO ? TipoProducto.CARNE_FRESCA : TipoProducto.DERIVADO;
+            if (!producto.ClasificacionProducto.Activo)
+                throw new ReglaException("PREVISION_CLASIFICACION_INACTIVA",
+                    $"La clasificación «{producto.ClasificacionProducto.Nombre}» del producto «{producto.Nombre}» está inactiva: actívala en Clasificaciones (y luego el producto) o quita el producto de la orden.", 409,
+                    new { campo, valor = producto.Nombre, motivo = "Clasificación inactiva" });
             if (!producto.Activo)
                 throw new ReglaException("PREVISION_PRODUCTO_INACTIVO",
                     $"El producto «{producto.Nombre}» está inactivo: actívalo en Productos o quítalo de la orden.", 409,
                     new { campo, valor = producto.Nombre, motivo = "Inactivo" });
-            if (!producto.ClasificacionProducto.Activo || producto.UnidadVenta != prevision.Unidad || producto.ClasificacionProducto.Familia != familia)
+            if (producto.UnidadVenta != prevision.Unidad || producto.ClasificacionProducto.Familia != familia)
                 throw new ReglaException("PREVISION_INVALIDA", "La previsión requiere producto activo, familia y unidad compatibles.");
             db.PrevisionesProducto.Add(new PrevisionProducto
             {
