@@ -92,6 +92,7 @@ public static class Eliminacion
         await ControlesSanitarios();
         await Ordenes();
         await Lotes();
+        await Pesajes();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -341,5 +342,23 @@ public static class Eliminacion
         await Modo($"lotes/{otro}");
         Check((await Call("POST", "pesajes", new { loteId = otro, pesoBruto = 5m, tara = 0m, unidad = "kg" })).Estado == 404,
             "Un lote borrado ya no se puede pesar");
+    }
+
+    private static async Task Pesajes()
+    {
+        var lote = await LoteExterno("ELLOT-5");
+        var pesaje = await Pesar(lote, 8.5m);
+        Check(await EnListado($"pesajes?loteId={lote}", pesaje), "El pesaje aparece en el listado del lote");
+        Check(await Modo($"pesajes/{pesaje}") == "FISICO" && !await EnListado($"pesajes?loteId={lote}", pesaje), "Pesaje sin entrada de inventario: borrado físico");
+        var otraVez = await Pesar(lote, 9.5m);
+        Check(otraVez != pesaje, "El lote se puede volver a pesar después de borrar el pesaje");
+        var entrada = await Entrar(otraVez);
+        var r = await Borrar($"pesajes/{otraVez}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "PESAJE_CON_ENTRADA" && r.Json["mensaje"]!.ToString().Contains("ELLOT-5"),
+            "Pesaje con entrada vigente: PESAJE_CON_ENTRADA con el lote");
+        await Ok("POST", $"entradas-inventario/{entrada}/anular", new { motivo = "Entrada de prueba" });
+        var rl = await Borrar($"pesajes/{otraVez}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado($"pesajes?loteId={lote}", otraVez),
+            "Pesaje con su entrada anulada: a la papelera y fuera del listado");
     }
 }
