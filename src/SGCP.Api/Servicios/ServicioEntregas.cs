@@ -414,11 +414,11 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     });
 
     public async Task<Entrega> Obtener(Guid id) => await db.Entregas.FindAsync(id)
-        ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404);
+        ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404).ConDetalle("EntregaId", null, "Entrega seleccionada");
 
     public void VerAsignacion(Entrega entrega, bool estricto = false)
     {
         if (entrega.ResponsableId != actor.Id && (estricto || (!actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))))
-            throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403);
+            throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403).ConDetalle("", null, "Entrega seleccionada");
     }
 }
