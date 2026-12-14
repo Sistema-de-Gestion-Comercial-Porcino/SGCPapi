@@ -77,7 +77,7 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
 
     [HttpGet("entradas-inventario")]
     public async Task<IActionResult> Entradas(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.EntradasInventario.AsNoTracking().OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+        Ok(await db.EntradasInventario.AsNoTracking().Vigentes().OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpPost("entradas-inventario"), Authorize(Policy = "inventario.administrar")]
     public async Task<IActionResult> Entrada(EntradaPeticion p) => StatusCode(201, new { Id = await servicio.Entrada(p) });
@@ -88,6 +88,9 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
         await servicio.AnularEntrada(id, p.Motivo);
         return NoContent();
     }
+
+    [HttpDelete("entradas-inventario/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarEntrada(Guid id, string? motivo) => Ok(await servicio.EliminarEntrada(id, motivo));
 
     [HttpGet("reservas")]
     public async Task<IActionResult> Reservas(Guid? detallePedidoId, int pagina = 1, int tamanoPagina = 20) =>

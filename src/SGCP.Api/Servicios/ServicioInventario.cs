@@ -133,6 +133,13 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var entrada = await db.EntradasInventario.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrada no encontrada.", 404);
         if (entrada.Anulada)
             throw new ReglaException("ENTRADA_ANULADA", "La entrada ya fue anulada.");
+        await Anular(entrada, motivo);
+        return true;
+    });
+
+    /// <summary>Anula una entrada vigente: revierte su cantidad de la existencia si el stock no se usó.</summary>
+    private async Task Anular(EntradaInventario entrada, string motivo)
+    {
         var existencia = (await db.Existencias.FindAsync(entrada.ExistenciaId))!;
         if (existencia.CantidadFisica != entrada.Cantidad || await db.Reservas.AnyAsync(x => x.ExistenciaId == existencia.Id && x.Estado != EstadoReserva.LIBERADA))
             throw new ReglaException("ENTRADA_EN_USO", "No se puede anular stock consumido, despachado o reservado.");
@@ -141,9 +148,8 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         entrada.AnuladaPorId = actor.Id;
         entrada.MotivoAnulacion = motivo.Trim();
         Movimiento(existencia, -entrada.Cantidad, "ANULACION_ENTRADA", entrada.Id, motivo.Trim());
-        auditoria.Registrar("ANULAR_ENTRADA", "EntradaInventario", id);
-        return true;
-    });
+        auditoria.Registrar("ANULAR_ENTRADA", "EntradaInventario", entrada.Id);
+    }
 
     public Task<Guid> Reservar(ReservaPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -367,6 +373,20 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             }
         }
         return eliminacion.Eliminar(pesaje, "Pesaje", id, motivo, vinculos);
+    });
+
+    /// <summary>
+    /// Entrada de inventario: nunca se borra de la base, porque su movimiento de stock la nombra. Si está vigente se anula
+    /// primero con el mismo motivo (las reglas de siempre: ENTRADA_EN_USO si su stock ya se reservó, consumió o despachó)
+    /// y después va a la papelera.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarEntrada(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var entrada = await db.EntradasInventario.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrada no encontrada.", 404);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        if (entrada.EliminadoEn is null && !entrada.Anulada)
+            await Anular(entrada, texto);
+        return eliminacion.Eliminar(entrada, "EntradaInventario", id, texto, ["movimientos de stock"]);
     });
 
     private static string Bolivia(DateTime utc) => utc.AddHours(-4).ToString("dd/MM/yyyy HH:mm");
