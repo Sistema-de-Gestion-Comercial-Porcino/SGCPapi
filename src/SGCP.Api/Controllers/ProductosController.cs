@@ -83,7 +83,7 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Acto
     public async Task<IActionResult> Ver(Guid id) => Ok(await Proyectar(db.Productos.Where(x => x.Id == id
         && (!actor.Comprador || x.Activo))).SingleOrDefaultAsync() ?? throw new ReglaException("NO_ENCONTRADO",
             "Producto no encontrado.",
-            404));
+            404).ConDetalle("ProductoId", null, "Producto seleccionado"));
     /// <summary>Registra un producto en el catálogo.</summary>
     /// <param name="p">Datos del producto y su clasificación activa.</param>
     /// <response code="201">Producto creado. La cabecera Location apunta a su ficha.</response>
