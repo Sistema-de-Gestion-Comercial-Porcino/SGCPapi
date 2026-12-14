@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -12,7 +13,8 @@ public class ServicioCotizaciones(SgcpContext db,
         ServicioAuditoria auditoria,
         ServicioPrecios precios,
         GeneradorCodigo codigos,
-        ActorActual actor)
+        ActorActual actor,
+        ServicioEliminacion eliminacion)
 {
     public IQueryable<Cotizacion> Consulta() => db.Cotizaciones.Include(x => x.Cliente)
         .Include(x => x.Detalles)
@@ -112,6 +114,7 @@ public class ServicioCotizaciones(SgcpContext db,
     public Task<bool> Cambiar(Guid id, EstadoCotizacion estado, string motivo = "") => unidad.Ejecutar(async () =>
     {
         var c = await Obtener(id);
+        Validar.NoEliminado(c, $"La cotización {c.Codigo}", "id");
         await VerificarVersion(id);
         if (c.VigenteHasta is null)
             throw new ReglaException("SOLICITUD_PENDIENTE", "Ventas debe revisar los productos, precios y vigencia antes de presentar la cotización.");
@@ -136,6 +139,7 @@ public class ServicioCotizaciones(SgcpContext db,
     public Task<Guid> NuevaVersion(Guid id, DateTime hasta) => unidad.Ejecutar(async () =>
     {
         var anterior = await Obtener(id);
+        Validar.NoEliminado(anterior, $"La cotización {anterior.Codigo}", "id");
         await VerificarVersion(id);
         if (anterior.Pedido is not null || anterior.Estado == EstadoCotizacion.BORRADOR)
             throw new ReglaException("VERSION_NO_PERMITIDA", "Edita el borrador o crea una cotización independiente para un pedido ya confirmado.");
@@ -164,6 +168,24 @@ public class ServicioCotizaciones(SgcpContext db,
         db.Cotizaciones.Add(c);
         auditoria.Registrar("NUEVA_VERSION", "Cotizacion", c.Id);
         return c.Id;
+    });
+    /// <summary>
+    /// Cotización: un borrador (o una solicitud del portal) sin versiones ni pedido se borra junto con sus productos. Una
+    /// presentada, rechazada, vencida o aceptada sin pedido vigente va a la papelera: es parte del historial con el cliente.
+    /// Con un pedido vigente no se elimina: COTIZACION_CON_PEDIDO (cancelar primero el pedido).
+    /// </summary>
+    public Task<EliminacionRespuesta> Eliminar(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var c = await Obtener(id);
+        if (c.Pedido is not null && c.Pedido.EstadoComercial is not (EstadoComercial.CANCELADO or EstadoComercial.CERRADO))
+            throw new ReglaException("COTIZACION_CON_PEDIDO",
+                $"La cotización {c.Codigo} originó el pedido {c.Pedido.Codigo}, que sigue vigente. Cancela o cierra primero el pedido.",
+                409, new { campo = "id", valor = c.Codigo, motivo = "Pedido " + c.Pedido.Codigo });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (c.Estado != EstadoCotizacion.BORRADOR, "respuesta del cliente"),
+            (await db.Cotizaciones.AnyAsync(x => x.CotizacionOrigenId == id), "versiones"),
+            (c.Pedido is not null, "pedido"));
+        return eliminacion.Eliminar(c, "Cotizacion", id, motivo, vinculos, c.Detalles);
     });
     public async Task VerificarVersion(Guid id)
     {

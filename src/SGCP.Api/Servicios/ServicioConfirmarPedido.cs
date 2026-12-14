@@ -16,6 +16,7 @@ public class ServicioConfirmarPedido(SgcpContext db,
     public Task<Guid> ConfirmarAsync(PedidoPeticion p) => unidad.Ejecutar(async () =>
     {
         var c = await cotizaciones.Obtener(p.CotizacionId);
+        Validar.NoEliminado(c, $"La cotización {c.Codigo}", "cotizacionId");
         await cotizaciones.VerificarVersion(c.Id);
         if (c.Pedido is not null)
             throw new ReglaException("COTIZACION_YA_TIENE_PEDIDO", "La cotización ya generó un pedido.");
