@@ -58,7 +58,7 @@ public class ServicioAutenticacion(SgcpContext db,
         var login = p.Login.Trim().ToLowerInvariant();
         var correo = p.Correo.Trim().ToLowerInvariant();
         if (await db.Usuarios.AnyAsync(x => x.Login == login || x.Correo == correo))
-            throw new ReglaException("CUENTA_DUPLICADA", "El usuario o correo ya está registrado.");
+            throw new ReglaException("CUENTA_DUPLICADA", "El usuario o correo ya está registrado.").ConDetalle("Login", p.Login, null);
         var cliente = new Cliente
         {
             Nombre = p.Nombre.Trim(),
