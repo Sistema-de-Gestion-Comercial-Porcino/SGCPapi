@@ -34,7 +34,7 @@ public class ServicioCotizaciones(SgcpContext db,
     public async Task<Cotizacion> Obtener(Guid id)
     {
         var c = await Consulta()
-            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Cotización no encontrada.", 404);
+            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Cotización no encontrada.", 404).ConDetalle("Id", null, "Cotización seleccionada");
         actor.VerCliente(c.ClienteId);
         return c;
     }
@@ -190,6 +190,6 @@ public class ServicioCotizaciones(SgcpContext db,
     public async Task VerificarVersion(Guid id)
     {
         if (await db.Cotizaciones.AnyAsync(x => x.CotizacionOrigenId == id))
-            throw new ReglaException("VERSION_SUPERADA", "Existe una versión más reciente; utiliza esa cotización.");
+            throw new ReglaException("VERSION_SUPERADA", "Existe una versión más reciente; utiliza esa cotización.").ConDetalle("Id", null, "Cotización seleccionada");
     }
 }
