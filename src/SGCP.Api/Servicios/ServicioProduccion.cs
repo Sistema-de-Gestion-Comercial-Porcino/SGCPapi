@@ -249,4 +249,33 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         animal.Activo = false;
         return eliminacion.Eliminar(animal, "Animal", id, motivo, vinculos);
     });
+
+    /// <summary>
+    /// Control sanitario: solo se borra el último control de un animal que no tiene órdenes ni fue faenado, y el animal vuelve
+    /// al estado que le dio el control anterior (o a PENDIENTE si era el único). Un rechazo que abrió una incidencia, un
+    /// control que no es el último o el de un animal con orden se conservan: CONTROL_SANITARIO_CON_HISTORIAL.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarControlSanitario(Guid animalId, Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var animal = await db.Animales.FindAsync(animalId) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+        var control = await db.ControlesSanitarios.SingleOrDefaultAsync(x => x.Id == id && x.AnimalId == animalId)
+            ?? throw new ReglaException("NO_ENCONTRADO", "Control sanitario no encontrado.", 404);
+        ServicioEliminacion.Motivo(motivo);
+        var controles = await db.ControlesSanitarios.Where(x => x.AnimalId == animalId && x.Id != id).OrderByDescending(x => x.Fecha).ToListAsync();
+        string? razon = null;
+        if (controles.Any(x => x.Fecha > control.Fecha))
+            razon = "no es el último control del animal";
+        else if (animal.Estado == EstadoAnimal.FAENADO || await db.OrdenesProduccion.AnyAsync(x => x.AnimalId == animalId))
+            razon = "el animal ya tiene una orden de producción";
+        else if (control.Resultado == ResultadoSanitario.RECHAZADO && await db.Incidencias.AnyAsync(x => x.AnimalId == animalId && x.Fecha >= control.Fecha))
+            razon = "el rechazo abrió una incidencia";
+        if (razon is not null)
+            throw new ReglaException("CONTROL_SANITARIO_CON_HISTORIAL",
+                $"El control del {control.Fecha.AddHours(-4):dd/MM/yyyy HH:mm} del animal {animal.Identificacion} se conserva porque {razon}. Registra un control nuevo si cambió su estado.",
+                409, new { campo = "id", valor = animal.Identificacion, motivo = razon });
+        var anterior = controles.FirstOrDefault();
+        animal.Estado = anterior is null ? EstadoAnimal.PENDIENTE
+            : anterior.Resultado == ResultadoSanitario.APROBADO ? EstadoAnimal.APTO : EstadoAnimal.BLOQUEADO;
+        return eliminacion.Eliminar(control, "ControlSanitario", id, motivo, []);
+    });
 }

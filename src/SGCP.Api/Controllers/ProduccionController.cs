@@ -45,8 +45,15 @@ public class ProduccionController(SgcpContext db, ServicioProduccion servicio) :
     public async Task<IActionResult> EliminarAnimal(Guid id, string? motivo) => Ok(await servicio.EliminarAnimal(id, motivo));
 
     [HttpGet("animales/{id:guid}/controles-sanitarios")]
-    public async Task<IActionResult> Controles(Guid id) => Ok(await db.ControlesSanitarios.AsNoTracking()
+    public async Task<IActionResult> Controles(Guid id) => Ok(await db.ControlesSanitarios.AsNoTracking().Vigentes()
         .Where(x => x.AnimalId == id).OrderByDescending(x => x.Fecha).ToListAsync());
+
+    /// <summary>Elimina el último control sanitario de un animal sin órdenes; el animal vuelve al estado del control anterior.</summary>
+    /// <param name="animalId">Animal.</param>
+    /// <param name="id">Control sanitario.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    [HttpDelete("animales/{animalId:guid}/controles-sanitarios/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarControl(Guid animalId, Guid id, string? motivo) => Ok(await servicio.EliminarControlSanitario(animalId, id, motivo));
 
     [HttpPost("animales/{id:guid}/controles-sanitarios"), Authorize(Policy = "produccion.administrar")]
     public async Task<IActionResult> Sanidad(Guid id, SanidadPeticion p) => StatusCode(201, new { Id = await servicio.Sanidad(id, p) });
