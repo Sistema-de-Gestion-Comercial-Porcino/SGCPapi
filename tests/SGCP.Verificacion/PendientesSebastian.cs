@@ -55,6 +55,7 @@ public static class PendientesSebastian
         {
             productoKg = await Producto("kg");
             await CamarasAltaEdicionEstado();
+            await EntradaSinEspacioEInactiva();
         }
         finally
         {
@@ -102,6 +103,31 @@ public static class PendientesSebastian
         var conStock = await Call("POST", $"camaras/{llena}/estado", new { activo = false });
         Check(conStock.Estado == 409 && Codigo(conStock.Json) == "CAMARA_CON_STOCK" && Mensaje(conStock.Json).Contains("60") && Mensaje(conStock.Json).Contains("1 lote"),
             "Con stock no se desactiva: CAMARA_CON_STOCK con los kg y los lotes");
+    }
+
+    private static async Task EntradaSinEspacioEInactiva()
+    {
+        var chica = await Camara("Cámara chica", 80);
+        var grande = await Camara("Cámara grande", 1000);
+        var lote = await LoteExterno(productoKg);
+        var pesaje = Id(await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = 120.5m, tara = 0.5m, unidad = "kg" }));
+        var sinEspacio = await Call("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = chica });
+        var texto = Mensaje(sinEspacio.Json);
+        Check(sinEspacio.Estado == 409 && Codigo(sinEspacio.Json) == "CAMARA_SIN_ESPACIO" && Campo(sinEspacio.Json) == "camaraId"
+              && texto.Contains("Cámara chica " + sufijo) && texto.Contains("80 kg libres") && texto.Contains("120 kg"),
+            "Entrada de 120 kg en una cámara con 80 kg libres: CAMARA_SIN_ESPACIO con la cámara y los kg");
+        Check(texto.Contains("Cámara grande " + sufijo), "El mensaje sugiere otra cámara con espacio");
+        await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = grande });
+        var existencia = (await Ok("GET", $"existencias?camaraId={grande}&tamanoPagina=100"))["elementos"]!.AsArray().Single()!;
+        Check(existencia["camaraId"]!.ToString() == grande && existencia["camaraNombre"]!.ToString() == "Cámara grande " + sufijo
+              && existencia["cantidadFisica"]!.GetValue<decimal>() == 120, "En la cámara sugerida entra y las existencias muestran la cámara");
+
+        var apagada = await Camara("Cámara apagada", 500);
+        await Ok("POST", $"camaras/{apagada}/estado", new { activo = false });
+        var otro = Id(await Ok("POST", "pesajes", new { loteId = await LoteExterno(productoKg), pesoBruto = 10.5m, tara = 0.5m, unidad = "kg" }));
+        var inactiva = await Call("POST", "entradas-inventario", new { pesajeId = otro, camaraId = apagada });
+        Check(inactiva.Estado == 409 && Codigo(inactiva.Json) == "CAMARA_INACTIVA" && Mensaje(inactiva.Json).Contains("Cámara apagada " + sufijo),
+            "Una cámara desactivada no recibe lotes: CAMARA_INACTIVA con su nombre");
     }
 
     /// <summary>Producto propio de estas pruebas (con su clasificación), para no tocar el catálogo que usan los demás módulos.</summary>
