@@ -15,7 +15,7 @@ public class ClasificacionesController(SgcpContext db, ServicioCatalogo servicio
     [HttpGet]
     public async Task<IActionResult> Listar(TipoProducto? familia, bool? activo, string? busqueda, int pagina = 1, int tamanoPagina = 20)
     {
-        var q = db.ClasificacionesProducto.AsNoTracking();
+        var q = db.ClasificacionesProducto.AsNoTracking().Vigentes();
         if (familia is not null)
             q = q.Where(x => x.Familia == familia);
         if (activo is not null)
@@ -41,4 +41,9 @@ public class ClasificacionesController(SgcpContext db, ServicioCatalogo servicio
     public async Task<IActionResult> Estado(Guid id,
             EstadoPeticion p)
     { await servicio.EstadoClasificacion(id, p.Activo); return NoContent(); }
+    /// <summary>Elimina una clasificación: definitiva si nunca tuvo productos, a la papelera si todos sus productos están eliminados.</summary>
+    /// <param name="id">Clasificación.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    [HttpDelete("{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> Eliminar(Guid id, string? motivo) => Ok(await servicio.EliminarClasificacion(id, motivo));
 }

@@ -1,12 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
 namespace SGCP.Api.Servicios;
 
-public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria)
+public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria, ServicioEliminacion eliminacion)
 {
     public Task<ClasificacionProducto> Clasificacion(Guid? id, ClasificacionPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -48,7 +49,7 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     });
     public Task<Producto> Producto(Guid? id, ProductoPeticion p) => unidad.Ejecutar(async () =>
     {
-        if (!await db.ClasificacionesProducto.AnyAsync(x => x.Id == p.ClasificacionProductoId && x.Activo))
+        if (!await db.ClasificacionesProducto.AnyAsync(x => x.Id == p.ClasificacionProductoId && x.Activo && x.EliminadoEn == null))
             throw new ReglaException("CLASIFICACION_NO_ACTIVA", "Selecciona una clasificación activa.", 400);
         var c = id is null ? new Producto { FechaAlta = DateTime.UtcNow } : await db.Productos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
                 "Producto no encontrado.",
@@ -85,5 +86,21 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         c.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "Producto", id);
         return true;
+    });
+    /// <summary>
+    /// Clasificación: se borra si nunca tuvo productos; va a la papelera si todos sus productos ya están eliminados;
+    /// con productos vigentes se rechaza y se dicen sus nombres.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarClasificacion(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var c = await db.ClasificacionesProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Clasificación no encontrada.", 404);
+        var vigentes = await db.Productos.Where(x => x.ClasificacionProductoId == id && x.EliminadoEn == null)
+            .OrderBy(x => x.Nombre).Select(x => x.Nombre).ToArrayAsync();
+        if (vigentes.Length > 0)
+            throw new ReglaException("CLASIFICACION_CON_PRODUCTOS",
+                $"«{c.Nombre}» tiene {vigentes.Length} producto(s): {string.Join(", ", vigentes.Take(5))}{(vigentes.Length > 5 ? "…" : "")}. Elimínalos o cámbialos de clasificación primero.",
+                409, new { campo = "id", valor = c.Codigo, motivo = "Tiene productos vigentes" });
+        var tuvo = await db.Productos.AnyAsync(x => x.ClasificacionProductoId == id);
+        return eliminacion.Eliminar(c, "ClasificacionProducto", id, motivo, ServicioEliminacion.Vinculos((tuvo, "productos eliminados")));
     });
 }
