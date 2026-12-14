@@ -105,6 +105,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     public Task<Guid> Entrada(EntradaPeticion p) => unidad.Ejecutar(async () =>
     {
         var peso = await db.Pesajes.FindAsync(p.PesajeId) ?? throw new ReglaException("NO_ENCONTRADO", "Pesaje no encontrado.", 404);
+        Validar.NoEliminado(peso, "El pesaje", "pesajeId");
         await LoteApto(peso.LoteId);
         if (await db.EntradasInventario.AnyAsync(x => x.LoteId == peso.LoteId && x.ProductoId == peso.ProductoId))
             throw new ReglaException("ENTRADA_YA_REGISTRADA", "Este lote y producto ya tienen una entrada física.");
@@ -340,6 +341,32 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             (await db.Incidencias.AnyAsync(x => x.LoteId == id), "incidencias"),
             (await db.ControlesFrio.AnyAsync(x => x.LoteId == id), "controles de frío"));
         return eliminacion.Eliminar(lote, "Lote", id, motivo, vinculos);
+    });
+
+    /// <summary>
+    /// Pesaje: sin entrada de inventario se borra y el lote vuelve a quedar pendiente de pesaje (se puede pesar otra vez).
+    /// Si su entrada fue anulada, va a la papelera. Con la entrada vigente no se elimina: PESAJE_CON_ENTRADA (anularla primero).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarPesaje(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var pesaje = await db.Pesajes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pesaje no encontrado.", 404);
+        var lote = (await db.Lotes.FindAsync(pesaje.LoteId))!;
+        var entradas = await db.EntradasInventario.Where(x => x.PesajeId == id).ToListAsync();
+        if (entradas.Any(x => !x.Anulada))
+            throw new ReglaException("PESAJE_CON_ENTRADA",
+                $"El pesaje de {pesaje.Neto:0.###} {pesaje.Unidad} del lote {lote.Codigo} ya entró al almacén. Anula primero su entrada de inventario.",
+                409, new { campo = "id", valor = lote.Codigo, motivo = "Entrada vigente" });
+        var vinculos = ServicioEliminacion.Vinculos((entradas.Count > 0, "entrada de inventario anulada"));
+        if (vinculos.Length == 0)
+        {
+            var resultado = await db.ResultadosProduccion.SingleOrDefaultAsync(x => x.LoteId == lote.Id);
+            if (resultado is not null && resultado.Estado == EstadoResultado.CONFIRMADO)
+            {
+                resultado.CantidadReal = null;
+                resultado.Estado = EstadoResultado.PENDIENTE_PESAJE;
+            }
+        }
+        return eliminacion.Eliminar(pesaje, "Pesaje", id, motivo, vinculos);
     });
 
     private static string Bolivia(DateTime utc) => utc.AddHours(-4).ToString("dd/MM/yyyy HH:mm");

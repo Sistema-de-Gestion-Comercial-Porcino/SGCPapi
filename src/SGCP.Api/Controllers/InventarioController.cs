@@ -66,11 +66,14 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
 
     [HttpGet("pesajes")]
     public async Task<IActionResult> Pesajes(Guid? loteId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Pesajes.AsNoTracking().Where(x => loteId == null || x.LoteId == loteId)
+        Ok(await db.Pesajes.AsNoTracking().Vigentes().Where(x => loteId == null || x.LoteId == loteId)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpPost("pesajes"), Authorize(Policy = "inventario.administrar")]
     public async Task<IActionResult> Pesar(PesajePeticion p) => StatusCode(201, new { Id = await servicio.Pesar(p) });
+
+    [HttpDelete("pesajes/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarPesaje(Guid id, string? motivo) => Ok(await servicio.EliminarPesaje(id, motivo));
 
     [HttpGet("entradas-inventario")]
     public async Task<IActionResult> Entradas(int pagina = 1, int tamanoPagina = 20) =>
