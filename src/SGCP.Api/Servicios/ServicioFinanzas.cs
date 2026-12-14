@@ -220,9 +220,9 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         Validar.Dinero(p.Importe);
         Validar.FechaReal(p.Fecha);
         if (!await db.Clientes.AnyAsync(x => x.Id == p.ClienteId))
-            throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
+            throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", p.ClienteId, "Cliente seleccionado");
         if (p.Aplicaciones.Sum(x => x.Importe) != p.Importe || p.Aplicaciones.Select(x => x.CargoId).Distinct().Count() != p.Aplicaciones.Count)
-            throw new ReglaException("APLICACIONES_INVALIDAS", "Distribuye exactamente el pago entre cargos distintos.", 400);
+            throw new ReglaException("APLICACIONES_INVALIDAS", "Distribuye exactamente el pago entre cargos distintos.", 400).ConDetalle("Importe", p.Importe, "Operación de cobranza seleccionada");
         var saldos = await Saldos(p.ClienteId);
         var pago = new Pago
         {
@@ -236,10 +236,13 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         };
         foreach (var a in p.Aplicaciones)
         {
-            Validar.Dinero(a.Importe);
+            Validar.Dinero(a.Importe, $"Aplicaciones[{p.Aplicaciones.IndexOf(a)}].Importe");
             var cargo = saldos.SingleOrDefault(x => x.CargoId == a.CargoId);
             if (cargo is null || cargo.Saldo < a.Importe)
-                throw new ReglaException("APLICACION_NO_VALIDA", "El cargo debe ser del cliente y tener saldo suficiente.");
+                throw new ReglaException("APLICACION_NO_VALIDA", cargo is null
+                    ? "El cargo seleccionado no pertenece a este cliente o ya no está vigente. Selecciona un cargo de su cuenta."
+                    : $"El cargo “{cargo.Concepto}” tiene Bs {cargo.Saldo.ToString("N2", Bolivia)} de saldo; intentas aplicar Bs {a.Importe.ToString("N2", Bolivia)}. Reduce el importe o revisa el cargo.")
+                    .ConDetalle($"Aplicaciones[{p.Aplicaciones.IndexOf(a)}].Importe", a.Importe, "Pago " + p.ReferenciaUnica);
             db.AplicacionesPago.Add(new AplicacionPago { PagoId = pago.Id, CargoId = a.CargoId, Importe = a.Importe, Fecha = DateTime.UtcNow });
         }
         db.Pagos.Add(pago);
