@@ -421,13 +421,13 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<EstadoSeguimiento> RegistrarGestion(Guid id, string resultado, DateTime? proximaFecha) => unidad.Ejecutar(async () =>
     {
         if (string.IsNullOrWhiteSpace(resultado))
-            throw new ReglaException("DATOS_INVALIDOS", "Indica el resultado de la gestión.", 400);
+            throw new ReglaException("DATOS_INVALIDOS", "Indica el resultado de la gestión.", 400).ConDetalle("Resultado", null, "Operación de cobranza seleccionada");
         var seguimiento = await db.SeguimientosCobro.FindAsync(id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404).ConDetalle("Id", null, "Seguimiento seleccionado");
         if (seguimiento.Estado == EstadoSeguimiento.CERRADO)
-            throw new ReglaException("SEGUIMIENTO_CERRADO", "Un seguimiento cerrado no admite modificaciones.", 400);
+            throw new ReglaException("SEGUIMIENTO_CERRADO", "Un seguimiento cerrado no admite modificaciones.", 400).ConDetalle("Resultado", null, "Operación de cobranza seleccionada");
         if (seguimiento.Estado != EstadoSeguimiento.PENDIENTE)
-            throw new ReglaException("TRANSICION_INVALIDA", "Solo un seguimiento pendiente admite una gestión.", 400);
+            throw new ReglaException("TRANSICION_INVALIDA", "Solo un seguimiento pendiente admite una gestión.", 400).ConDetalle("Id", null, "Operación de cobranza seleccionada");
         seguimiento.Estado = EstadoSeguimiento.REALIZADO;
         seguimiento.FechaGestion = DateTime.UtcNow;
         seguimiento.Resultado = resultado.Trim();
@@ -438,7 +438,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         else
         {
             if (proximaFecha is null)
-                throw new ReglaException("PROXIMA_FECHA_REQUERIDA", "Con saldo pendiente indica la próxima fecha de gestión.", 400);
+                throw new ReglaException("PROXIMA_FECHA_REQUERIDA", "Con saldo pendiente indica la próxima fecha de gestión.", 400).ConDetalle("ProximaFecha", null, "Operación de cobranza seleccionada");
             seguimiento.ProximaFecha = Consultas.Utc(proximaFecha.Value);
             seguimiento.Estado = EstadoSeguimiento.PENDIENTE;
         }
