@@ -68,15 +68,15 @@ public class ServicioConfirmarPedido(SgcpContext db,
     public Task<bool> Cancelar(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         var x = await db.Pedidos.Include(x => x.Detalles)
-            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", null, "Pedido seleccionado");
         if (x.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("TRANSICION_INVALIDA", "Solo puedes cancelar un pedido confirmado.");
+            throw new ReglaException("TRANSICION_INVALIDA", "Solo puedes cancelar un pedido confirmado.").ConDetalle("Id", null, "Pedido " + x.Codigo);
         if (await db.Senas.AnyAsync(s => s.PedidoId == id && s.ResueltaEn == null))
-            throw new ReglaException("SENA_SIN_ACUERDO", "Registra el acuerdo de resolución de las señas antes de cancelar; no hay devolución ni retención automáticas.");
+            throw new ReglaException("SENA_SIN_ACUERDO", "Registra el acuerdo de resolución de las señas antes de cancelar; no hay devolución ni retención automáticas.").ConDetalle("Motivo", null, "Pedido " + x.Codigo);
         var detalleIds = x.Detalles.Select(d => d.Id).ToArray();
         var reservas = await db.Reservas.Where(r => detalleIds.Contains(r.DetallePedidoId) && r.Estado != EstadoReserva.LIBERADA).ToListAsync();
         if (reservas.Any(r => r.Estado == EstadoReserva.CONSUMIDA))
-            throw new ReglaException("PEDIDO_DESPACHADO", "El pedido ya fue despachado; requiere resolución comercial.");
+            throw new ReglaException("PEDIDO_DESPACHADO", "El pedido ya fue despachado; requiere resolución comercial.").ConDetalle("Motivo", null, "Pedido " + x.Codigo);
         foreach (var reserva in reservas)
         {
             reserva.Estado = EstadoReserva.LIBERADA;
@@ -86,7 +86,7 @@ public class ServicioConfirmarPedido(SgcpContext db,
         if (entrega is not null)
         {
             if (entrega.Estado != EstadoEntrega.PREPARADA && entrega.Estado != EstadoEntrega.CANCELADA)
-                throw new ReglaException("PEDIDO_DESPACHADO", "La entrega ya salió; requiere resolución comercial.");
+                throw new ReglaException("PEDIDO_DESPACHADO", "La entrega ya salió; requiere resolución comercial.").ConDetalle("Motivo", null, "Pedido " + x.Codigo);
             entrega.Estado = EstadoEntrega.CANCELADA;
             entrega.Version++;
             entrega.ObservacionRecepcion = motivo.Trim();
@@ -96,7 +96,7 @@ public class ServicioConfirmarPedido(SgcpContext db,
         var cargos = await db.Cargos.Where(c => c.PedidoId == id && !c.Anulado).ToListAsync();
         var cargoIds = cargos.Select(c => c.Id).ToArray();
         if (await db.AplicacionesPago.AnyAsync(a => cargoIds.Contains(a.CargoId) && a.SenaId == null && db.Pagos.Any(p => p.Id == a.PagoId && !p.Anulado)))
-            throw new ReglaException("PEDIDO_CON_PAGOS", "El pedido tiene pagos aplicados a sus cargos; anula esos pagos antes de cancelar.");
+            throw new ReglaException("PEDIDO_CON_PAGOS", "El pedido tiene pagos aplicados a sus cargos; anula esos pagos antes de cancelar.").ConDetalle("Motivo", null, "Pedido " + x.Codigo);
         foreach (var cargo in cargos)
         {
             cargo.Anulado = true;
