@@ -93,6 +93,7 @@ public static class Eliminacion
         await Ordenes();
         await Lotes();
         await Pesajes();
+        await Entradas();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -360,5 +361,29 @@ public static class Eliminacion
         var rl = await Borrar($"pesajes/{otraVez}");
         Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado($"pesajes?loteId={lote}", otraVez),
             "Pesaje con su entrada anulada: a la papelera y fuera del listado");
+    }
+
+    private static async Task<JsonNode> Existencia(string lote) =>
+        (await Ok("GET", $"existencias?productoId={productoAlmacen}&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["loteId"]!.ToString() == lote)!;
+
+    private static async Task Entradas()
+    {
+        var lote = await LoteExterno("ELLOT-6");
+        var vigente = await Entrar(await Pesar(lote, 6.5m));
+        var r = await Borrar($"entradas-inventario/{vigente}", "Se registró en la cámara equivocada");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && (await Existencia(lote))["cantidadFisica"]!.GetValue<decimal>() == 0,
+            "Entrada vigente: se anula (el stock vuelve a cero) y va a la papelera");
+        Check(!await EnListado("entradas-inventario?tamanoPagina=100", vigente), "La entrada eliminada sale del listado");
+        var otroLote = await LoteExterno("ELLOT-7");
+        var anulada = await Entrar(await Pesar(otroLote, 4.5m));
+        await Ok("POST", $"entradas-inventario/{anulada}/anular", new { motivo = "Entrada de prueba" });
+        Check(await Modo($"entradas-inventario/{anulada}") == "LOGICO", "Entrada ya anulada: a la papelera");
+        var usado = await LoteExterno("ELLOT-8");
+        var enUso = await Entrar(await Pesar(usado, 5.5m));
+        var orden = Id(await Ok("POST", "ordenes-produccion", new { tipo = "FABRICACION", inicioPrevisto = DateTime.UtcNow, finPrevisto = DateTime.UtcNow.AddHours(2), observacion = "Prueba elim" }));
+        await Ok("POST", $"ordenes-produccion/{orden}/iniciar");
+        await Ok("POST", $"ordenes-produccion/{orden}/consumos", new { existenciaId = Id(await Existencia(usado)), cantidad = 1m, referenciaUnica = Guid.NewGuid() });
+        Check(await Rechazo($"entradas-inventario/{enUso}") == "ENTRADA_EN_USO", "Entrada con stock ya consumido: ENTRADA_EN_USO, como al anularla");
+        Check(await EnListado("entradas-inventario?tamanoPagina=100", enUso), "La entrada rechazada sigue vigente en el listado");
     }
 }
