@@ -60,7 +60,7 @@ public class ProduccionController(SgcpContext db, ServicioProduccion servicio) :
 
     [HttpGet("ordenes-produccion")]
     public async Task<IActionResult> Ordenes(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.OrdenesProduccion.AsNoTracking().OrderByDescending(x => x.FechaCreacion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+        Ok(await db.OrdenesProduccion.AsNoTracking().Vigentes().OrderByDescending(x => x.FechaCreacion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpGet("ordenes-produccion/{id:guid}")]
     public async Task<IActionResult> Orden(Guid id)
@@ -95,6 +95,9 @@ public class ProduccionController(SgcpContext db, ServicioProduccion servicio) :
             Insumos = insumos
         });
     }
+
+    [HttpDelete("ordenes-produccion/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarOrden(Guid id, string? motivo) => Ok(await servicio.EliminarOrden(id, motivo));
 
     [HttpPost("ordenes-produccion"), Authorize(Policy = "produccion.administrar")]
     public async Task<IActionResult> Crear(OrdenPeticion p) => StatusCode(201, new { Id = await servicio.Crear(p) });
