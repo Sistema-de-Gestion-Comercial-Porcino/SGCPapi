@@ -18,7 +18,7 @@ public class ServicioUsuarios(SgcpContext db, ActorActual actor, UnidadTrabajo u
     private void VerificarGestion(Usuario u)
     {
         if (!PuedeGestionar(u))
-            throw new ReglaException("JERARQUIA_ROLES", "No puedes modificar esta cuenta ni tus propios privilegios.", 403);
+            throw new ReglaException("JERARQUIA_ROLES", "No puedes modificar esta cuenta ni tus propios privilegios.", 403).ConDetalle("Roles", null, "Cuenta " + u.Login);
     }
     public static object Vista(Usuario u) => new
     {
@@ -86,7 +86,7 @@ public class ServicioUsuarios(SgcpContext db, ActorActual actor, UnidadTrabajo u
     public Task<bool> Estado(Guid id, EstadoUsuario estado) => unidad.Ejecutar(async () =>
     {
         var u = await Consulta()
-            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Usuario no encontrado.", 404);
+            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Usuario no encontrado.", 404).ConDetalle("Id", null, "Usuario seleccionado");
         VerificarGestion(u);
         if (estado == EstadoUsuario.ACTIVO)
             Validar.NoEliminado(u, $"La cuenta «{u.Login}»", "id");
@@ -142,6 +142,6 @@ public class ServicioUsuarios(SgcpContext db, ActorActual actor, UnidadTrabajo u
         if (!await db.Usuarios.AnyAsync(x => x.Id != id
             && x.Estado == EstadoUsuario.ACTIVO
             && x.Roles.Any(r => r.Nombre == "SUPERADMIN" && r.Activo)))
-            throw new ReglaException("ULTIMO_ADMINISTRADOR", "Debe permanecer al menos un superadmin habilitado.");
+            throw new ReglaException("ULTIMO_ADMINISTRADOR", "Debe permanecer al menos un superadmin habilitado.").ConDetalle("Estado", null, "Cuenta seleccionada");
     }
 }
