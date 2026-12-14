@@ -102,6 +102,7 @@ public static class Eliminacion
         await Cargos();
         await Pagos();
         await Senas();
+        await Seguimientos();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -580,5 +581,26 @@ public static class Eliminacion
             "Seña resuelta: a la papelera y fuera del listado");
         Check(!(await Ok("GET", $"pagos?clienteId={clienteCobro}&tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["referenciaUnica"]!.ToString() == "ELSEN-1"),
             "El pago de la seña eliminada ya no aparece en Cobranza");
+    }
+
+    private static async Task Seguimientos()
+    {
+        await Ok("POST", $"pedidos/{pedidoCobro}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = await SaldoCobro(), vencimiento = DateTime.UtcNow.AddDays(15) });
+        var condicion = Id((await Ok("GET", $"pedidos/{pedidoCobro}/condiciones-pago")).AsArray()[0]!);
+        async Task<string> Seguimiento() => Id(await Ok("POST", $"condiciones-pago/{condicion}/seguimientos", new { proximaFecha = DateTime.UtcNow.AddDays(5) }));
+        var nuevo = await Seguimiento();
+        Check(await EnListado("seguimientos-cobro?tamanoPagina=100", nuevo), "El seguimiento nuevo aparece en el listado");
+        Check(await Modo($"seguimientos-cobro/{nuevo}") == "FISICO" && !await EnListado("seguimientos-cobro?tamanoPagina=100", nuevo),
+            "Seguimiento sin gestiones: borrado físico");
+        var gestionado = await Seguimiento();
+        await Ok("POST", $"seguimientos-cobro/{gestionado}/gestion", new { resultado = "Pidió una semana más", proximaFecha = DateTime.UtcNow.AddDays(7) });
+        Check(await Rechazo($"seguimientos-cobro/{gestionado}") == "SEGUIMIENTO_CON_GESTIONES", "Seguimiento abierto con gestiones: SEGUIMIENTO_CON_GESTIONES");
+        foreach (var c in (await Ok("GET", $"saldos?pedidoId={pedidoCobro}"))["cargos"]!.AsArray().Where(c => c!["saldo"]!.GetValue<decimal>() > 0))
+            await Pagar(c!["cargoId"]!.ToString(), c["saldo"]!.GetValue<decimal>());
+        Check((await Ok("POST", $"seguimientos-cobro/{gestionado}/gestion", new { resultado = "Pagó todo" }))["estado"]!.ToString() == "CERRADO",
+            "Con el saldo pagado, la gestión cierra el seguimiento");
+        var rl = await Borrar($"seguimientos-cobro/{gestionado}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado("seguimientos-cobro?tamanoPagina=100", gestionado),
+            "Seguimiento cerrado con gestiones: a la papelera y fuera del listado");
     }
 }
