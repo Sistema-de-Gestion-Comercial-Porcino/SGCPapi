@@ -21,11 +21,11 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
     {
         Validar(p);
         if (!await db.Productos.AnyAsync(x => x.Id == producto && x.Activo))
-            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona un producto activo.");
+            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona un producto activo.").ConDetalle("ProductoId", null, "Vigencia del producto seleccionado");
         var inicio = Consultas.Utc(p.VigenteDesde);
         var historial = await db.PreciosProducto.Vigentes().Where(x => x.ProductoId == producto).ToListAsync();
         if (historial.Any(x => x.VigenteDesde >= inicio || x.VigenteHasta > inicio))
-            throw new ReglaException("VIGENCIA_SUPERPUESTA", "La nueva vigencia debe comenzar después de las anteriores.");
+            throw new ReglaException("VIGENCIA_SUPERPUESTA", "La nueva vigencia debe comenzar después de las anteriores.").ConDetalle("VigenteDesde", p.VigenteDesde, "Vigencia del producto seleccionado");
         var anterior = historial.SingleOrDefault(x => x.VigenteHasta == null);
         if (anterior is not null)
         { anterior.VigenteHasta = inicio; await db.SaveChangesAsync(); }
