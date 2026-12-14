@@ -76,6 +76,7 @@ public static class Eliminacion
         await Productos();
         await Precios();
         await Clientes();
+        await Usuarios();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -165,5 +166,27 @@ public static class Eliminacion
         var rp = await Borrar($"clientes/{conPedido}");
         Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() is "CLIENTE_CON_PEDIDOS" or "CLIENTE_CON_SALDO",
             "Cliente con pedidos abiertos: se rechaza y dice qué resolver");
+    }
+
+    private static async Task Usuarios()
+    {
+        var almacen = Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "ALMACEN")!);
+        async Task<string> Cuenta(string login) => Id(await Ok("POST", "usuarios",
+            new { nombre = "Cuenta " + login, login, correo = login + "@prueba.local", telefono = "70000012", clave = "Almacen-Elim-2026!", roles = new[] { almacen } }));
+        var nueva = await Cuenta("almacen.elim1");
+        Check(await Modo($"usuarios/{nueva}") == "FISICO", "Cuenta que nunca inició sesión: borrado físico");
+        var usada = await Cuenta("almacen.elim2");
+        var token = await Login("almacen.elim2", "Almacen-Elim-2026!");
+        var r = await Borrar($"usuarios/{usada}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "inicios de sesión"),
+            "Cuenta que ya inició sesión: a la papelera");
+        Check(!await EnListado("usuarios?busqueda=almacen.elim2", usada), "La cuenta eliminada sale del listado");
+        Check((await Call("POST", "auth/login", new { login = "almacen.elim2", clave = "Almacen-Elim-2026!" })).Estado is 401 or 403,
+            "La cuenta eliminada ya no puede entrar");
+        Token(token);
+        Check((await Call("GET", "auth/yo")).Estado == 401, "Y su sesión abierta se cierra");
+        Token(admin);
+        var yo = Id(await Ok("GET", "auth/yo"));
+        Check(await Rechazo($"usuarios/{yo}") == "USUARIO_PROPIO", "Nadie elimina su propia cuenta: USUARIO_PROPIO");
     }
 }
