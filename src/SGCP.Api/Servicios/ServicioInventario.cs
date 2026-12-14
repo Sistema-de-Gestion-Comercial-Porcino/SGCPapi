@@ -255,9 +255,9 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         Validar.Motivo(motivo);
         var incidencia = await db.Incidencias.FindAsync(id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Incidencia no encontrada.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Incidencia no encontrada.", 404).ConDetalle("Id", null, "Incidencia seleccionada");
         if (incidencia.Resuelta)
-            throw new ReglaException("INCIDENCIA_YA_RESUELTA", "La incidencia ya está resuelta.", 400);
+            throw new ReglaException("INCIDENCIA_YA_RESUELTA", "La incidencia ya está resuelta.", 400).ConDetalle("Motivo", null, "Lote seleccionado");
         incidencia.Resuelta = true;
         incidencia.Resolucion = motivo.Trim();
         incidencia.ResueltaEn = DateTime.UtcNow;
