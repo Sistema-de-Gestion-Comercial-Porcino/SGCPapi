@@ -74,6 +74,7 @@ public static class Eliminacion
 
         await Clasificaciones();
         await Productos();
+        await Precios();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -120,5 +121,24 @@ public static class Eliminacion
         var rp = await Borrar($"productos/{Id(enPedido)}");
         Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "PRODUCTO_CON_PEDIDOS" && rp.Json["mensaje"]!.ToString().Contains("CU05PRD"),
             "Producto en un pedido abierto: PRODUCTO_CON_PEDIDOS con su nombre y el pedido");
+    }
+
+    private static async Task Precios()
+    {
+        var producto = await Producto("ELPRD4", await Clasificacion("ELCLS4"));
+        async Task<string> Abrir(double horas) => Id(await Ok("POST", $"productos/{producto}/precios",
+            new { costoReferencia = 20, precioVenta = 30, vigenteDesde = DateTime.UtcNow.AddHours(horas) }));
+        var pasado = await Abrir(-2);
+        var actual = await Abrir(-1);
+        var futuro = await Abrir(24);
+        Check(await Modo($"precios/{futuro}") == "FISICO", "Precio que todavía no empezó: borrado físico");
+        var lista = (await Ok("GET", $"productos/{producto}/precios")).AsArray();
+        Check(lista.Single(x => x!["id"]!.ToString() == actual)!["vigenteHasta"] is null, "Al borrar la vigencia futura, la actual vuelve a quedar abierta");
+        var r = await Borrar($"precios/{actual}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "PRECIO_VIGENTE_UNICO" && r.Json["mensaje"]!.ToString().Contains("Elim ELPRD4"),
+            "El precio vigente no se elimina: PRECIO_VIGENTE_UNICO con el producto");
+        Check(await Modo($"precios/{pasado}") == "LOGICO", "Precio que ya rigió: a la papelera");
+        lista = (await Ok("GET", $"productos/{producto}/precios")).AsArray();
+        Check(lista.Count == 1 && lista[0]!["id"]!.ToString() == actual, "El historial de precios ya no muestra los eliminados");
     }
 }
