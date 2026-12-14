@@ -154,6 +154,13 @@ public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         return new(elementos, pagina, tamano, total, (int)Math.Ceiling((double)total / tamano));
     }
 
+    /// <summary>Cámaras activas (sin contar <paramref name="excepto"/>) con al menos <paramref name="kg"/> kg libres, de la más libre a la menos.</summary>
+    public async Task<List<CamaraResumen>> ConEspacio(decimal kg, Guid? excepto = null)
+    {
+        var activas = await Listar(true, null, 1, 100);
+        return [.. activas.Elementos.Where(c => c.Id != excepto && c.KgLibres >= kg).OrderByDescending(c => c.KgLibres).Take(5)];
+    }
+
     /// <summary>Cantidad expresada en kg; 0 para «unidad».</summary>
     public static decimal EnKg(decimal cantidad, string unidad) => unidad switch
     {

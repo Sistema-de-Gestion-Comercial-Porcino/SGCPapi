@@ -10,7 +10,7 @@ using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
 public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
-    ServicioEliminacion eliminacion)
+    ServicioEliminacion eliminacion, ServicioCamaras camaras)
 {
     public async Task<Lote> LoteApto(Guid id)
     {
@@ -112,6 +112,26 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var camara = await db.Camaras.FindAsync(p.CamaraId) ?? throw new ReglaException("CAMARA_NO_ENCONTRADA",
             "Elige una cámara de la lista para guardar el lote.", 404, new { campo = "camaraId", valor = p.CamaraId, motivo = "No existe" });
         Validar.NoEliminado(camara, $"La cámara {camara.Nombre}", "camaraId");
+        if (!camara.Activa)
+            throw new ReglaException("CAMARA_INACTIVA",
+                $"«{camara.Nombre}» está desactivada y no recibe lotes. Elige otra cámara o actívala en Cámaras.", 409,
+                new { campo = "camaraId", valor = camara.Codigo, motivo = "Inactiva" });
+        // Los lotes por unidad no ocupan kg; los de g se pasan a kg.
+        var kgEntrada = ServicioCamaras.EnKg(peso.Neto, peso.Unidad);
+        if (kgEntrada > 0)
+        {
+            var libres = camara.CapacidadKg - await camaras.KgOcupados(camara.Id);
+            if (kgEntrada > libres)
+            {
+                var sugeridas = await camaras.ConEspacio(kgEntrada, camara.Id);
+                var sugerencia = sugeridas.Count == 0
+                    ? " Ninguna otra cámara activa tiene ese espacio: libera espacio o amplía la capacidad."
+                    : " Con espacio: " + string.Join(", ", sugeridas.Select(s => $"«{s.Nombre}» ({ServicioCamaras.Kg(s.KgLibres)} kg libres)")) + ".";
+                throw new ReglaException("CAMARA_SIN_ESPACIO",
+                    $"«{camara.Nombre}» tiene {ServicioCamaras.Kg(Math.Max(0, libres))} kg libres y la entrada es de {ServicioCamaras.Kg(kgEntrada)} kg. Elige otra cámara o libera espacio.{sugerencia}", 409,
+                    new { campo = "camaraId", valor = camara.Codigo, motivo = "Sin espacio" });
+            }
+        }
         // El texto conserva el nombre de la cámara (y el estante, si se indicó) para el historial y las lecturas antiguas.
         var detalle = p.Ubicacion?.Trim() ?? "";
         var existencia = new Existencia
