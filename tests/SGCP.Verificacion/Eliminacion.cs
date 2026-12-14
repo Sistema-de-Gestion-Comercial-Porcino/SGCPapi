@@ -97,6 +97,7 @@ public static class Eliminacion
         await Reservas();
         await ControlesFrio();
         await Incidencias();
+        await Cotizaciones();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -391,6 +392,8 @@ public static class Eliminacion
     }
 
     private static int pedidos;
+    private static string ultimaCotizacion = "";
+    private static string ultimoPedido = "";
     /// <summary>Pedido confirmado a crédito, de un cliente nuevo, por la cantidad indicada del producto. Devuelve el pedido y su detalle.</summary>
     private static async Task<(string Pedido, string Detalle)> PedidoConfirmado(string producto, decimal cantidad)
     {
@@ -402,6 +405,7 @@ public static class Eliminacion
         }));
         await Ok("POST", $"cotizaciones/{cotizacion}/presentar");
         await Ok("POST", $"cotizaciones/{cotizacion}/aceptar");
+        ultimaCotizacion = cotizacion;
         var pedido = Id(await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CREDITO_ACORDADO" }));
         return (pedido, Id((await Ok("GET", $"pedidos/{pedido}"))["detalles"]![0]!));
     }
@@ -469,5 +473,33 @@ public static class Eliminacion
         var auditoria = (await Ok("GET", "auditoria?accion=ELIMINAR_LOGICO&modulo=Incidencia"))["elementos"]!.AsArray();
         Check(auditoria.Any(x => x!["entidadId"]!.ToString() == incidencia && x["operacion"]!.ToString().Contains("(lote)")),
             "La auditoría guarda la eliminación lógica con su vínculo");
+    }
+
+    private static async Task<string> Cotizacion(string producto) => Id(await Ok("POST", "cotizaciones", new
+    {
+        clienteId = Id(await Ok("POST", "clientes", new { nombre = $"Cliente elim cotización {++pedidos}", tipo = "Restaurante", telefono = "70000016", direccion = "", identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" })),
+        canal = "WHATSAPP", vigenteHasta = DateTime.UtcNow.AddHours(2),
+        detalles = new[] { new { productoId = producto, cantidad = 2, unidad = "kg", precioUnitario = 35 } }
+    }));
+
+    private static async Task Cotizaciones()
+    {
+        var borrador = await Cotizacion(productoAlmacen);
+        Check(await EnListado("cotizaciones?tamanoPagina=100", borrador), "La cotización nueva aparece en el listado");
+        Check(await Modo($"cotizaciones/{borrador}") == "FISICO" && (await Call("GET", $"cotizaciones/{borrador}")).Estado == 404,
+            "Cotización en borrador: borrado físico, con sus productos");
+        var rechazada = await Cotizacion(productoAlmacen);
+        await Ok("POST", $"cotizaciones/{rechazada}/presentar");
+        await Ok("POST", $"cotizaciones/{rechazada}/rechazar", new { motivo = "El cliente consiguió otro precio" });
+        var r = await Borrar($"cotizaciones/{rechazada}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado("cotizaciones?tamanoPagina=100", rechazada),
+            "Cotización rechazada: a la papelera y fuera del listado");
+        Check((await Call("POST", $"cotizaciones/{rechazada}/nueva-version", new { vigenteHasta = DateTime.UtcNow.AddHours(3) })).Json?["codigo"]?.ToString() == "REGISTRO_ELIMINADO",
+            "De una cotización en la papelera no se hacen versiones nuevas");
+        var (pedido, _) = await PedidoConfirmado(productoAlmacen, 1);
+        var rp = await Borrar($"cotizaciones/{ultimaCotizacion}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "COTIZACION_CON_PEDIDO" && rp.Json["mensaje"]!.ToString().Contains("PED-"),
+            "Cotización con un pedido vigente: COTIZACION_CON_PEDIDO con el pedido");
+        ultimoPedido = pedido;
     }
 }
