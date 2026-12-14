@@ -103,6 +103,7 @@ public static class Eliminacion
         await Pagos();
         await Senas();
         await Seguimientos();
+        await Entregas();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -602,5 +603,35 @@ public static class Eliminacion
         var rl = await Borrar($"seguimientos-cobro/{gestionado}");
         Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado("seguimientos-cobro?tamanoPagina=100", gestionado),
             "Seguimiento cerrado con gestiones: a la papelera y fuera del listado");
+    }
+
+    private static async Task Entregas()
+    {
+        var lote = await LoteExterno("ELLOT-12");
+        await Entrar(await Pesar(lote, 10.5m));
+        var existencia = Id(await Existencia(lote));
+        async Task<(string Pedido, string Entrega)> Preparada()
+        {
+            var (pedido, detalle) = await PedidoConfirmado(productoAlmacen, 2);
+            await Reservar(detalle, existencia, 2);
+            return (pedido, Id(await Ok("POST", "entregas", new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) })));
+        }
+        var (pedido, preparada) = await Preparada();
+        Check(await EnListado("entregas?tamanoPagina=100", preparada), "La entrega preparada aparece en el listado");
+        Check(await Modo($"entregas/{preparada}") == "FISICO" && !await EnListado("entregas?tamanoPagina=100", preparada),
+            "Entrega preparada: borrado físico");
+        var otraVez = Id(await Ok("POST", "entregas", new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) }));
+        Check(otraVez != preparada, "El pedido queda sin entrega y se puede preparar otra vez, con sus reservas");
+        var total = (await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]!.GetValue<decimal>();
+        await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = total, vencimiento = DateTime.UtcNow.AddDays(10) });
+        await Ok("POST", $"entregas/{otraVez}/despachar");
+        var r = await Borrar($"entregas/{otraVez}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "ENTREGA_EN_CURSO" && r.Json["mensaje"]!.ToString().Contains("PED-"),
+            "Entrega despachada: ENTREGA_EN_CURSO con el pedido");
+        var (cancelado, cancelada) = await Preparada();
+        await Ok("POST", $"pedidos/{cancelado}/cancelar", new { motivo = "El cliente cerró su local" });
+        var rl = await Borrar($"entregas/{cancelada}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado("entregas?tamanoPagina=100", cancelada),
+            "Entrega cancelada: a la papelera y fuera del listado");
     }
 }
