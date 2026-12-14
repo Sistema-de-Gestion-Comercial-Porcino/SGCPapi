@@ -47,7 +47,7 @@ public class ClientesController(SgcpContext db, ServicioClientes servicio, Actor
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ClienteRespuesta>> Ver(Guid id) =>
         ClienteRespuesta.Desde(await db.Clientes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404));
+            ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", null, "Cliente seleccionado"));
 
     /// <summary>Registra un cliente. Responde 201 con la cabecera Location apuntando a GET clientes/{id}.</summary>
     /// <response code="201">Cliente creado; Location lleva su URL.</response>
@@ -101,7 +101,7 @@ public class ClientesController(SgcpContext db, ServicioClientes servicio, Actor
     public async Task<ActionResult<ResultadoPaginado<PedidoClienteRespuesta>>> Pedidos(Guid id, int pagina = 1, int tamanoPagina = 20)
     {
         if (!await db.Clientes.AnyAsync(x => x.Id == id))
-            throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
+            throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", null, "Cliente seleccionado");
         actor.VerCliente(id);
         return Ok(await db.Pedidos.AsNoTracking().Where(x => x.ClienteId == id)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id)
