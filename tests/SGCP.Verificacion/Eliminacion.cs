@@ -91,6 +91,7 @@ public static class Eliminacion
         await Animales();
         await ControlesSanitarios();
         await Ordenes();
+        await Lotes();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -304,5 +305,41 @@ public static class Eliminacion
             "Orden confirmada: a la papelera, con el vínculo «lotes»");
         Check(!await EnListado("ordenes-produccion?tamanoPagina=100", confirmada) && (await Call("GET", $"ordenes-produccion/{confirmada}")).Estado == 200,
             "La orden eliminada sale del listado, pero su detalle sigue disponible para la trazabilidad del lote");
+    }
+
+    private static string productoAlmacen = "";
+    private static async Task<string> LoteExterno(string codigo) => Id(await Ok("POST", "lotes/externos", new
+    {
+        productoId = productoAlmacen, codigo, referencia = "GUIA-" + codigo, procedencia = "Proveedor elim",
+        fechaProduccion = DateTime.UtcNow.AddDays(-1), vencimiento = DateTime.UtcNow.AddDays(8)
+    }));
+    private static async Task<string> Pesar(string lote, decimal bruto = 10.5m) =>
+        Id(await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = bruto, tara = 0.5m, unidad = "kg" }));
+    private static async Task<string> Entrar(string pesaje) => Id(await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, ubicacion = "Cámara elim" }));
+
+    private static async Task Lotes()
+    {
+        productoAlmacen = await Producto("ELPRD10", await Clasificacion("ELCLS10"));
+        var nuevo = await LoteExterno("ELLOT-1");
+        Check(await EnListado("lotes?tamanoPagina=100", nuevo), "El lote nuevo aparece en el listado");
+        Check(await Modo($"lotes/{nuevo}") == "FISICO" && !await EnListado("lotes?tamanoPagina=100", nuevo), "Lote sin pesaje ni existencia: borrado físico");
+        var conStock = await LoteExterno("ELLOT-2");
+        var entrada = await Entrar(await Pesar(conStock));
+        var r = await Borrar($"lotes/{conStock}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "LOTE_CON_STOCK" && r.Json["mensaje"]!.ToString().Contains("ELLOT-2") && r.Json["mensaje"]!.ToString().Contains("10 kg"),
+            "Lote con stock: LOTE_CON_STOCK con su código y los kg");
+        await Ok("POST", $"entradas-inventario/{entrada}/anular", new { motivo = "Entrada de prueba" });
+        var rl = await Borrar($"lotes/{conStock}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && rl.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "existencias"),
+            "Lote con existencia en cero: a la papelera, con el vínculo «existencias»");
+        Check(!await EnListado("lotes?tamanoPagina=100", conStock) && !(await Ok("GET", "existencias?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["loteId"]!.ToString() == conStock),
+            "El lote eliminado sale del listado de lotes y de existencias");
+        Check((await Call("POST", "controles-frio", new { loteId = conStock, temperatura = 2m, evaluacion = "APTO", ubicacion = "Cámara elim", fecha = DateTime.UtcNow, observacion = "Lectura normal" })).Json?["codigo"]?.ToString() == "REGISTRO_ELIMINADO"
+            && (await Call("POST", "pesajes", new { loteId = conStock, pesoBruto = 5m, tara = 0m, unidad = "kg" })).Json?["codigo"]?.ToString() == "REGISTRO_ELIMINADO",
+            "Un lote en la papelera no recibe controles de frío ni pesajes nuevos: REGISTRO_ELIMINADO");
+        var otro = await LoteExterno("ELLOT-4");
+        await Modo($"lotes/{otro}");
+        Check((await Call("POST", "pesajes", new { loteId = otro, pesoBruto = 5m, tara = 0m, unidad = "kg" })).Estado == 404,
+            "Un lote borrado ya no se puede pesar");
     }
 }
