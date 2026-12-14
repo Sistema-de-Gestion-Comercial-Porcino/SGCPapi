@@ -260,28 +260,28 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         foreach (var p in peticion.Recepciones)
         {
             if (p.ClaveUnica == Guid.Empty || p.AutorId != actor.Id)
-                throw new ReglaException("AUTOR_INVALIDO", "La captura debe pertenecer al usuario autenticado y tener una clave única.", 403);
+                throw new ReglaException("AUTOR_INVALIDO", "La captura debe pertenecer al usuario autenticado y tener una clave única.", 403).ConDetalle("ResponsableId", null, "Entrega seleccionada");
             var huella = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(p)));
             var anterior = db.Recepciones.Local.FirstOrDefault(x => x.ClaveUnica == p.ClaveUnica)
                 ?? await db.Recepciones.SingleOrDefaultAsync(x => x.ClaveUnica == p.ClaveUnica);
             if (anterior is not null)
             {
                 if (anterior.AutorId != actor.Id)
-                    throw new ReglaException("SIN_PERMISO", "La captura pertenece a otra cuenta.", 403);
+                    throw new ReglaException("SIN_PERMISO", "La captura pertenece a otra cuenta.", 403).ConDetalle("", null, "Entrega seleccionada");
                 if (anterior.HuellaContenido != huella)
-                    throw new ReglaException("CLAVE_REUTILIZADA", "La clave ya corresponde a otro contenido; conserva la captura original.");
+                    throw new ReglaException("CLAVE_REUTILIZADA", "La clave ya corresponde a otro contenido; conserva la captura original.").ConDetalle("ClaveUnica", null, "Entrega seleccionada");
                 resultados.Add(new(p.ClaveUnica, anterior.Id, anterior.Estado, true, anterior.FechaSincronizacion));
                 continue;
             }
             Validar.FechaReal(p.FechaReal);
             Validar.Cantidad(p.PesoRecibido);
             if (p.Unidad is not "kg" and not "g")
-                throw new ReglaException("UNIDAD_PESO_INVALIDA", "El peso de recepción se registra en kg o g.", 400);
+                throw new ReglaException("UNIDAD_PESO_INVALIDA", "El peso de recepción se registra en kg o g.", 400).ConDetalle("UnidadPeso", null, "Entrega seleccionada");
             if (!p.Conforme)
                 Validar.Motivo(p.Observacion);
             // H-03: «conforme» significa sin observaciones; una observación obliga a registrarla como observada.
             else if (!string.IsNullOrWhiteSpace(p.Observacion))
-                throw new ReglaException("RECEPCION_CONTRADICTORIA", "Una recepción conforme no lleva observaciones. Si hay algo que observar, desmarca «conforme».", 400);
+                throw new ReglaException("RECEPCION_CONTRADICTORIA", "Una recepción conforme no lleva observaciones. Si hay algo que observar, desmarca «conforme».", 400).ConDetalle("Observacion", null, "Entrega seleccionada");
             var entrega = await Obtener(p.EntregaId);
             VerAsignacion(entrega, estricto: true);
             if (p.Conforme)
@@ -311,20 +311,20 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                 {
                     contenido = Convert.FromBase64String(e.ContenidoBase64);
                 }
-                catch (FormatException) { throw new ReglaException("EVIDENCIA_INVALIDA", "La imagen no está codificada en base64 válido.", 400); }
+                catch (FormatException) { throw new ReglaException("EVIDENCIA_INVALIDA", "La imagen no está codificada en base64 válido.", 400).ConDetalle("Evidencias", null, "Entrega seleccionada"); }
                 var png = contenido.Length > 8 && contenido.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
                 var jpg = contenido.Length > 4 && contenido[0] == 255 && contenido[1] == 216 && contenido[2] == 255;
                 if (contenido.Length > 524288 || !((e.Tipo == "image/png" && png) || (e.Tipo == "image/jpeg" && jpg)))
-                    throw new ReglaException("EVIDENCIA_INVALIDA", "Adjunta imágenes JPEG o PNG de hasta 512 KiB.", 400);
+                    throw new ReglaException("EVIDENCIA_INVALIDA", "Adjunta imágenes JPEG o PNG de hasta 512 KiB.", 400).ConDetalle("Evidencias", null, "Entrega seleccionada");
                 try
                 {
                     using var archivo = new MemoryStream(contenido);
                     using var imagen = PdfSharp.Drawing.XImage.FromStream(archivo);
                     if (imagen.PixelWidth > 8000 || imagen.PixelHeight > 8000)
-                        throw new ReglaException("EVIDENCIA_INVALIDA", "Reduce la imagen a un máximo de 8000 píxeles por lado.", 400);
+                        throw new ReglaException("EVIDENCIA_INVALIDA", "Reduce la imagen a un máximo de 8000 píxeles por lado.", 400).ConDetalle("Evidencias", null, "Entrega seleccionada");
                 }
                 catch (ReglaException) { throw; }
-                catch (Exception) { throw new ReglaException("EVIDENCIA_INVALIDA", "La imagen está dañada o no es compatible.", 400); }
+                catch (Exception) { throw new ReglaException("EVIDENCIA_INVALIDA", "La imagen está dañada o no es compatible.", 400).ConDetalle("Evidencias", null, "Entrega seleccionada"); }
                 db.EvidenciasRecepcion.Add(new EvidenciaRecepcion
                 {
                     RecepcionId = r.Id,
