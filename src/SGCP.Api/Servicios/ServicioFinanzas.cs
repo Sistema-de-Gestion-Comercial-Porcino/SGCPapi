@@ -401,12 +401,12 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<Guid> CrearSeguimiento(Guid condicionId, DateTime proximaFecha) => unidad.Ejecutar(async () =>
     {
         var condicion = await db.CondicionesPago.FindAsync(condicionId)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Condición de pago no encontrada.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Condición de pago no encontrada.", 404).ConDetalle("Id", null, "Condición de pago seleccionada");
         if (condicion.Modalidad != FormaPago.CREDITO_ACORDADO)
-            throw new ReglaException("CONDICION_DE_CONTADO", "El seguimiento solo nace si la condición de pago es a crédito.", 400);
+            throw new ReglaException("CONDICION_DE_CONTADO", "El seguimiento solo nace si la condición de pago es a crédito.", 400).ConDetalle("CondicionId", null, "Operación de cobranza seleccionada");
         var saldo = await SaldoPedido(condicion.PedidoId);
         if (saldo <= 0)
-            throw new ReglaException("SIN_SALDO", "No hay saldo pendiente para abrir el seguimiento.");
+            throw new ReglaException("SIN_SALDO", "No hay saldo pendiente para abrir el seguimiento.").ConDetalle("CondicionId", null, "Operación de cobranza seleccionada");
         var seguimiento = new SeguimientoCobro
         {
             CondicionPagoId = condicion.Id,
