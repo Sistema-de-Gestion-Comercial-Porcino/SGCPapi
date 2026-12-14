@@ -95,6 +95,7 @@ public static class Eliminacion
         await Pesajes();
         await Entradas();
         await Reservas();
+        await ControlesFrio();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -431,5 +432,23 @@ public static class Eliminacion
         var rd = await Borrar($"reservas/{despachada}");
         Check(rd.Estado == 409 && rd.Json!["codigo"]!.ToString() == "RESERVA_DESPACHADA" && rd.Json["mensaje"]!.ToString().Contains("PED-"),
             "Reserva ya despachada: RESERVA_DESPACHADA con el pedido");
+    }
+
+    private static async Task<string> Frio(string lote, string evaluacion, decimal temperatura) => Id(await Ok("POST", "controles-frio",
+        new { loteId = lote, temperatura, evaluacion, ubicacion = "Cámara elim", fecha = DateTime.UtcNow, observacion = evaluacion == "APTO" ? "Lectura normal" : "Cámara sin frío" }));
+
+    private static async Task ControlesFrio()
+    {
+        var lote = await LoteExterno("ELLOT-10");
+        var apto = await Frio(lote, "APTO", 2.5m);
+        Check(await EnListado("controles-frio?tamanoPagina=100", apto), "El control de frío aparece en el listado");
+        Check(await Modo($"controles-frio/{apto}") == "FISICO" && !await EnListado("controles-frio?tamanoPagina=100", apto), "Control apto, sin bloqueos: borrado físico");
+        var rechazado = await Frio(lote, "RECHAZADO", 11m);
+        var r = await Borrar($"controles-frio/{rechazado}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "lotes bloqueados"),
+            "Control rechazado que bloqueó el lote: a la papelera");
+        Check((await Ok("GET", "lotes?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == lote)!["estado"]!.ToString() == "BLOQUEADO",
+            "El lote sigue bloqueado aunque se elimine el control que lo bloqueó");
+        Check((await Borrar($"controles-frio/{Guid.NewGuid()}")).Estado == 404, "Eliminar un control de frío que no existe responde 404");
     }
 }
