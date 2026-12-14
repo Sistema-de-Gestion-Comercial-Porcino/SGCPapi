@@ -147,10 +147,13 @@ public class FrioController(SgcpContext db, ServicioInventario servicio, SGCP.Ap
 {
     [HttpGet]
     public async Task<IActionResult> Listar(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.ControlesFrio.AsNoTracking()
+        Ok(await db.ControlesFrio.AsNoTracking().Vigentes()
             .Where(x => actor.Tiene("inventario.administrar") || db.Entregas.Any(e => e.Id == x.EntregaId && e.ResponsableId == actor.Id))
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpPost]
     public async Task<IActionResult> Crear(FrioPeticion p) => StatusCode(201, new { Id = await servicio.Frio(p) });
+
+    [HttpDelete("{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> Eliminar(Guid id, string? motivo) => Ok(await servicio.EliminarControlFrio(id, motivo));
 }

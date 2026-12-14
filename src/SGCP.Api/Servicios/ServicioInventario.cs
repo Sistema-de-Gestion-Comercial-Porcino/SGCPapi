@@ -416,6 +416,17 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         return eliminacion.Eliminar(reserva, "Reserva", id, texto, ["pedido"]);
     });
 
+    /// <summary>
+    /// Control de frío: un control APTO u OBSERVADO no bloqueó nada y se borra de la base. Un RECHAZADO bloqueó lotes y abrió
+    /// incidencias, así que va a la papelera; los lotes siguen bloqueados hasta que se revisen por su cuenta.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarControlFrio(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var control = await db.ControlesFrio.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Control de frío no encontrado.", 404);
+        var vinculos = ServicioEliminacion.Vinculos((control.Evaluacion == EvaluacionFrio.RECHAZADO, "lotes bloqueados"));
+        return eliminacion.Eliminar(control, "ControlFrio", id, motivo, vinculos);
+    });
+
     private static string Bolivia(DateTime utc) => utc.AddHours(-4).ToString("dd/MM/yyyy HH:mm");
 
     /// <summary>Falla de una cámara: entra en revisión (bloqueado) todo lote que estuvo en ella desde el inicio de la falla hasta
