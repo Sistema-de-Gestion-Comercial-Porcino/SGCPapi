@@ -17,7 +17,7 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
 {
     [HttpGet("lotes")]
     public async Task<IActionResult> Lotes(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Lotes.AsNoTracking().OrderByDescending(x => x.FechaProduccion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+        Ok(await db.Lotes.AsNoTracking().Vigentes().OrderByDescending(x => x.FechaProduccion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpGet("existencias")]
     public async Task<IActionResult> Existencias(Guid? productoId, int pagina = 1, int tamanoPagina = 20)
@@ -26,7 +26,7 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
         var q = from e in db.Existencias.AsNoTracking()
                 join l in db.Lotes on e.LoteId equals l.Id
                 join p in db.Productos on e.ProductoId equals p.Id
-                where productoId == null || e.ProductoId == productoId
+                where (productoId == null || e.ProductoId == productoId) && l.EliminadoEn == null
                 orderby p.Nombre, l.Codigo
                 select new
                 {
@@ -54,6 +54,9 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
     [HttpPost("lotes/externos"), Authorize(Policy = "inventario.administrar")]
     public async Task<IActionResult> Externo(LoteExternoPeticion p) => StatusCode(201, new { Id = await servicio.LoteExterno(p) });
 
+    [HttpDelete("lotes/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarLote(Guid id, string? motivo) => Ok(await servicio.EliminarLote(id, motivo));
+
     [HttpPost("lotes/{id:guid}/rechazar"), Authorize(Policy = "produccion.administrar")]
     public async Task<IActionResult> Rechazar(Guid id, MotivoPeticion p)
     {
@@ -63,15 +66,18 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
 
     [HttpGet("pesajes")]
     public async Task<IActionResult> Pesajes(Guid? loteId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Pesajes.AsNoTracking().Where(x => loteId == null || x.LoteId == loteId)
+        Ok(await db.Pesajes.AsNoTracking().Vigentes().Where(x => loteId == null || x.LoteId == loteId)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpPost("pesajes"), Authorize(Policy = "inventario.administrar")]
     public async Task<IActionResult> Pesar(PesajePeticion p) => StatusCode(201, new { Id = await servicio.Pesar(p) });
 
+    [HttpDelete("pesajes/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarPesaje(Guid id, string? motivo) => Ok(await servicio.EliminarPesaje(id, motivo));
+
     [HttpGet("entradas-inventario")]
     public async Task<IActionResult> Entradas(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.EntradasInventario.AsNoTracking().OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+        Ok(await db.EntradasInventario.AsNoTracking().Vigentes().OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpPost("entradas-inventario"), Authorize(Policy = "inventario.administrar")]
     public async Task<IActionResult> Entrada(EntradaPeticion p) => StatusCode(201, new { Id = await servicio.Entrada(p) });
@@ -83,9 +89,12 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
         return NoContent();
     }
 
+    [HttpDelete("entradas-inventario/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarEntrada(Guid id, string? motivo) => Ok(await servicio.EliminarEntrada(id, motivo));
+
     [HttpGet("reservas")]
     public async Task<IActionResult> Reservas(Guid? detallePedidoId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Reservas.AsNoTracking().Where(x => detallePedidoId == null || x.DetallePedidoId == detallePedidoId)
+        Ok(await db.Reservas.AsNoTracking().Vigentes().Where(x => detallePedidoId == null || x.DetallePedidoId == detallePedidoId)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpPost("reservas"), Authorize(Policy = "inventario.administrar")]
@@ -97,6 +106,9 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
         await servicio.Liberar(id, p.Motivo);
         return NoContent();
     }
+
+    [HttpDelete("reservas/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarReserva(Guid id, string? motivo) => Ok(await servicio.EliminarReserva(id, motivo));
 
     [HttpGet("movimientos-stock")]
     public async Task<IActionResult> Movimientos(Guid? existenciaId, int pagina = 1, int tamanoPagina = 20) =>
@@ -110,8 +122,12 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
     [HttpGet("incidencias")]
     [ProducesResponseType(typeof(ResultadoPaginado<Incidencia>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Incidencias(bool? resuelta, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Incidencias.AsNoTracking().Where(x => resuelta == null || x.Resuelta == resuelta)
+        Ok(await db.Incidencias.AsNoTracking().Vigentes().Where(x => resuelta == null || x.Resuelta == resuelta)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+
+    /// <summary>Elimina una incidencia resuelta (va a la papelera). Una abierta responde INCIDENCIA_ABIERTA.</summary>
+    [HttpDelete("incidencias/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarIncidencia(Guid id, string? motivo) => Ok(await servicio.EliminarIncidencia(id, motivo));
 
     /// <summary>Registra la resolución de una incidencia sin rehabilitar el animal ni el lote.</summary>
     /// <param name="id">Incidencia.</param>
@@ -135,10 +151,13 @@ public class FrioController(SgcpContext db, ServicioInventario servicio, SGCP.Ap
 {
     [HttpGet]
     public async Task<IActionResult> Listar(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.ControlesFrio.AsNoTracking()
+        Ok(await db.ControlesFrio.AsNoTracking().Vigentes()
             .Where(x => actor.Tiene("inventario.administrar") || db.Entregas.Any(e => e.Id == x.EntregaId && e.ResponsableId == actor.Id))
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpPost]
     public async Task<IActionResult> Crear(FrioPeticion p) => StatusCode(201, new { Id = await servicio.Frio(p) });
+
+    [HttpDelete("{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> Eliminar(Guid id, string? motivo) => Ok(await servicio.EliminarControlFrio(id, motivo));
 }

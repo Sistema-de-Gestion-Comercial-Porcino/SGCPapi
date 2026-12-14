@@ -230,6 +230,27 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404);
 
     /// <summary>
+    /// Orden de producción: una PLANIFICADA o ANULADA sin consumos ni resultados se borra junto con sus previsiones. Una
+    /// CONFIRMADA o BLOQUEADA, o una con consumos o lotes, va a la papelera: los lotes y su trazabilidad la siguen nombrando.
+    /// Una orden EN_PROCESO no se elimina: ORDEN_EN_PROCESO (confirmarla o anularla primero).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarOrden(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var orden = await Orden(id);
+        if (orden.Estado == EstadoOrdenProduccion.EN_PROCESO)
+            throw new ReglaException("ORDEN_EN_PROCESO",
+                $"La orden {orden.Codigo} está en proceso. Confírmala con lo realmente obtenido o anúlala antes de eliminarla.",
+                409, new { campo = "id", valor = orden.Codigo, motivo = "En proceso" });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (orden.Estado is EstadoOrdenProduccion.CONFIRMADA or EstadoOrdenProduccion.BLOQUEADA, "resultados confirmados"),
+            (await db.InsumosProduccion.AnyAsync(x => x.OrdenProduccionId == id), "consumos de insumos"),
+            (await db.ResultadosProduccion.AnyAsync(x => x.OrdenProduccionId == id), "resultados confirmados"),
+            (await db.Lotes.AnyAsync(x => x.OrdenProduccionId == id), "lotes"));
+        var previsiones = await db.PrevisionesProducto.Where(x => x.OrdenProduccionId == id).ToListAsync();
+        return eliminacion.Eliminar(orden, "OrdenProduccion", id, motivo, vinculos, previsiones);
+    });
+
+    /// <summary>
     /// Animal: se borra si no tiene controles sanitarios, incidencias ni órdenes; con historial va a la papelera e inactivo.
     /// No se elimina mientras tenga una orden PLANIFICADA o EN_PROCESO.
     /// </summary>

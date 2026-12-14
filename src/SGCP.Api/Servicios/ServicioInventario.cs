@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -8,11 +9,13 @@ using SGCP.Api.Seguridad;
 
 namespace SGCP.Api.Servicios;
 
-public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria)
+public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
+    ServicioEliminacion eliminacion)
 {
     public async Task<Lote> LoteApto(Guid id)
     {
         var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        Validar.NoEliminado(lote, $"El lote {lote.Codigo}", "loteId");
         if (lote.Estado != EstadoLote.APTO || lote.Vencimiento <= DateTime.UtcNow)
             throw new ReglaException("LOTE_NO_APTO", "El lote está bloqueado o vencido.");
         return lote;
@@ -102,6 +105,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     public Task<Guid> Entrada(EntradaPeticion p) => unidad.Ejecutar(async () =>
     {
         var peso = await db.Pesajes.FindAsync(p.PesajeId) ?? throw new ReglaException("NO_ENCONTRADO", "Pesaje no encontrado.", 404);
+        Validar.NoEliminado(peso, "El pesaje", "pesajeId");
         await LoteApto(peso.LoteId);
         if (await db.EntradasInventario.AnyAsync(x => x.LoteId == peso.LoteId && x.ProductoId == peso.ProductoId))
             throw new ReglaException("ENTRADA_YA_REGISTRADA", "Este lote y producto ya tienen una entrada física.");
@@ -129,6 +133,13 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var entrada = await db.EntradasInventario.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrada no encontrada.", 404);
         if (entrada.Anulada)
             throw new ReglaException("ENTRADA_ANULADA", "La entrada ya fue anulada.");
+        await Anular(entrada, motivo);
+        return true;
+    });
+
+    /// <summary>Anula una entrada vigente: revierte su cantidad de la existencia si el stock no se usó.</summary>
+    private async Task Anular(EntradaInventario entrada, string motivo)
+    {
         var existencia = (await db.Existencias.FindAsync(entrada.ExistenciaId))!;
         if (existencia.CantidadFisica != entrada.Cantidad || await db.Reservas.AnyAsync(x => x.ExistenciaId == existencia.Id && x.Estado != EstadoReserva.LIBERADA))
             throw new ReglaException("ENTRADA_EN_USO", "No se puede anular stock consumido, despachado o reservado.");
@@ -137,9 +148,8 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         entrada.AnuladaPorId = actor.Id;
         entrada.MotivoAnulacion = motivo.Trim();
         Movimiento(existencia, -entrada.Cantidad, "ANULACION_ENTRADA", entrada.Id, motivo.Trim());
-        auditoria.Registrar("ANULAR_ENTRADA", "EntradaInventario", id);
-        return true;
-    });
+        auditoria.Registrar("ANULAR_ENTRADA", "EntradaInventario", entrada.Id);
+    }
 
     public Task<Guid> Reservar(ReservaPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -177,15 +187,21 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var r = await db.Reservas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Reserva no encontrada.", 404);
         if (r.Estado != EstadoReserva.ACTIVA)
             throw new ReglaException("RESERVA_NO_ACTIVA", "Solo se libera una reserva activa.");
+        await Liberar(r, motivo);
+        return true;
+    });
+
+    /// <summary>Libera una reserva activa: su pedido vuelve a quedar pendiente de preparación.</summary>
+    private async Task Liberar(Reserva r, string motivo)
+    {
         r.Estado = EstadoReserva.LIBERADA;
         r.MotivoLiberacion = motivo.Trim();
         var detalle = (await db.DetallesPedido.FindAsync(r.DetallePedidoId))!;
         detalle.Estado = EstadoDetalle.PENDIENTE;
         var pedido = (await db.Pedidos.FindAsync(detalle.PedidoId))!;
         pedido.EstadoPreparacion = EstadoPreparacion.PENDIENTE;
-        auditoria.Registrar("LIBERAR", "Reserva", id);
-        return true;
-    });
+        auditoria.Registrar("LIBERAR", "Reserva", r.Id);
+    }
 
     /// <summary>Bloquea el lote (en revisión), libera sus reservas, abre su incidencia y alcanza a los derivados que lo consumieron.</summary>
     /// <param name="id">Lote que se bloquea.</param>
@@ -275,8 +291,11 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             if (entrega.ResponsableId != actor.Id && !actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))
                 throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403);
         }
-        if (p.LoteId is not null && !await db.Lotes.AnyAsync(x => x.Id == p.LoteId))
-            throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        if (p.LoteId is not null)
+        {
+            var lote = await db.Lotes.FindAsync(p.LoteId) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+            Validar.NoEliminado(lote, $"El lote {lote.Codigo}", "loteId");
+        }
         var control = new ControlFrio
         {
             LoteId = p.LoteId,
@@ -311,6 +330,116 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         }
         auditoria.Registrar("REGISTRAR_CONTROL_FRIO", "ControlFrio", control.Id);
         return control.Id;
+    });
+
+    /// <summary>
+    /// Lote: sin pesaje, existencias ni otros registros que lo nombren se borra de la base. Si ya tuvo existencia, solo se
+    /// elimina cuando está en cero y sin reservas activas, y va a la papelera con su trazabilidad. Con stock: LOTE_CON_STOCK.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarLote(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        var existencias = db.Existencias.Where(x => x.LoteId == id);
+        var stock = (await existencias.Select(x => x.CantidadFisica).ToListAsync()).Sum();
+        var reservado = await db.Reservas.AnyAsync(r => existencias.Any(e => e.Id == r.ExistenciaId) && r.Estado == EstadoReserva.ACTIVA);
+        if (stock > 0 || reservado)
+            throw new ReglaException("LOTE_CON_STOCK",
+                $"El lote {lote.Codigo} todavía tiene {stock:0.###} {lote.Unidad} en almacén. Despáchalos, consúmelos o anula su entrada antes de eliminarlo.",
+                409, new { campo = "id", valor = lote.Codigo, motivo = $"{stock:0.###} {lote.Unidad} en existencia" });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (await db.Pesajes.AnyAsync(x => x.LoteId == id), "pesajes"),
+            (await existencias.AnyAsync(), "existencias"),
+            (await db.ResultadosProduccion.AnyAsync(x => x.LoteId == id), "orden de producción"),
+            (await db.Incidencias.AnyAsync(x => x.LoteId == id), "incidencias"),
+            (await db.ControlesFrio.AnyAsync(x => x.LoteId == id), "controles de frío"));
+        return eliminacion.Eliminar(lote, "Lote", id, motivo, vinculos);
+    });
+
+    /// <summary>
+    /// Pesaje: sin entrada de inventario se borra y el lote vuelve a quedar pendiente de pesaje (se puede pesar otra vez).
+    /// Si su entrada fue anulada, va a la papelera. Con la entrada vigente no se elimina: PESAJE_CON_ENTRADA (anularla primero).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarPesaje(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var pesaje = await db.Pesajes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pesaje no encontrado.", 404);
+        var lote = (await db.Lotes.FindAsync(pesaje.LoteId))!;
+        var entradas = await db.EntradasInventario.Where(x => x.PesajeId == id).ToListAsync();
+        if (entradas.Any(x => !x.Anulada))
+            throw new ReglaException("PESAJE_CON_ENTRADA",
+                $"El pesaje de {pesaje.Neto:0.###} {pesaje.Unidad} del lote {lote.Codigo} ya entró al almacén. Anula primero su entrada de inventario.",
+                409, new { campo = "id", valor = lote.Codigo, motivo = "Entrada vigente" });
+        var vinculos = ServicioEliminacion.Vinculos((entradas.Count > 0, "entrada de inventario anulada"));
+        if (vinculos.Length == 0)
+        {
+            var resultado = await db.ResultadosProduccion.SingleOrDefaultAsync(x => x.LoteId == lote.Id);
+            if (resultado is not null && resultado.Estado == EstadoResultado.CONFIRMADO)
+            {
+                resultado.CantidadReal = null;
+                resultado.Estado = EstadoResultado.PENDIENTE_PESAJE;
+            }
+        }
+        return eliminacion.Eliminar(pesaje, "Pesaje", id, motivo, vinculos);
+    });
+
+    /// <summary>
+    /// Entrada de inventario: nunca se borra de la base, porque su movimiento de stock la nombra. Si está vigente se anula
+    /// primero con el mismo motivo (las reglas de siempre: ENTRADA_EN_USO si su stock ya se reservó, consumió o despachó)
+    /// y después va a la papelera.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarEntrada(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var entrada = await db.EntradasInventario.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrada no encontrada.", 404);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        if (entrada.EliminadoEn is null && !entrada.Anulada)
+            await Anular(entrada, texto);
+        return eliminacion.Eliminar(entrada, "EntradaInventario", id, texto, ["movimientos de stock"]);
+    });
+
+    /// <summary>
+    /// Reserva: nunca se borra de la base, porque el pedido la nombra. Una reserva activa se libera primero con el mismo
+    /// motivo y después va a la papelera; una liberada va directo. Una reserva ya despachada no se elimina: RESERVA_DESPACHADA.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarReserva(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var reserva = await db.Reservas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Reserva no encontrada.", 404);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        if (reserva.Estado == EstadoReserva.CONSUMIDA)
+        {
+            var pedido = await (from d in db.DetallesPedido join p in db.Pedidos on d.PedidoId equals p.Id
+                                where d.Id == reserva.DetallePedidoId select p.Codigo).SingleAsync();
+            throw new ReglaException("RESERVA_DESPACHADA",
+                $"La reserva de {reserva.Cantidad:0.###} del pedido {pedido} ya salió en un despacho y forma parte de su entrega. No se elimina.",
+                409, new { campo = "id", valor = pedido, motivo = "Despachada" });
+        }
+        if (reserva.EliminadoEn is null && reserva.Estado == EstadoReserva.ACTIVA)
+            await Liberar(reserva, texto);
+        return eliminacion.Eliminar(reserva, "Reserva", id, texto, ["pedido"]);
+    });
+
+    /// <summary>
+    /// Control de frío: un control APTO u OBSERVADO no bloqueó nada y se borra de la base. Un RECHAZADO bloqueó lotes y abrió
+    /// incidencias, así que va a la papelera; los lotes siguen bloqueados hasta que se revisen por su cuenta.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarControlFrio(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var control = await db.ControlesFrio.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Control de frío no encontrado.", 404);
+        var vinculos = ServicioEliminacion.Vinculos((control.Evaluacion == EvaluacionFrio.RECHAZADO, "lotes bloqueados"));
+        return eliminacion.Eliminar(control, "ControlFrio", id, motivo, vinculos);
+    });
+
+    /// <summary>
+    /// Incidencia: nunca se borra de la base, porque es la explicación de un bloqueo. Una resuelta va a la papelera; una
+    /// abierta no se elimina: INCIDENCIA_ABIERTA (resolverla primero, con lo que se decidió).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarIncidencia(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var incidencia = await db.Incidencias.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Incidencia no encontrada.", 404);
+        if (!incidencia.Resuelta)
+            throw new ReglaException("INCIDENCIA_ABIERTA",
+                $"La incidencia «{(incidencia.Motivo.Length > 80 ? incidencia.Motivo[..80] + "…" : incidencia.Motivo)}» sigue abierta. Resuélvela primero indicando qué se decidió.",
+                409, new { campo = "id", valor = id, motivo = "Abierta" });
+        var vinculos = ServicioEliminacion.Vinculos((incidencia.LoteId is not null, "lote"), (incidencia.AnimalId is not null, "animal"));
+        return eliminacion.Eliminar(incidencia, "Incidencia", id, motivo, vinculos.Length == 0 ? ["historial"] : vinculos);
     });
 
     private static string Bolivia(DateTime utc) => utc.AddHours(-4).ToString("dd/MM/yyyy HH:mm");

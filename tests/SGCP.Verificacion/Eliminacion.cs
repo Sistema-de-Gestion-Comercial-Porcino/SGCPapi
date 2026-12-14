@@ -90,6 +90,13 @@ public static class Eliminacion
         await Rutas();
         await Animales();
         await ControlesSanitarios();
+        await Ordenes();
+        await Lotes();
+        await Pesajes();
+        await Entradas();
+        await Reservas();
+        await ControlesFrio();
+        await Incidencias();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -268,5 +275,199 @@ public static class Eliminacion
         Check((await Ok("GET", "animales?busqueda=ELANI-5"))["elementos"]!.AsArray().Single()!["estado"]!.ToString() == "PENDIENTE",
             "Sin controles, el animal vuelve a PENDIENTE");
         Check(await Estado() == "BLOQUEADO", "El animal con el rechazo conservado sigue bloqueado");
+    }
+
+    private static async Task<string> Orden(string tipo, string? animal, string? producto = null) => Id(await Ok("POST", "ordenes-produccion", new
+    {
+        tipo, animalId = animal, inicioPrevisto = DateTime.UtcNow, finPrevisto = DateTime.UtcNow.AddHours(4), observacion = "Prueba elim",
+        previsiones = producto is null ? null : new[] { new { productoId = producto, cantidadEstimada = 12.5m, unidad = "kg" } }
+    }));
+
+    private static async Task Ordenes()
+    {
+        var producto = await Producto("ELPRD9", await Clasificacion("ELCLS9"));
+        var animal = await Animal("ELANI-6");
+        await Control(animal, "APROBADO", 30);
+        var planificada = await Orden("FAENEO", animal, producto);
+        Check((await Ok("GET", $"ordenes-produccion/{planificada}"))["previsiones"]!.AsArray().Count == 1, "La orden planificada tiene su previsión");
+        Check(await Modo($"ordenes-produccion/{planificada}") == "FISICO" && (await Call("GET", $"ordenes-produccion/{planificada}")).Estado == 404,
+            "Orden planificada: borrado físico, junto con sus previsiones");
+        var enProceso = await Orden("FABRICACION", null);
+        await Ok("POST", $"ordenes-produccion/{enProceso}/iniciar");
+        var r = await Borrar($"ordenes-produccion/{enProceso}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "ORDEN_EN_PROCESO" && r.Json["mensaje"]!.ToString().Contains("OP-"),
+            "Orden en proceso: ORDEN_EN_PROCESO con su código");
+        await Ok("POST", $"ordenes-produccion/{enProceso}/anular", new { motivo = "Se programó por error" });
+        Check(await Modo($"ordenes-produccion/{enProceso}") == "FISICO", "Orden anulada sin consumos ni resultados: borrado físico");
+        var confirmada = await Orden("FAENEO", animal);
+        await Ok("POST", $"ordenes-produccion/{confirmada}/iniciar");
+        await Ok("POST", $"ordenes-produccion/{confirmada}/confirmar", new
+        {
+            resultados = new[] { new { productoId = producto, codigoLote = "ELLOT-OP", vencimiento = DateTime.UtcNow.AddDays(10) } }
+        });
+        var rc = await Borrar($"ordenes-produccion/{confirmada}");
+        Check(rc.Estado == 200 && rc.Json!["modo"]!.ToString() == "LOGICO" && rc.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "lotes"),
+            "Orden confirmada: a la papelera, con el vínculo «lotes»");
+        Check(!await EnListado("ordenes-produccion?tamanoPagina=100", confirmada) && (await Call("GET", $"ordenes-produccion/{confirmada}")).Estado == 200,
+            "La orden eliminada sale del listado, pero su detalle sigue disponible para la trazabilidad del lote");
+    }
+
+    private static string productoAlmacen = "";
+    private static async Task<string> LoteExterno(string codigo) => Id(await Ok("POST", "lotes/externos", new
+    {
+        productoId = productoAlmacen, codigo, referencia = "GUIA-" + codigo, procedencia = "Proveedor elim",
+        fechaProduccion = DateTime.UtcNow.AddDays(-1), vencimiento = DateTime.UtcNow.AddDays(8)
+    }));
+    private static async Task<string> Pesar(string lote, decimal bruto = 10.5m) =>
+        Id(await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = bruto, tara = 0.5m, unidad = "kg" }));
+    private static async Task<string> Entrar(string pesaje) => Id(await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, ubicacion = "Cámara elim" }));
+
+    private static async Task Lotes()
+    {
+        productoAlmacen = await Producto("ELPRD10", await Clasificacion("ELCLS10"));
+        var nuevo = await LoteExterno("ELLOT-1");
+        Check(await EnListado("lotes?tamanoPagina=100", nuevo), "El lote nuevo aparece en el listado");
+        Check(await Modo($"lotes/{nuevo}") == "FISICO" && !await EnListado("lotes?tamanoPagina=100", nuevo), "Lote sin pesaje ni existencia: borrado físico");
+        var conStock = await LoteExterno("ELLOT-2");
+        var entrada = await Entrar(await Pesar(conStock));
+        var r = await Borrar($"lotes/{conStock}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "LOTE_CON_STOCK" && r.Json["mensaje"]!.ToString().Contains("ELLOT-2") && r.Json["mensaje"]!.ToString().Contains("10 kg"),
+            "Lote con stock: LOTE_CON_STOCK con su código y los kg");
+        await Ok("POST", $"entradas-inventario/{entrada}/anular", new { motivo = "Entrada de prueba" });
+        var rl = await Borrar($"lotes/{conStock}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && rl.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "existencias"),
+            "Lote con existencia en cero: a la papelera, con el vínculo «existencias»");
+        Check(!await EnListado("lotes?tamanoPagina=100", conStock) && !(await Ok("GET", "existencias?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["loteId"]!.ToString() == conStock),
+            "El lote eliminado sale del listado de lotes y de existencias");
+        Check((await Call("POST", "controles-frio", new { loteId = conStock, temperatura = 2m, evaluacion = "APTO", ubicacion = "Cámara elim", fecha = DateTime.UtcNow, observacion = "Lectura normal" })).Json?["codigo"]?.ToString() == "REGISTRO_ELIMINADO"
+            && (await Call("POST", "pesajes", new { loteId = conStock, pesoBruto = 5m, tara = 0m, unidad = "kg" })).Json?["codigo"]?.ToString() == "REGISTRO_ELIMINADO",
+            "Un lote en la papelera no recibe controles de frío ni pesajes nuevos: REGISTRO_ELIMINADO");
+        var otro = await LoteExterno("ELLOT-4");
+        await Modo($"lotes/{otro}");
+        Check((await Call("POST", "pesajes", new { loteId = otro, pesoBruto = 5m, tara = 0m, unidad = "kg" })).Estado == 404,
+            "Un lote borrado ya no se puede pesar");
+    }
+
+    private static async Task Pesajes()
+    {
+        var lote = await LoteExterno("ELLOT-5");
+        var pesaje = await Pesar(lote, 8.5m);
+        Check(await EnListado($"pesajes?loteId={lote}", pesaje), "El pesaje aparece en el listado del lote");
+        Check(await Modo($"pesajes/{pesaje}") == "FISICO" && !await EnListado($"pesajes?loteId={lote}", pesaje), "Pesaje sin entrada de inventario: borrado físico");
+        var otraVez = await Pesar(lote, 9.5m);
+        Check(otraVez != pesaje, "El lote se puede volver a pesar después de borrar el pesaje");
+        var entrada = await Entrar(otraVez);
+        var r = await Borrar($"pesajes/{otraVez}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "PESAJE_CON_ENTRADA" && r.Json["mensaje"]!.ToString().Contains("ELLOT-5"),
+            "Pesaje con entrada vigente: PESAJE_CON_ENTRADA con el lote");
+        await Ok("POST", $"entradas-inventario/{entrada}/anular", new { motivo = "Entrada de prueba" });
+        var rl = await Borrar($"pesajes/{otraVez}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado($"pesajes?loteId={lote}", otraVez),
+            "Pesaje con su entrada anulada: a la papelera y fuera del listado");
+    }
+
+    private static async Task<JsonNode> Existencia(string lote) =>
+        (await Ok("GET", $"existencias?productoId={productoAlmacen}&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["loteId"]!.ToString() == lote)!;
+
+    private static async Task Entradas()
+    {
+        var lote = await LoteExterno("ELLOT-6");
+        var vigente = await Entrar(await Pesar(lote, 6.5m));
+        var r = await Borrar($"entradas-inventario/{vigente}", "Se registró en la cámara equivocada");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && (await Existencia(lote))["cantidadFisica"]!.GetValue<decimal>() == 0,
+            "Entrada vigente: se anula (el stock vuelve a cero) y va a la papelera");
+        Check(!await EnListado("entradas-inventario?tamanoPagina=100", vigente), "La entrada eliminada sale del listado");
+        var otroLote = await LoteExterno("ELLOT-7");
+        var anulada = await Entrar(await Pesar(otroLote, 4.5m));
+        await Ok("POST", $"entradas-inventario/{anulada}/anular", new { motivo = "Entrada de prueba" });
+        Check(await Modo($"entradas-inventario/{anulada}") == "LOGICO", "Entrada ya anulada: a la papelera");
+        var usado = await LoteExterno("ELLOT-8");
+        var enUso = await Entrar(await Pesar(usado, 5.5m));
+        var orden = Id(await Ok("POST", "ordenes-produccion", new { tipo = "FABRICACION", inicioPrevisto = DateTime.UtcNow, finPrevisto = DateTime.UtcNow.AddHours(2), observacion = "Prueba elim" }));
+        await Ok("POST", $"ordenes-produccion/{orden}/iniciar");
+        await Ok("POST", $"ordenes-produccion/{orden}/consumos", new { existenciaId = Id(await Existencia(usado)), cantidad = 1m, referenciaUnica = Guid.NewGuid() });
+        Check(await Rechazo($"entradas-inventario/{enUso}") == "ENTRADA_EN_USO", "Entrada con stock ya consumido: ENTRADA_EN_USO, como al anularla");
+        Check(await EnListado("entradas-inventario?tamanoPagina=100", enUso), "La entrada rechazada sigue vigente en el listado");
+    }
+
+    private static int pedidos;
+    /// <summary>Pedido confirmado a crédito, de un cliente nuevo, por la cantidad indicada del producto. Devuelve el pedido y su detalle.</summary>
+    private static async Task<(string Pedido, string Detalle)> PedidoConfirmado(string producto, decimal cantidad)
+    {
+        var cliente = Id(await Ok("POST", "clientes", new { nombre = $"Cliente elim pedido {++pedidos}", tipo = "Restaurante", telefono = "70000015", direccion = "", identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" }));
+        var cotizacion = Id(await Ok("POST", "cotizaciones", new
+        {
+            clienteId = cliente, canal = "WHATSAPP", vigenteHasta = DateTime.UtcNow.AddHours(2),
+            detalles = new[] { new { productoId = producto, cantidad, unidad = "kg", precioUnitario = 35 } }
+        }));
+        await Ok("POST", $"cotizaciones/{cotizacion}/presentar");
+        await Ok("POST", $"cotizaciones/{cotizacion}/aceptar");
+        var pedido = Id(await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CREDITO_ACORDADO" }));
+        return (pedido, Id((await Ok("GET", $"pedidos/{pedido}"))["detalles"]![0]!));
+    }
+    private static async Task<string> Reservar(string detalle, string existencia, decimal cantidad) =>
+        Id(await Ok("POST", "reservas", new { detallePedidoId = detalle, existenciaId = existencia, cantidad }));
+
+    private static async Task Reservas()
+    {
+        await Ok("POST", $"productos/{productoAlmacen}/precios", new { costoReferencia = 20, precioVenta = 35, vigenteDesde = DateTime.UtcNow.AddMinutes(-5) });
+        var lote = await LoteExterno("ELLOT-9");
+        await Entrar(await Pesar(lote, 10.5m));
+        var existencia = Id(await Existencia(lote));
+        var (_, detalle) = await PedidoConfirmado(productoAlmacen, 3);
+        var activa = await Reservar(detalle, existencia, 3);
+        Check((await Existencia(lote))["reservada"]!.GetValue<decimal>() == 3, "La reserva aparta 3 kg de la existencia");
+        var r = await Borrar($"reservas/{activa}", "El cliente pidió otro corte");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && (await Existencia(lote))["reservada"]!.GetValue<decimal>() == 0,
+            "Reserva activa: se libera (los kg vuelven a estar disponibles) y va a la papelera");
+        Check(!await EnListado($"reservas?detallePedidoId={detalle}", activa), "La reserva eliminada sale del listado del pedido");
+        var liberada = await Reservar(detalle, existencia, 3);
+        await Ok("POST", $"reservas/{liberada}/liberar", new { motivo = "Prueba" });
+        Check(await Modo($"reservas/{liberada}") == "LOGICO", "Reserva liberada: a la papelera");
+        var (pedido, detalle2) = await PedidoConfirmado(productoAlmacen, 2);
+        var despachada = await Reservar(detalle2, existencia, 2);
+        var entrega = Id(await Ok("POST", "entregas", new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) }));
+        var total = (await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]!.GetValue<decimal>();
+        await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = total, vencimiento = DateTime.UtcNow.AddDays(10) });
+        await Ok("POST", $"entregas/{entrega}/despachar");
+        var rd = await Borrar($"reservas/{despachada}");
+        Check(rd.Estado == 409 && rd.Json!["codigo"]!.ToString() == "RESERVA_DESPACHADA" && rd.Json["mensaje"]!.ToString().Contains("PED-"),
+            "Reserva ya despachada: RESERVA_DESPACHADA con el pedido");
+    }
+
+    private static async Task<string> Frio(string lote, string evaluacion, decimal temperatura) => Id(await Ok("POST", "controles-frio",
+        new { loteId = lote, temperatura, evaluacion, ubicacion = "Cámara elim", fecha = DateTime.UtcNow, observacion = evaluacion == "APTO" ? "Lectura normal" : "Cámara sin frío" }));
+
+    private static async Task ControlesFrio()
+    {
+        var lote = await LoteExterno("ELLOT-10");
+        var apto = await Frio(lote, "APTO", 2.5m);
+        Check(await EnListado("controles-frio?tamanoPagina=100", apto), "El control de frío aparece en el listado");
+        Check(await Modo($"controles-frio/{apto}") == "FISICO" && !await EnListado("controles-frio?tamanoPagina=100", apto), "Control apto, sin bloqueos: borrado físico");
+        var rechazado = await Frio(lote, "RECHAZADO", 11m);
+        var r = await Borrar($"controles-frio/{rechazado}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "lotes bloqueados"),
+            "Control rechazado que bloqueó el lote: a la papelera");
+        Check((await Ok("GET", "lotes?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => Id(x!) == lote)!["estado"]!.ToString() == "BLOQUEADO",
+            "El lote sigue bloqueado aunque se elimine el control que lo bloqueó");
+        Check((await Borrar($"controles-frio/{Guid.NewGuid()}")).Estado == 404, "Eliminar un control de frío que no existe responde 404");
+    }
+
+    private static async Task Incidencias()
+    {
+        var lote = await LoteExterno("ELLOT-11");
+        await Ok("POST", $"lotes/{lote}/rechazar", new { motivo = "Olor extraño al abrir la caja" });
+        var incidencia = Id((await Ok("GET", "incidencias?tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["loteId"]?.ToString() == lote)!);
+        var r = await Borrar($"incidencias/{incidencia}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "INCIDENCIA_ABIERTA" && r.Json["mensaje"]!.ToString().Contains("Olor extraño"),
+            "Incidencia abierta: INCIDENCIA_ABIERTA con su motivo");
+        await Ok("POST", $"incidencias/{incidencia}/resolver", new { motivo = "Se devolvió al proveedor" });
+        var rl = await Borrar($"incidencias/{incidencia}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && rl.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "lote"),
+            "Incidencia resuelta: a la papelera, con el vínculo «lote»");
+        Check(!await EnListado("incidencias?tamanoPagina=100", incidencia), "La incidencia eliminada sale del listado");
+        var auditoria = (await Ok("GET", "auditoria?accion=ELIMINAR_LOGICO&modulo=Incidencia"))["elementos"]!.AsArray();
+        Check(auditoria.Any(x => x!["entidadId"]!.ToString() == incidencia && x["operacion"]!.ToString().Contains("(lote)")),
+            "La auditoría guarda la eliminación lógica con su vínculo");
     }
 }

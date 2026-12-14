@@ -126,7 +126,7 @@ public static class Sprints234
             fecha = DateTime.UtcNow
         });
         var orden = Id(await Ok("POST", "ordenes-produccion", Orden(animal)));
-        Check((await Ok("GET", "ordenes-produccion/" + orden))["previsiones"]!.AsArray().Count == 1 && (await Ok("GET", "existencias"))["elementos"]!.AsArray().Count == 0, "Previsión registra cantidad estimada sin crear disponibilidad");
+        Check((await Ok("GET", "ordenes-produccion/" + orden))["previsiones"]!.AsArray().Count == 1 && (await Ok("GET", "existencias?productoId=" + costilla))["elementos"]!.AsArray().Count == 0, "Previsión registra cantidad estimada sin crear disponibilidad");
         await Ok("POST", "ordenes-produccion/" + orden + "/iniciar");
         var resultado = await Ok("POST", "ordenes-produccion/" + orden + "/confirmar", new
         {
