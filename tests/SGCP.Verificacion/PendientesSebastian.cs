@@ -1,0 +1,129 @@
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+
+/// <summary>
+/// Pendientes de Sebastián (Enunciado de pendientes, sección 3): cámaras y lugares de almacén. Inicia sesión por su
+/// cuenta como admin y deja el encabezado Authorization como lo encontró.
+/// </summary>
+public static class PendientesSebastian
+{
+    private static int numero;
+    private static HttpClient http = null!;
+    private static string sufijo = "";
+    private static string productoKg = "";
+
+    private static void Check(bool valor, string texto)
+    {
+        if (!valor) throw new Exception("FALLÓ PENDIENTES SEBASTIÁN: " + texto);
+        Console.WriteLine($"OK SEBASTIÁN {++numero} · {texto}");
+    }
+
+    private static async Task<(int Estado, JsonNode? Json)> Call(string metodo, string ruta, object? cuerpo = null)
+    {
+        using var req = new HttpRequestMessage(new HttpMethod(metodo), ruta);
+        if (cuerpo is not null) req.Content = JsonContent.Create(cuerpo);
+        using var res = await http.SendAsync(req);
+        var contenido = await res.Content.ReadAsStringAsync();
+        if ((int)res.StatusCode >= 500) throw new Exception($"{metodo} {ruta}: {contenido}");
+        return ((int)res.StatusCode, string.IsNullOrWhiteSpace(contenido) ? null : JsonNode.Parse(contenido));
+    }
+
+    private static async Task<JsonNode> Ok(string metodo, string ruta, object? cuerpo = null)
+    {
+        var r = await Call(metodo, ruta, cuerpo);
+        if (r.Estado >= 300) throw new Exception($"SEBASTIÁN {metodo} {ruta}: {r.Estado} {r.Json}");
+        return r.Json ?? new JsonObject();
+    }
+
+    private static string Id(JsonNode j) => j["id"]!.ToString();
+    private static string Codigo(JsonNode? j) => j?["codigo"]?.ToString() ?? "";
+    private static string Mensaje(JsonNode? j) => j?["mensaje"]?.ToString() ?? "";
+    private static string Campo(JsonNode? j) => j?["detalles"]?.AsArray().FirstOrDefault()?["campo"]?.ToString() ?? "";
+
+    private static async Task<string> Camara(string nombre, decimal capacidad, string tipo = "REFRIGERACION", decimal? minima = 0, decimal? maxima = 4) =>
+        Id(await Ok("POST", "camaras", new { codigo = "C" + sufijo + nombre.Replace(" ", "")[^3..], nombre = nombre + " " + sufijo, tipo, capacidadKg = capacidad, temperaturaMinima = minima, temperaturaMaxima = maxima }));
+
+    public static async Task Ejecutar(HttpClient cliente)
+    {
+        http = cliente;
+        numero = 0;
+        sufijo = Guid.NewGuid().ToString("N")[..4].ToUpperInvariant();
+        var anterior = http.DefaultRequestHeaders.Authorization;
+        var login = await Ok("POST", "auth/login", new { login = "admin", clave = "Prueba-local-2026!" });
+        http.DefaultRequestHeaders.Authorization = new("Bearer", login["token"]!.ToString());
+        try
+        {
+            productoKg = await Producto("kg");
+            await CamarasAltaEdicionEstado();
+        }
+        finally
+        {
+            http.DefaultRequestHeaders.Authorization = anterior;
+        }
+        Console.WriteLine($"RESULTADO PENDIENTES SEBASTIÁN: {numero} comprobaciones correctas.");
+    }
+
+    private static async Task CamarasAltaEdicionEstado()
+    {
+        var c1 = await Camara("Prueba alta", 500);
+        var ficha = await Ok("GET", "camaras/" + c1);
+        Check(ficha["capacidadKg"]!.GetValue<decimal>() == 500 && ficha["activa"]!.GetValue<bool>(), "Alta de cámara con capacidad y rango");
+        var codigo = ficha["codigo"]!.ToString();
+        var repetida = await Call("POST", "camaras", new { codigo, nombre = "Otra", tipo = "REFRIGERACION", capacidadKg = 100m, temperaturaMinima = 0m, temperaturaMaxima = 4m });
+        Check(repetida.Estado == 409 && Codigo(repetida.Json) == "CAMARA_CODIGO_REPETIDO" && Campo(repetida.Json) == "codigo" && Mensaje(repetida.Json).Contains(codigo),
+            "Código repetido: CAMARA_CODIGO_REPETIDO en el campo código");
+        var capacidad = await Call("POST", "camaras", new { codigo = "X" + sufijo, nombre = "Sin capacidad", tipo = "AMBIENTE", capacidadKg = 0m });
+        Check(capacidad.Estado == 400 && Codigo(capacidad.Json) == "CAMARA_CAPACIDAD_INVALIDA" && Campo(capacidad.Json) == "capacidadKg",
+            "Capacidad cero: CAMARA_CAPACIDAD_INVALIDA en el campo capacidad");
+        var rango = await Call("POST", "camaras", new { codigo = "Y" + sufijo, nombre = "Rango al revés", tipo = "REFRIGERACION", capacidadKg = 100m, temperaturaMinima = 5m, temperaturaMaxima = 2m });
+        Check(rango.Estado == 400 && Codigo(rango.Json) == "CAMARA_RANGO_INVALIDO" && Campo(rango.Json) == "temperaturaMinima" && Mensaje(rango.Json).Contains("Rango al revés"),
+            "Mínima mayor que la máxima: CAMARA_RANGO_INVALIDO en el campo mínima, con el nombre");
+        var ambiente = await Camara("Depósito seco", 300, "AMBIENTE", 3, 9);
+        var seco = await Ok("GET", "camaras/" + ambiente);
+        Check(seco["temperaturaMinima"] is null && seco["temperaturaMaxima"] is null, "Una cámara AMBIENTE no guarda rango de temperatura");
+
+        await Ok("PUT", "camaras/" + c1, new { codigo, nombre = "Prueba editada " + sufijo, tipo = "CONGELACION", capacidadKg = 600m, temperaturaMinima = -20m, temperaturaMaxima = -15m });
+        ficha = await Ok("GET", "camaras/" + c1);
+        Check(ficha["nombre"]!.ToString() == "Prueba editada " + sufijo && ficha["capacidadKg"]!.GetValue<decimal>() == 600 && ficha["tipo"]!.ToString() == "CONGELACION",
+            "Edición de nombre, tipo y capacidad");
+        var buscada = (await Ok("GET", "camaras?busqueda=" + Uri.EscapeDataString("prueba editada " + sufijo.ToLowerInvariant())))["elementos"]!.AsArray();
+        Check(buscada.Count == 1 && Id(buscada[0]!) == c1, "La búsqueda no distingue mayúsculas");
+
+        var llena = await Camara("Cámara llena", 100);
+        await Ingresar(llena, 60m);
+        var menor = await Call("PUT", "camaras/" + llena, new { codigo = "C" + sufijo + "ena", nombre = "Cámara llena " + sufijo, tipo = "REFRIGERACION", capacidadKg = 50m, temperaturaMinima = 0m, temperaturaMaxima = 4m });
+        Check(menor.Estado == 409 && Codigo(menor.Json) == "CAMARA_CAPACIDAD_MENOR_A_OCUPADO" && Campo(menor.Json) == "capacidadKg" && Mensaje(menor.Json).Contains("60"),
+            "No se baja la capacidad por debajo de lo ocupado: dice los kg ocupados");
+
+        await Ok("POST", $"camaras/{c1}/estado", new { activo = false });
+        Check(!(await Ok("GET", "camaras/" + c1))["activa"]!.GetValue<bool>(), "Una cámara vacía se desactiva");
+        await Ok("POST", $"camaras/{c1}/estado", new { activo = true });
+        Check((await Ok("GET", "camaras/" + c1))["activa"]!.GetValue<bool>(), "Y se vuelve a activar");
+        var conStock = await Call("POST", $"camaras/{llena}/estado", new { activo = false });
+        Check(conStock.Estado == 409 && Codigo(conStock.Json) == "CAMARA_CON_STOCK" && Mensaje(conStock.Json).Contains("60") && Mensaje(conStock.Json).Contains("1 lote"),
+            "Con stock no se desactiva: CAMARA_CON_STOCK con los kg y los lotes");
+    }
+
+    /// <summary>Producto propio de estas pruebas (con su clasificación), para no tocar el catálogo que usan los demás módulos.</summary>
+    private static async Task<string> Producto(string unidad, string familia = "CARNE_FRESCA", string? nombre = null)
+    {
+        var codigo = "PS" + sufijo + unidad.ToUpperInvariant()[..1] + familia[..1];
+        var clasificacion = Id(await Ok("POST", "clasificaciones", new { codigo, nombre = "Prueba S " + codigo, familia, descripcion = "" }));
+        return Id(await Ok("POST", "productos", new { codigo, nombre = nombre ?? "Prueba S " + codigo, presentacion = "Prueba", unidadVenta = unidad, descripcion = "", clasificacionProductoId = clasificacion }));
+    }
+
+    /// <summary>Lote externo del producto, pesado con tara 0,5 y entrado en la cámara. Devuelve el id del lote.</summary>
+    private static async Task<string> Ingresar(string camara, decimal neto, string? producto = null, string unidad = "kg")
+    {
+        var lote = await LoteExterno(producto ?? productoKg);
+        var pesaje = Id(await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = neto + 0.5m, tara = 0.5m, unidad }));
+        await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = camara });
+        return lote;
+    }
+
+    private static async Task<string> LoteExterno(string producto) => Id(await Ok("POST", "lotes/externos", new
+    {
+        productoId = producto, codigo = "LS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(), referencia = "GUIA-S" + sufijo,
+        procedencia = "Proveedor de prueba", fechaProduccion = DateTime.UtcNow.AddDays(-1), vencimiento = DateTime.UtcNow.AddDays(10)
+    }));
+}
