@@ -1,8 +1,9 @@
+using SGCP.Api.Dominio;
 using SGCP.Api.Dominio.Enumeraciones;
 
 namespace SGCP.Api.Dominio.Entidades;
 
-public class OrdenProduccion
+public class OrdenProduccion : IEliminable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Codigo { get; set; } = string.Empty;
@@ -43,4 +44,8 @@ public class OrdenProduccion
         get; set;
     }
     public string Observacion { get; set; } = string.Empty;
+
+    public DateTime? EliminadoEn { get; set; }
+    public Guid? EliminadoPorId { get; set; }
+    public string MotivoEliminacion { get; set; } = string.Empty;
 }

@@ -70,5 +70,8 @@ public class SgcpContext : DbContext
             foreach (var propiedad in entidad.GetProperties())
                 if (propiedad.ClrType == typeof(DateTime) || propiedad.ClrType == typeof(DateTime?))
                     propiedad.SetValueConverter(utc);
+        // Columnas de la eliminación lógica: el motivo se guarda con el mismo límite que Validar.Motivo.
+        foreach (var entidad in modelBuilder.Model.GetEntityTypes().Where(e => typeof(SGCP.Api.Dominio.IEliminable).IsAssignableFrom(e.ClrType)))
+            entidad.FindProperty(nameof(SGCP.Api.Dominio.IEliminable.MotivoEliminacion))!.SetMaxLength(1000);
     }
 }

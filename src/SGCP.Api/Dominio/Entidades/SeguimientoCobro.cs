@@ -1,8 +1,9 @@
+using SGCP.Api.Dominio;
 using SGCP.Api.Dominio.Enumeraciones;
 
 namespace SGCP.Api.Dominio.Entidades;
 
-public class SeguimientoCobro
+public class SeguimientoCobro : IEliminable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CondicionPagoId
@@ -22,4 +23,8 @@ public class SeguimientoCobro
     {
         get; set;
     }
+
+    public DateTime? EliminadoEn { get; set; }
+    public Guid? EliminadoPorId { get; set; }
+    public string MotivoEliminacion { get; set; } = string.Empty;
 }
