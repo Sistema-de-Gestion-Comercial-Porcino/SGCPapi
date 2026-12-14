@@ -96,6 +96,34 @@ public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         return filas.Sum(x => EnKg(x.CantidadFisica, x.Unidad));
     }
 
+    /// <summary>
+    /// Ocupación de una cámara: kg ocupados (los gramos se dividen entre 1000), unidades contadas aparte, kg libres,
+    /// porcentaje de la capacidad y los lotes que contiene.
+    /// </summary>
+    public async Task<OcupacionCamara> Ocupacion(Guid id)
+    {
+        var camara = await Buscar(id);
+        var lotes = await (from e in db.Existencias
+                           join l in db.Lotes on e.LoteId equals l.Id
+                           join p in db.Productos on e.ProductoId equals p.Id
+                           where e.CamaraId == id && e.CantidadFisica > 0
+                           orderby p.Nombre, l.Codigo
+                           select new LoteEnCamara(e.Id, l.Id, l.Codigo, p.Nombre, e.CantidadFisica, l.Unidad, 0m, l.Estado.ToString(), l.Vencimiento))
+                          .ToListAsync();
+        lotes = [.. lotes.Select(x => x with { Kg = EnKg(x.Cantidad, x.Unidad) })];
+        return Resumen(camara, lotes);
+    }
+
+    /// <summary>Arma la ocupación a partir de los lotes ya cargados (lo usa también el listado).</summary>
+    public static OcupacionCamara Resumen(Camara camara, IReadOnlyList<LoteEnCamara> lotes)
+    {
+        var kg = lotes.Sum(x => x.Kg);
+        var unidades = lotes.Where(x => x.Unidad == "unidad").Sum(x => x.Cantidad);
+        var porcentaje = camara.CapacidadKg > 0 ? decimal.Round(kg * 100m / camara.CapacidadKg, 1) : 0m;
+        return new(camara.Id, camara.Codigo, camara.Nombre, camara.CapacidadKg, decimal.Round(kg, 3),
+            decimal.Round(Math.Max(0, camara.CapacidadKg - kg), 3), porcentaje, unidades, lotes.Count, lotes);
+    }
+
     /// <summary>Cantidad expresada en kg; 0 para «unidad».</summary>
     public static decimal EnKg(decimal cantidad, string unidad) => unidad switch
     {
@@ -145,3 +173,11 @@ public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         camara.TemperaturaMaxima = maxima;
     }
 }
+
+/// <summary>Un lote guardado en una cámara: cantidad en su unidad y su equivalente en kg (0 si es por unidad).</summary>
+public record LoteEnCamara(Guid ExistenciaId, Guid LoteId, string Lote, string Producto, decimal Cantidad, string Unidad, decimal Kg,
+    string Estado, DateTime Vencimiento);
+
+/// <summary>Ocupación de una cámara en kg, con las unidades aparte.</summary>
+public record OcupacionCamara(Guid Id, string Codigo, string Nombre, decimal CapacidadKg, decimal KgOcupados, decimal KgLibres,
+    decimal Porcentaje, decimal Unidades, int CantidadLotes, IReadOnlyList<LoteEnCamara> Lotes);
