@@ -14,10 +14,10 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
 {
     public async Task<Lote> LoteApto(Guid id)
     {
-        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404).ConDetalle("LoteId", null, "Lote seleccionado");
         Validar.NoEliminado(lote, $"El lote {lote.Codigo}", "loteId");
         if (lote.Estado != EstadoLote.APTO || lote.Vencimiento <= DateTime.UtcNow)
-            throw new ReglaException("LOTE_NO_APTO", "El lote está bloqueado o vencido.");
+            throw new ReglaException("LOTE_NO_APTO", "El lote está bloqueado o vencido.").ConDetalle("LoteId", null, "Lote " + lote.Codigo);
         return lote;
     }
 
@@ -214,7 +214,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         visitados ??= [];
         if (!visitados.Add(id))
             return;
-        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404).ConDetalle("LoteId", null, "Lote seleccionado");
         lote.Estado = EstadoLote.BLOQUEADO;
         var resultado = await db.ResultadosProduccion.SingleOrDefaultAsync(x => x.LoteId == id);
         if (resultado is not null)
