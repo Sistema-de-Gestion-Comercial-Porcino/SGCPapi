@@ -33,6 +33,8 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         var c = await db.ClasificacionesProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
                 "Clasificación no encontrada.",
                 404);
+        if (activo)
+            Validar.NoEliminado(c, $"La clasificación «{c.Nombre}»", "id");
         if (!activo)
         {
             var productos = await db.Productos.Where(x => x.ClasificacionProductoId == id
@@ -77,6 +79,8 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     {
         var c = await db.Productos.Include(x => x.ClasificacionProducto)
             .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Producto no encontrado.", 404);
+        if (activo)
+            Validar.NoEliminado(c, $"El producto «{c.Nombre}»", "id");
         if (activo && !c.ClasificacionProducto.Activo)
             throw new ReglaException("CLASIFICACION_NO_ACTIVA", "Activa primero su clasificación.");
         if (!activo && await db.Existencias.AnyAsync(x => x.ProductoId == id && x.CantidadFisica > 0))
@@ -101,6 +105,36 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
                 $"«{c.Nombre}» tiene {vigentes.Length} producto(s): {string.Join(", ", vigentes.Take(5))}{(vigentes.Length > 5 ? "…" : "")}. Elimínalos o cámbialos de clasificación primero.",
                 409, new { campo = "id", valor = c.Codigo, motivo = "Tiene productos vigentes" });
         var tuvo = await db.Productos.AnyAsync(x => x.ClasificacionProductoId == id);
+        c.Activo = false;
         return eliminacion.Eliminar(c, "ClasificacionProducto", id, motivo, ServicioEliminacion.Vinculos((tuvo, "productos eliminados")));
+    });
+    /// <summary>
+    /// Producto: se borra si nunca se usó (sin precios, cotizaciones, pedidos, lotes, existencias, previsiones ni resultados);
+    /// con historial va a la papelera y queda inactivo. Se rechaza con existencia física o con pedidos abiertos.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarProducto(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var c = await db.Productos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Producto no encontrado.", 404);
+        var fisica = (await db.Existencias.Where(x => x.ProductoId == id && x.CantidadFisica > 0).Select(x => x.CantidadFisica).ToListAsync()).Sum();
+        if (fisica > 0)
+            throw new ReglaException("PRODUCTO_CON_EXISTENCIA",
+                $"«{c.Nombre}» tiene {fisica:0.###} {c.UnidadVenta} en existencia. Despáchalos o da de baja el stock antes de eliminarlo.",
+                409, new { campo = "id", valor = c.Codigo, motivo = "Tiene existencia física" });
+        var abiertos = await db.DetallesPedido.Where(x => x.ProductoId == id && x.Pedido.EstadoComercial != EstadoComercial.CANCELADO
+                && x.Pedido.EstadoComercial != EstadoComercial.CERRADO).Select(x => x.Pedido.Codigo).Distinct().ToArrayAsync();
+        if (abiertos.Length > 0)
+            throw new ReglaException("PRODUCTO_CON_PEDIDOS",
+                $"«{c.Nombre}» está en pedidos abiertos: {string.Join(", ", abiertos.Take(5))}. Ciérralos o cancélalos antes de eliminarlo.",
+                409, new { campo = "id", valor = c.Codigo, motivo = "Tiene pedidos abiertos" });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (await db.PreciosProducto.AnyAsync(x => x.ProductoId == id), "precios"),
+            (await db.DetallesCotizacion.AnyAsync(x => x.ProductoId == id), "cotizaciones"),
+            (await db.DetallesPedido.AnyAsync(x => x.ProductoId == id), "pedidos"),
+            (await db.Lotes.AnyAsync(x => x.ProductoId == id), "lotes"),
+            (await db.Existencias.AnyAsync(x => x.ProductoId == id), "existencias"),
+            (await db.PrevisionesProducto.AnyAsync(x => x.ProductoId == id), "órdenes de producción"),
+            (await db.ResultadosProduccion.AnyAsync(x => x.ProductoId == id), "resultados de producción"));
+        c.Activo = false;
+        return eliminacion.Eliminar(c, "Producto", id, motivo, vinculos);
     });
 }
