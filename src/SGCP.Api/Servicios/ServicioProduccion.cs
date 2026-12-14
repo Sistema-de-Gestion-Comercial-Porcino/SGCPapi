@@ -135,7 +135,7 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         var orden = await Orden(id);
         if (orden.Estado != EstadoOrdenProduccion.PLANIFICADA)
-            throw new ReglaException("TRANSICION_INVALIDA", "La orden debe estar planificada.");
+            throw new ReglaException("TRANSICION_INVALIDA", "La orden debe estar planificada.").ConDetalle("Id", null, "Orden " + orden.Codigo);
         if (orden.Tipo == TipoOrdenProduccion.FAENEO)
             await AnimalApto(orden.AnimalId);
         orden.InicioReal = DateTime.UtcNow;
