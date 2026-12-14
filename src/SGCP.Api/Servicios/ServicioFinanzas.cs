@@ -77,9 +77,12 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     {
         var id = cargo.Id;
         if (cargo.Tipo == TipoCargo.PRODUCTO && await db.Pedidos.AnyAsync(x => x.Id == cargo.PedidoId && x.EstadoComercial == EstadoComercial.CONFIRMADO))
-            throw new ReglaException("CARGO_HISTORICO", "No se anula el producto de un pedido confirmado; resuelve primero el pedido.");
-        if (await db.AplicacionesPago.AnyAsync(x => x.CargoId == id && db.Pagos.Any(p => p.Id == x.PagoId && !p.Anulado)))
-            throw new ReglaException("CARGO_CON_PAGOS", "El cargo tiene pagos aplicados; requiere resolución comercial.");
+            throw new ReglaException("CARGO_HISTORICO", "No se anula el producto de un pedido confirmado; resuelve primero el pedido.").ConDetalle("CargoId", null, cargo is null ? "Cargo seleccionado" : "Cargo " + cargo.Concepto);
+        var pagosAplicados = await (from a in db.AplicacionesPago join p in db.Pagos on a.PagoId equals p.Id
+            where a.CargoId == id && !p.Anulado select new { a.Importe, p.ReferenciaUnica }).ToListAsync();
+        if (pagosAplicados.Count > 0)
+            throw new ReglaException("CARGO_CON_PAGOS", $"El cargo tiene Bs {pagosAplicados.Sum(x => x.Importe).ToString("N2", Bolivia)} pagados. Anula primero los pagos {string.Join(", ", pagosAplicados.Select(x => x.ReferenciaUnica).Distinct())} o registra la resolución comercial.")
+                .ConDetalle("CargoId", null, "Cargo " + cargo.Concepto);
         cargo.Anulado = true;
         cargo.MotivoAnulacion = motivo.Trim();
         auditoria.Registrar("ANULAR_CARGO", "Cargo", id);
