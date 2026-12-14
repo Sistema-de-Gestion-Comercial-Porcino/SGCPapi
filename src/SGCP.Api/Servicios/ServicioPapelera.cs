@@ -213,7 +213,7 @@ public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
             return null;
         var padre = await set.FindAsync(id.Value);
         return padre is { EliminadoEn: not null }
-            ? ("PADRE_ELIMINADO", $"{char.ToUpperInvariant(que[0])}{que[1..]} {codigo(padre)} también está en la papelera. Restáuralo primero.", codigo(padre))
+            ? ("PADRE_ELIMINADO", $"{char.ToUpperInvariant(que[0])}{que[1..]} {codigo(padre)} también está en la papelera; restaura primero ese registro.", codigo(padre))
             : null;
     }
 
