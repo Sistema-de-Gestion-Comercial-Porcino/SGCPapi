@@ -400,13 +400,13 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
 
     public Task<bool> FinalizarRuta(Guid id) => unidad.Ejecutar(async () =>
     {
-        var ruta = await db.Rutas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Ruta no encontrada.", 404);
+        var ruta = await db.Rutas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Ruta no encontrada.", 404).ConDetalle("Id", null, "Ruta seleccionada");
         if (ruta.ResponsableId != actor.Id && !actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))
-            throw new ReglaException("SIN_PERMISO", "Ruta de otro responsable.", 403);
+            throw new ReglaException("SIN_PERMISO", "Ruta de otro responsable.", 403).ConDetalle("", null, ruta is null ? "Ruta seleccionada" : "Ruta " + ruta.Codigo);
         if (ruta.Estado == EstadoRuta.FINALIZADA || !await db.Entregas.AnyAsync(x => x.RutaId == id)
             || await db.Entregas.AnyAsync(x => x.RutaId == id && x.Estado != EstadoEntrega.ENTREGADA && x.Estado != EstadoEntrega.OBSERVADA && x.Estado != EstadoEntrega.CANCELADA)
             || await (from r in db.Recepciones join e in db.Entregas on r.EntregaId equals e.Id where e.RutaId == id && r.Estado == EstadoRecepcion.CONFLICTO select r.Id).AnyAsync())
-            throw new ReglaException("RUTA_PENDIENTE", "La ruta requiere recepciones sincronizadas y conflictos resueltos.");
+            throw new ReglaException("RUTA_PENDIENTE", "La ruta requiere recepciones sincronizadas y conflictos resueltos.").ConDetalle("Id", null, ruta is null ? "Ruta seleccionada" : "Ruta " + ruta.Codigo);
         ruta.Estado = EstadoRuta.FINALIZADA;
         ruta.RetornoReal = DateTime.UtcNow;
         auditoria.Registrar("FINALIZAR_RUTA", "Ruta", id);
