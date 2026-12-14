@@ -130,9 +130,9 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     public Task<bool> AnularEntrada(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(motivo);
-        var entrada = await db.EntradasInventario.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrada no encontrada.", 404);
+        var entrada = await db.EntradasInventario.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrada no encontrada.", 404).ConDetalle("Id", null, "Entrada seleccionada");
         if (entrada.Anulada)
-            throw new ReglaException("ENTRADA_ANULADA", "La entrada ya fue anulada.");
+            throw new ReglaException("ENTRADA_ANULADA", "La entrada ya fue anulada.").ConDetalle("Id", null, "Lote seleccionado");
         await Anular(entrada, motivo);
         return true;
     });
