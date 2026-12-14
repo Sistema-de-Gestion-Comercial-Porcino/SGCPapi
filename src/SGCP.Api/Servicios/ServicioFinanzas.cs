@@ -449,12 +449,12 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<bool> CerrarSeguimiento(Guid id) => unidad.Ejecutar(async () =>
     {
         var seguimiento = await db.SeguimientosCobro.FindAsync(id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404).ConDetalle("Id", null, "Seguimiento seleccionado");
         if (seguimiento.Estado == EstadoSeguimiento.CERRADO)
-            throw new ReglaException("SEGUIMIENTO_CERRADO", "Un seguimiento cerrado no admite modificaciones.", 400);
+            throw new ReglaException("SEGUIMIENTO_CERRADO", "Un seguimiento cerrado no admite modificaciones.", 400).ConDetalle("Resultado", null, "Operación de cobranza seleccionada");
         var condicion = (await db.CondicionesPago.FindAsync(seguimiento.CondicionPagoId))!;
         if (await SaldoPedido(condicion.PedidoId) > 0)
-            throw new ReglaException("SALDO_PENDIENTE", "No se cierra el seguimiento mientras el pedido conserva saldo.", 400);
+            throw new ReglaException("SALDO_PENDIENTE", "No se cierra el seguimiento mientras el pedido conserva saldo.", 400).ConDetalle("Resultado", null, "Operación de cobranza seleccionada");
         seguimiento.Estado = EstadoSeguimiento.CERRADO;
         auditoria.Registrar("CERRAR_SEGUIMIENTO_COBRO", "SeguimientoCobro", id);
         return true;
