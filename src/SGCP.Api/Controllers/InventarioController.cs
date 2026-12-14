@@ -122,8 +122,12 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
     [HttpGet("incidencias")]
     [ProducesResponseType(typeof(ResultadoPaginado<Incidencia>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Incidencias(bool? resuelta, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Incidencias.AsNoTracking().Where(x => resuelta == null || x.Resuelta == resuelta)
+        Ok(await db.Incidencias.AsNoTracking().Vigentes().Where(x => resuelta == null || x.Resuelta == resuelta)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+
+    /// <summary>Elimina una incidencia resuelta (va a la papelera). Una abierta responde INCIDENCIA_ABIERTA.</summary>
+    [HttpDelete("incidencias/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarIncidencia(Guid id, string? motivo) => Ok(await servicio.EliminarIncidencia(id, motivo));
 
     /// <summary>Registra la resolución de una incidencia sin rehabilitar el animal ni el lote.</summary>
     /// <param name="id">Incidencia.</param>

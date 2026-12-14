@@ -427,6 +427,21 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         return eliminacion.Eliminar(control, "ControlFrio", id, motivo, vinculos);
     });
 
+    /// <summary>
+    /// Incidencia: nunca se borra de la base, porque es la explicación de un bloqueo. Una resuelta va a la papelera; una
+    /// abierta no se elimina: INCIDENCIA_ABIERTA (resolverla primero, con lo que se decidió).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarIncidencia(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var incidencia = await db.Incidencias.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Incidencia no encontrada.", 404);
+        if (!incidencia.Resuelta)
+            throw new ReglaException("INCIDENCIA_ABIERTA",
+                $"La incidencia «{(incidencia.Motivo.Length > 80 ? incidencia.Motivo[..80] + "…" : incidencia.Motivo)}» sigue abierta. Resuélvela primero indicando qué se decidió.",
+                409, new { campo = "id", valor = id, motivo = "Abierta" });
+        var vinculos = ServicioEliminacion.Vinculos((incidencia.LoteId is not null, "lote"), (incidencia.AnimalId is not null, "animal"));
+        return eliminacion.Eliminar(incidencia, "Incidencia", id, motivo, vinculos.Length == 0 ? ["historial"] : vinculos);
+    });
+
     private static string Bolivia(DateTime utc) => utc.AddHours(-4).ToString("dd/MM/yyyy HH:mm");
 
     /// <summary>Falla de una cámara: entra en revisión (bloqueado) todo lote que estuvo en ella desde el inicio de la falla hasta
