@@ -94,6 +94,7 @@ public static class Eliminacion
         await Lotes();
         await Pesajes();
         await Entradas();
+        await Reservas();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -385,5 +386,50 @@ public static class Eliminacion
         await Ok("POST", $"ordenes-produccion/{orden}/consumos", new { existenciaId = Id(await Existencia(usado)), cantidad = 1m, referenciaUnica = Guid.NewGuid() });
         Check(await Rechazo($"entradas-inventario/{enUso}") == "ENTRADA_EN_USO", "Entrada con stock ya consumido: ENTRADA_EN_USO, como al anularla");
         Check(await EnListado("entradas-inventario?tamanoPagina=100", enUso), "La entrada rechazada sigue vigente en el listado");
+    }
+
+    private static int pedidos;
+    /// <summary>Pedido confirmado a crédito, de un cliente nuevo, por la cantidad indicada del producto. Devuelve el pedido y su detalle.</summary>
+    private static async Task<(string Pedido, string Detalle)> PedidoConfirmado(string producto, decimal cantidad)
+    {
+        var cliente = Id(await Ok("POST", "clientes", new { nombre = $"Cliente elim pedido {++pedidos}", tipo = "Restaurante", telefono = "70000015", direccion = "", identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" }));
+        var cotizacion = Id(await Ok("POST", "cotizaciones", new
+        {
+            clienteId = cliente, canal = "WHATSAPP", vigenteHasta = DateTime.UtcNow.AddHours(2),
+            detalles = new[] { new { productoId = producto, cantidad, unidad = "kg", precioUnitario = 35 } }
+        }));
+        await Ok("POST", $"cotizaciones/{cotizacion}/presentar");
+        await Ok("POST", $"cotizaciones/{cotizacion}/aceptar");
+        var pedido = Id(await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CREDITO_ACORDADO" }));
+        return (pedido, Id((await Ok("GET", $"pedidos/{pedido}"))["detalles"]![0]!));
+    }
+    private static async Task<string> Reservar(string detalle, string existencia, decimal cantidad) =>
+        Id(await Ok("POST", "reservas", new { detallePedidoId = detalle, existenciaId = existencia, cantidad }));
+
+    private static async Task Reservas()
+    {
+        await Ok("POST", $"productos/{productoAlmacen}/precios", new { costoReferencia = 20, precioVenta = 35, vigenteDesde = DateTime.UtcNow.AddMinutes(-5) });
+        var lote = await LoteExterno("ELLOT-9");
+        await Entrar(await Pesar(lote, 10.5m));
+        var existencia = Id(await Existencia(lote));
+        var (_, detalle) = await PedidoConfirmado(productoAlmacen, 3);
+        var activa = await Reservar(detalle, existencia, 3);
+        Check((await Existencia(lote))["reservada"]!.GetValue<decimal>() == 3, "La reserva aparta 3 kg de la existencia");
+        var r = await Borrar($"reservas/{activa}", "El cliente pidió otro corte");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && (await Existencia(lote))["reservada"]!.GetValue<decimal>() == 0,
+            "Reserva activa: se libera (los kg vuelven a estar disponibles) y va a la papelera");
+        Check(!await EnListado($"reservas?detallePedidoId={detalle}", activa), "La reserva eliminada sale del listado del pedido");
+        var liberada = await Reservar(detalle, existencia, 3);
+        await Ok("POST", $"reservas/{liberada}/liberar", new { motivo = "Prueba" });
+        Check(await Modo($"reservas/{liberada}") == "LOGICO", "Reserva liberada: a la papelera");
+        var (pedido, detalle2) = await PedidoConfirmado(productoAlmacen, 2);
+        var despachada = await Reservar(detalle2, existencia, 2);
+        var entrega = Id(await Ok("POST", "entregas", new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) }));
+        var total = (await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]!.GetValue<decimal>();
+        await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = total, vencimiento = DateTime.UtcNow.AddDays(10) });
+        await Ok("POST", $"entregas/{entrega}/despachar");
+        var rd = await Borrar($"reservas/{despachada}");
+        Check(rd.Estado == 409 && rd.Json!["codigo"]!.ToString() == "RESERVA_DESPACHADA" && rd.Json["mensaje"]!.ToString().Contains("PED-"),
+            "Reserva ya despachada: RESERVA_DESPACHADA con el pedido");
     }
 }
