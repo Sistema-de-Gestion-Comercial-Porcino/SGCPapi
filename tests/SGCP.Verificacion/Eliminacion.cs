@@ -100,6 +100,7 @@ public static class Eliminacion
         await Cotizaciones();
         await Pedidos();
         await Cargos();
+        await Pagos();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -546,5 +547,24 @@ public static class Eliminacion
         await Pagar(pagado, 10);
         var rp = await Borrar($"cargos/{pagado}");
         Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "CARGO_CON_PAGOS", "Cargo con pagos aplicados: CARGO_CON_PAGOS");
+    }
+
+    private static string senaCobro = "";
+    private static async Task Pagos()
+    {
+        var cargo = await CargoServicio("Embalaje al vacío", 12);
+        var antes = await SaldoCobro();
+        var pago = await Pagar(cargo, 12);
+        Check(await SaldoCobro() == antes - 12 && await EnListado($"pagos?clienteId={clienteCobro}", pago), "El pago baja el saldo y aparece en Cobranza");
+        var r = await Borrar($"pagos/{pago}", "Se registró dos veces");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "aplicaciones a cargos") && await SaldoCobro() == antes,
+            "Pago vigente: se anula (el saldo vuelve) y va a la papelera");
+        Check(!await EnListado($"pagos?clienteId={clienteCobro}", pago), "El pago eliminado sale de Cobranza");
+        var anulado = await Pagar(cargo, 5);
+        await Ok("POST", $"pagos/{anulado}/anular", new { motivo = "Billete falso" });
+        Check(await Modo($"pagos/{anulado}") == "LOGICO", "Pago ya anulado: a la papelera");
+        senaCobro = Id(await Ok("POST", "senas", new { pedidoId = pedidoCobro, referenciaUnica = "ELSEN-1", importe = 10m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "QR" }));
+        var pagoSena = (await Ok("GET", $"pagos?clienteId={clienteCobro}&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["referenciaUnica"]!.ToString() == "ELSEN-1")!;
+        Check(await Rechazo($"pagos/{Id(pagoSena)}") == "SENA_REQUIERE_ACUERDO", "El pago de una seña no se elimina como pago: SENA_REQUIERE_ACUERDO");
     }
 }
