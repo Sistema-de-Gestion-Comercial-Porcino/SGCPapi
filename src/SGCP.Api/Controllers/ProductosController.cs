@@ -38,7 +38,7 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Acto
                 x.ClasificacionProducto.Nombre,
                 x.ClasificacionProducto.Familia
             },
-            PrecioVigente = x.Precios.Where(p => verPrecio && p.VigenteDesde <= ahora && (p.VigenteHasta == null || p.VigenteHasta > ahora))
+            PrecioVigente = x.Precios.Where(p => verPrecio && p.EliminadoEn == null && p.VigenteDesde <= ahora && (p.VigenteHasta == null || p.VigenteHasta > ahora))
                     .Select(p => new { p.PrecioVenta, CostoReferencia = costos ? (decimal?)p.CostoReferencia : null, p.VigenteDesde })
                     .FirstOrDefault()
         });
