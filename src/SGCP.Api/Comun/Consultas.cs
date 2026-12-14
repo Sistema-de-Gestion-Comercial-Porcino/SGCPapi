@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Contratos.Respuestas;
+using SGCP.Api.Dominio;
 namespace SGCP.Api.Comun;
 
 public static class Consultas
@@ -15,6 +16,12 @@ public static class Consultas
                 total,
                 (int)Math.Ceiling((double)total / tamano));
     }
+    /// <summary>
+    /// Solo los registros que no están en la papelera. Se usa en los listados y al elegir un registro para una operación
+    /// nueva. No es un filtro global de EF Core a propósito: un pedido viejo tiene que seguir cargando su producto
+    /// eliminado con Include, y las consultas de historial no llaman a este método.
+    /// </summary>
+    public static IQueryable<T> Vigentes<T>(this IQueryable<T> consulta) where T : IEliminable => consulta.Where(x => x.EliminadoEn == null);
     public static decimal Dinero(decimal valor) => decimal.Round(valor, 2, MidpointRounding.AwayFromZero);
     public static DateTime Utc(DateTime fecha) => fecha.Kind == DateTimeKind.Utc ? fecha : fecha.ToUniversalTime();
 }
