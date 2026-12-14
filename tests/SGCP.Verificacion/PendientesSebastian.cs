@@ -11,6 +11,7 @@ public static class PendientesSebastian
     private static HttpClient http = null!;
     private static string sufijo = "";
     private static string productoKg = "";
+    private static int camaras;
 
     private static void Check(bool valor, string texto)
     {
@@ -41,12 +42,13 @@ public static class PendientesSebastian
     private static string Campo(JsonNode? j) => j?["detalles"]?.AsArray().FirstOrDefault()?["campo"]?.ToString() ?? "";
 
     private static async Task<string> Camara(string nombre, decimal capacidad, string tipo = "REFRIGERACION", decimal? minima = 0, decimal? maxima = 4) =>
-        Id(await Ok("POST", "camaras", new { codigo = "C" + sufijo + nombre.Replace(" ", "")[^3..], nombre = nombre + " " + sufijo, tipo, capacidadKg = capacidad, temperaturaMinima = minima, temperaturaMaxima = maxima }));
+        Id(await Ok("POST", "camaras", new { codigo = $"C{sufijo}{++camaras:00}", nombre = nombre + " " + sufijo, tipo, capacidadKg = capacidad, temperaturaMinima = minima, temperaturaMaxima = maxima }));
 
     public static async Task Ejecutar(HttpClient cliente)
     {
         http = cliente;
         numero = 0;
+        camaras = 0;
         sufijo = Guid.NewGuid().ToString("N")[..4].ToUpperInvariant();
         var anterior = http.DefaultRequestHeaders.Authorization;
         var login = await Ok("POST", "auth/login", new { login = "admin", clave = "Prueba-local-2026!" });
@@ -57,6 +59,7 @@ public static class PendientesSebastian
             await CamarasAltaEdicionEstado();
             await EntradaSinEspacioEInactiva();
             await RechazoDeUnaCamara();
+            await OcupacionYEliminacion();
         }
         finally
         {
@@ -93,7 +96,7 @@ public static class PendientesSebastian
 
         var llena = await Camara("Cámara llena", 100);
         await Ingresar(llena, 60m);
-        var menor = await Call("PUT", "camaras/" + llena, new { codigo = "C" + sufijo + "ena", nombre = "Cámara llena " + sufijo, tipo = "REFRIGERACION", capacidadKg = 50m, temperaturaMinima = 0m, temperaturaMaxima = 4m });
+        var menor = await Call("PUT", "camaras/" + llena, new { codigo = (await Ok("GET", "camaras/" + llena))["codigo"]!.ToString(), nombre = "Cámara llena " + sufijo, tipo = "REFRIGERACION", capacidadKg = 50m, temperaturaMinima = 0m, temperaturaMaxima = 4m });
         Check(menor.Estado == 409 && Codigo(menor.Json) == "CAMARA_CAPACIDAD_MENOR_A_OCUPADO" && Campo(menor.Json) == "capacidadKg" && Mensaje(menor.Json).Contains("60"),
             "No se baja la capacidad por debajo de lo ocupado: dice los kg ocupados");
 
@@ -155,6 +158,39 @@ public static class PendientesSebastian
         var normal = Id(await Ok("POST", "controles-frio", new { camaraId = camara2, temperatura = 3m, evaluacion = "APTO", fecha = DateTime.UtcNow, observacion = "Lectura normal" }));
         lecturas = (await Ok("GET", "controles-frio?tamanoPagina=100"))["elementos"]!.AsArray();
         Check(!lecturas.Single(x => Id(x!) == normal)!["fueraDeRango"]!.GetValue<bool>(), "Una lectura dentro del rango no se marca");
+    }
+
+    private static async Task OcupacionYEliminacion()
+    {
+        var camara = await Camara("Cámara mixta", 100);
+        await Ingresar(camara, 10m);
+        await Ingresar(camara, 500m, await Producto("g"), "g");
+        await Ingresar(camara, 5m, await Producto("unidad", "DERIVADO", "Cabeza de cerdo " + sufijo), "unidad");
+        var ocupacion = await Ok("GET", $"camaras/{camara}/ocupacion");
+        Check(ocupacion["kgOcupados"]!.GetValue<decimal>() == 10.5m && ocupacion["kgLibres"]!.GetValue<decimal>() == 89.5m,
+            "10 kg y 500 g ocupan 10,5 kg: los gramos se dividen entre 1000");
+        Check(ocupacion["unidades"]!.GetValue<decimal>() == 5 && ocupacion["cantidadLotes"]!.GetValue<int>() == 3 && ocupacion["porcentaje"]!.GetValue<decimal>() == 10.5m,
+            "Las 5 unidades se cuentan aparte y no suman kg; el porcentaje es de la capacidad");
+        var fila = (await Ok("GET", "camaras?busqueda=" + Uri.EscapeDataString("camara mixta " + sufijo)))["elementos"]!.AsArray().Single()!;
+        Check(fila["kgOcupados"]!.GetValue<decimal>() == 10.5m && fila["unidades"]!.GetValue<decimal>() == 5,
+            "El listado (buscando sin tilde) trae la misma ocupación");
+
+        var conStock = await Call("DELETE", $"camaras/{camara}?motivo=Prueba");
+        Check(conStock.Estado == 409 && Codigo(conStock.Json) == "CAMARA_CON_STOCK" && Mensaje(conStock.Json).Contains("10,5"),
+            "No se elimina una cámara con stock: dice los kg");
+        var nueva = await Camara("Cámara nueva", 200);
+        Check((await Ok("DELETE", $"camaras/{nueva}?motivo=Creada por error"))["modo"]!.ToString() == "FISICO",
+            "Una cámara vacía y sin historial se borra de la base");
+        Check((await Call("GET", "camaras/" + nueva)).Estado == 404, "Y ya no existe");
+        var usada = await Camara("Cámara usada", 200);
+        await Ok("POST", "controles-frio", new { camaraId = usada, temperatura = 2m, evaluacion = "APTO", fecha = DateTime.UtcNow, observacion = "Lectura normal" });
+        var logico = await Ok("DELETE", $"camaras/{usada}?motivo=Se dejó de usar");
+        Check(logico["modo"]!.ToString() == "LOGICO" && logico["vinculos"]!.AsArray().Any(v => v!.ToString() == "controles de frío"),
+            "Una cámara con historial va a la papelera");
+        var listado = (await Ok("GET", "camaras?tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(!listado.Any(x => Id(x!) == usada), "La cámara eliminada sale del listado");
+        var papelera = (await Ok("GET", "papelera?tipo=Camara&tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(papelera.Any(x => Id(x!) == usada), "Y aparece en la papelera como Cámara");
     }
 
     /// <summary>Producto propio de estas pruebas (con su clasificación), para no tocar el catálogo que usan los demás módulos.</summary>
