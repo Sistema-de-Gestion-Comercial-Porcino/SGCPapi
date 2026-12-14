@@ -13,6 +13,7 @@ public static class PendientesSebastian
     private static string productoKg = "";
     private static int camaras;
     private static int productos;
+    private static string ultimaClasificacion = "";
 
     private static void Check(bool valor, string texto)
     {
@@ -64,6 +65,8 @@ public static class PendientesSebastian
             await EntradaSinEspacioEInactiva();
             await RechazoDeUnaCamara();
             await OcupacionYEliminacion();
+            await OrdenConProductoNombrado();
+            await ConsumoYResultadoConNombre();
         }
         finally
         {
@@ -234,11 +237,78 @@ public static class PendientesSebastian
         Check(papelera.Any(x => Id(x!) == usada), "Y aparece en la papelera como Cámara");
     }
 
+    private static object Orden(string tipo, string producto, string unidad = "kg") => new
+    {
+        tipo, animalId = (string?)null, inicioPrevisto = DateTime.UtcNow, finPrevisto = DateTime.UtcNow.AddHours(6), observacion = "",
+        previsiones = new[] { new { productoId = producto, cantidadEstimada = 4m, unidad } }
+    };
+
+    /// <summary>S-C · cada rechazo de una previsión dice qué producto falla y por qué, con el campo de su fila.</summary>
+    private static async Task OrdenConProductoNombrado()
+    {
+        var noExiste = await Call("POST", "ordenes-produccion", Orden("FABRICACION", Guid.NewGuid().ToString()));
+        Check(noExiste.Estado == 404 && Codigo(noExiste.Json) == "PRODUCTO_NO_ENCONTRADO" && Campo(noExiste.Json) == "Previsiones[0].ProductoId",
+            "Producto que no existe: PRODUCTO_NO_ENCONTRADO (404) en Previsiones[0].ProductoId");
+
+        var manteca = await Producto("kg", "DERIVADO", "Manteca " + sufijo);
+        await Ok("POST", $"productos/{manteca}/estado", new { activo = false });
+        var inactivo = await Call("POST", "ordenes-produccion", Orden("FABRICACION", manteca));
+        Check(inactivo.Estado == 409 && Codigo(inactivo.Json) == "PREVISION_PRODUCTO_INACTIVO" && Mensaje(inactivo.Json).Contains("Manteca " + sufijo),
+            "Producto inactivo: PREVISION_PRODUCTO_INACTIVO y el mensaje nombra «Manteca»");
+
+        await Ok("POST", $"clasificaciones/{ultimaClasificacion}/estado", new { activo = false });
+        var sinClasificacion = await Call("POST", "ordenes-produccion", Orden("FABRICACION", manteca));
+        Check(sinClasificacion.Estado == 409 && Codigo(sinClasificacion.Json) == "PREVISION_CLASIFICACION_INACTIVA" &&
+            Mensaje(sinClasificacion.Json).Contains("Manteca " + sufijo) && Mensaje(sinClasificacion.Json).Contains("PS" + sufijo),
+            "Clasificación inactiva: PREVISION_CLASIFICACION_INACTIVA con el producto y su clasificación");
+
+        var chorizo = await Producto("kg", "DERIVADO", "Chorizo " + sufijo);
+        var unidad = await Call("POST", "ordenes-produccion", Orden("FABRICACION", chorizo, "unidad"));
+        Check(unidad.Estado == 400 && Codigo(unidad.Json) == "PREVISION_UNIDAD_INCOMPATIBLE" && Campo(unidad.Json) == "Previsiones[0].Unidad" &&
+            Mensaje(unidad.Json).Contains("Chorizo " + sufijo) && Mensaje(unidad.Json).Contains("kg"),
+            "Unidad distinta: PREVISION_UNIDAD_INCOMPATIBLE dice el producto y la unidad esperada");
+
+        var costilla = await Producto("kg", "CARNE_FRESCA", "Costilla " + sufijo);
+        var familia = await Call("POST", "ordenes-produccion", Orden("FABRICACION", costilla));
+        Check(familia.Estado == 400 && Codigo(familia.Json) == "PREVISION_FAMILIA_INCOMPATIBLE" &&
+            Mensaje(familia.Json).Contains("Costilla " + sufijo) && Mensaje(familia.Json).Contains("derivados"),
+            "Carne fresca en una fabricación: PREVISION_FAMILIA_INCOMPATIBLE explica que solo admite derivados");
+        await Ok("POST", "ordenes-produccion", Orden("FABRICACION", chorizo));
+        Check(true, "Con un derivado en kg la orden de fabricación se crea");
+    }
+
+    /// <summary>S-C · el consumo dice el lote, el producto y lo disponible; el resultado incompatible dice el producto.</summary>
+    private static async Task ConsumoYResultadoConNombre()
+    {
+        var grasa = await Producto("kg", "DERIVADO", "Grasa " + sufijo);
+        var camara = await Camara("Cámara de insumos", 500);
+        await Ingresar(camara, 3m, grasa);
+        var fila = (await Ok("GET", $"existencias?camaraId={camara}"))["elementos"]!.AsArray().Single()!;
+        var existencia = fila["id"]!.ToString();
+        var codigoLote = fila["lote"]!.ToString();
+        var chorizo = await Producto("kg", "DERIVADO", "Embutido " + sufijo);
+        var orden = Id(await Ok("POST", "ordenes-produccion", Orden("FABRICACION", chorizo)));
+        await Ok("POST", $"ordenes-produccion/{orden}/iniciar");
+        var demasiado = await Call("POST", $"ordenes-produccion/{orden}/consumos", new { existenciaId = existencia, cantidad = 5m, referenciaUnica = Guid.NewGuid() });
+        var texto = Mensaje(demasiado.Json);
+        Check(demasiado.Estado == 409 && Codigo(demasiado.Json) == "SIN_EXISTENCIA_DISPONIBLE" && texto.Contains(codigoLote) &&
+            texto.Contains("Grasa " + sufijo) && texto.Contains("3 kg") && texto.Contains("5 kg"),
+            "Consumo mayor que el stock: el mensaje dice el lote, el producto, 3 kg disponibles y 5 kg pedidos");
+        await Ok("POST", $"ordenes-produccion/{orden}/consumos", new { existenciaId = existencia, cantidad = 2m, referenciaUnica = Guid.NewGuid() });
+        var costilla = await Producto("kg", "CARNE_FRESCA", "Lomo " + sufijo);
+        var resultado = await Call("POST", $"ordenes-produccion/{orden}/confirmar", new
+        {
+            resultados = new[] { new { productoId = costilla, codigoLote = "LS-R" + sufijo, vencimiento = DateTime.UtcNow.AddDays(20) } }
+        });
+        Check(resultado.Estado == 400 && Codigo(resultado.Json) == "PRODUCTO_INCOMPATIBLE" && Mensaje(resultado.Json).Contains("Lomo " + sufijo),
+            "Resultado de otra familia: PRODUCTO_INCOMPATIBLE nombra el producto");
+    }
+
     /// <summary>Producto propio de estas pruebas (con su clasificación), para no tocar el catálogo que usan los demás módulos.</summary>
     private static async Task<string> Producto(string unidad, string familia = "CARNE_FRESCA", string? nombre = null)
     {
         var codigo = $"PS{sufijo}{++productos:00}";
-        var clasificacion = Id(await Ok("POST", "clasificaciones", new { codigo, nombre = "Prueba S " + codigo, familia, descripcion = "" }));
+        var clasificacion = ultimaClasificacion = Id(await Ok("POST", "clasificaciones", new { codigo, nombre = "Prueba S " + codigo, familia, descripcion = "" }));
         return Id(await Ok("POST", "productos", new { codigo, nombre = nombre ?? "Prueba S " + codigo, presentacion = "Prueba", unidadVenta = unidad, descripcion = "", clasificacionProductoId = clasificacion }));
     }
 
