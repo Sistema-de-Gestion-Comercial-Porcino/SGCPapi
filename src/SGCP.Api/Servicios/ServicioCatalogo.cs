@@ -78,15 +78,15 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     public Task<bool> EstadoProducto(Guid id, bool activo) => unidad.Ejecutar(async () =>
     {
         var c = await db.Productos.Include(x => x.ClasificacionProducto)
-            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Producto no encontrado.", 404);
+            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Producto no encontrado.", 404).ConDetalle("ProductoId", null, "Producto seleccionado");
         if (activo)
             Validar.NoEliminado(c, $"El producto «{c.Nombre}»", "id");
         if (activo && !c.ClasificacionProducto.Activo)
-            throw new ReglaException("CLASIFICACION_NO_ACTIVA", "Activa primero su clasificación.");
+            throw new ReglaException("CLASIFICACION_NO_ACTIVA", "Activa primero su clasificación.").ConDetalle("ClasificacionProductoId", null, c.Codigo + " · " + c.Nombre);
         if (!activo && await db.Existencias.AnyAsync(x => x.ProductoId == id && x.CantidadFisica > 0))
-            throw new ReglaException("PRODUCTO_CON_EXISTENCIA", "Resuelve las existencias físicas antes de desactivar el producto.");
+            throw new ReglaException("PRODUCTO_CON_EXISTENCIA", "Resuelve las existencias físicas antes de desactivar el producto.").ConDetalle("Activo", null, c.Codigo + " · " + c.Nombre);
         if (!activo && (await db.DetallesPedido.AnyAsync(x => x.ProductoId == id && x.Pedido.EstadoComercial != EstadoComercial.CANCELADO && x.Pedido.EstadoComercial != EstadoComercial.CERRADO) || await db.DetallesCotizacion.AnyAsync(x => x.ProductoId == id && (x.Cotizacion.Estado == EstadoCotizacion.BORRADOR || ((x.Cotizacion.Estado == EstadoCotizacion.PRESENTADA || x.Cotizacion.Estado == EstadoCotizacion.ACEPTADA) && x.Cotizacion.VigenteHasta > DateTime.UtcNow)))))
-            throw new ReglaException("PRODUCTO_EN_USO", "El producto tiene operaciones comerciales pendientes.");
+            throw new ReglaException("PRODUCTO_EN_USO", "El producto tiene operaciones comerciales pendientes.").ConDetalle("Activo", null, c.Codigo + " · " + c.Nombre);
         c.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "Producto", id);
         return true;
