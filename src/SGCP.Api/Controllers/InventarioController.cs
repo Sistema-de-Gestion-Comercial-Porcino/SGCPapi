@@ -17,7 +17,7 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
 {
     [HttpGet("lotes")]
     public async Task<IActionResult> Lotes(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Lotes.AsNoTracking().OrderByDescending(x => x.FechaProduccion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+        Ok(await db.Lotes.AsNoTracking().Vigentes().OrderByDescending(x => x.FechaProduccion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpGet("existencias")]
     public async Task<IActionResult> Existencias(Guid? productoId, int pagina = 1, int tamanoPagina = 20)
@@ -26,7 +26,7 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
         var q = from e in db.Existencias.AsNoTracking()
                 join l in db.Lotes on e.LoteId equals l.Id
                 join p in db.Productos on e.ProductoId equals p.Id
-                where productoId == null || e.ProductoId == productoId
+                where (productoId == null || e.ProductoId == productoId) && l.EliminadoEn == null
                 orderby p.Nombre, l.Codigo
                 select new
                 {
@@ -53,6 +53,9 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
 
     [HttpPost("lotes/externos"), Authorize(Policy = "inventario.administrar")]
     public async Task<IActionResult> Externo(LoteExternoPeticion p) => StatusCode(201, new { Id = await servicio.LoteExterno(p) });
+
+    [HttpDelete("lotes/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarLote(Guid id, string? motivo) => Ok(await servicio.EliminarLote(id, motivo));
 
     [HttpPost("lotes/{id:guid}/rechazar"), Authorize(Policy = "produccion.administrar")]
     public async Task<IActionResult> Rechazar(Guid id, MotivoPeticion p)

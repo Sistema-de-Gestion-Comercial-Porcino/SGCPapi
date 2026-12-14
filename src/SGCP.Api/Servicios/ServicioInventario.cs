@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -8,11 +9,13 @@ using SGCP.Api.Seguridad;
 
 namespace SGCP.Api.Servicios;
 
-public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria)
+public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
+    ServicioEliminacion eliminacion)
 {
     public async Task<Lote> LoteApto(Guid id)
     {
         var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        Validar.NoEliminado(lote, $"El lote {lote.Codigo}", "loteId");
         if (lote.Estado != EstadoLote.APTO || lote.Vencimiento <= DateTime.UtcNow)
             throw new ReglaException("LOTE_NO_APTO", "El lote está bloqueado o vencido.");
         return lote;
@@ -275,8 +278,11 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             if (entrega.ResponsableId != actor.Id && !actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))
                 throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403);
         }
-        if (p.LoteId is not null && !await db.Lotes.AnyAsync(x => x.Id == p.LoteId))
-            throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        if (p.LoteId is not null)
+        {
+            var lote = await db.Lotes.FindAsync(p.LoteId) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+            Validar.NoEliminado(lote, $"El lote {lote.Codigo}", "loteId");
+        }
         var control = new ControlFrio
         {
             LoteId = p.LoteId,
@@ -311,6 +317,29 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         }
         auditoria.Registrar("REGISTRAR_CONTROL_FRIO", "ControlFrio", control.Id);
         return control.Id;
+    });
+
+    /// <summary>
+    /// Lote: sin pesaje, existencias ni otros registros que lo nombren se borra de la base. Si ya tuvo existencia, solo se
+    /// elimina cuando está en cero y sin reservas activas, y va a la papelera con su trazabilidad. Con stock: LOTE_CON_STOCK.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarLote(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        var existencias = db.Existencias.Where(x => x.LoteId == id);
+        var stock = (await existencias.Select(x => x.CantidadFisica).ToListAsync()).Sum();
+        var reservado = await db.Reservas.AnyAsync(r => existencias.Any(e => e.Id == r.ExistenciaId) && r.Estado == EstadoReserva.ACTIVA);
+        if (stock > 0 || reservado)
+            throw new ReglaException("LOTE_CON_STOCK",
+                $"El lote {lote.Codigo} todavía tiene {stock:0.###} {lote.Unidad} en almacén. Despáchalos, consúmelos o anula su entrada antes de eliminarlo.",
+                409, new { campo = "id", valor = lote.Codigo, motivo = $"{stock:0.###} {lote.Unidad} en existencia" });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (await db.Pesajes.AnyAsync(x => x.LoteId == id), "pesajes"),
+            (await existencias.AnyAsync(), "existencias"),
+            (await db.ResultadosProduccion.AnyAsync(x => x.LoteId == id), "orden de producción"),
+            (await db.Incidencias.AnyAsync(x => x.LoteId == id), "incidencias"),
+            (await db.ControlesFrio.AnyAsync(x => x.LoteId == id), "controles de frío"));
+        return eliminacion.Eliminar(lote, "Lote", id, motivo, vinculos);
     });
 
     private static string Bolivia(DateTime utc) => utc.AddHours(-4).ToString("dd/MM/yyyy HH:mm");
