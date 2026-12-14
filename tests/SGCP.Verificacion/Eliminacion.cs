@@ -89,6 +89,7 @@ public static class Eliminacion
         await Transportes();
         await Rutas();
         await Animales();
+        await ControlesSanitarios();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -246,5 +247,26 @@ public static class Eliminacion
         var rp = await Borrar($"animales/{enOrden}");
         Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "ANIMAL_EN_PRODUCCION" && rp.Json["mensaje"]!.ToString().Contains("ELANI-3"),
             "Animal con una orden planificada: ANIMAL_EN_PRODUCCION con su arete");
+    }
+
+    private static async Task ControlesSanitarios()
+    {
+        var animal = await Animal("ELANI-4");
+        var primero = await Control(animal, "APROBADO", 60);
+        var ultimo = await Control(animal, "RECHAZADO", 30);
+        async Task<string> Estado() => (await Ok("GET", "animales?busqueda=ELANI-4"))["elementos"]!.AsArray().Single()!["estado"]!.ToString();
+        Check(await Rechazo($"animales/{animal}/controles-sanitarios/{primero}") == "CONTROL_SANITARIO_CON_HISTORIAL",
+            "Un control que no es el último se conserva: CONTROL_SANITARIO_CON_HISTORIAL");
+        Check(await Rechazo($"animales/{animal}/controles-sanitarios/{ultimo}") == "CONTROL_SANITARIO_CON_HISTORIAL",
+            "Un rechazo que abrió una incidencia se conserva");
+        var otro = await Animal("ELANI-5");
+        var aprobado = await Control(otro, "APROBADO", 60);
+        var segundo = await Control(otro, "APROBADO", 30);
+        Check(await Modo($"animales/{otro}/controles-sanitarios/{segundo}") == "FISICO", "El último control de un animal sin órdenes: borrado físico");
+        Check((await Ok("GET", $"animales/{otro}/controles-sanitarios")).AsArray().Count == 1, "El control borrado ya no aparece en el historial del animal");
+        await Modo($"animales/{otro}/controles-sanitarios/{aprobado}");
+        Check((await Ok("GET", "animales?busqueda=ELANI-5"))["elementos"]!.AsArray().Single()!["estado"]!.ToString() == "PENDIENTE",
+            "Sin controles, el animal vuelve a PENDIENTE");
+        Check(await Estado() == "BLOQUEADO", "El animal con el rechazo conservado sigue bloqueado");
     }
 }
