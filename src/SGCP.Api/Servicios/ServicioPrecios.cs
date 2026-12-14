@@ -43,15 +43,15 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
     public Task<PrecioProducto> Editar(Guid id, PrecioPeticion p) => unidad.Ejecutar(async () =>
     {
         Validar(p);
-        var x = await db.PreciosProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Vigencia no encontrada.", 404);
+        var x = await db.PreciosProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Vigencia no encontrada.", 404).ConDetalle("Id", null, "Vigencia del producto seleccionado");
         var inicio = Consultas.Utc(p.VigenteDesde);
         if (x.VigenteHasta <= inicio)
-            throw new ReglaException("FECHAS_INVALIDAS", "El inicio debe preceder al fin.", 400);
+            throw new ReglaException("FECHAS_INVALIDAS", "El inicio debe preceder al fin.", 400).ConDetalle("VigenteDesde", p.VigenteDesde, "Vigencia del producto seleccionado");
         if (await db.PreciosProducto.Vigentes().AnyAsync(y => y.ProductoId == x.ProductoId
             && y.Id != id
             && (x.VigenteHasta == null || y.VigenteDesde < x.VigenteHasta)
             && (y.VigenteHasta == null || y.VigenteHasta > inicio)))
-            throw new ReglaException("VIGENCIA_SUPERPUESTA", "La vigencia se cruza con otra.");
+            throw new ReglaException("VIGENCIA_SUPERPUESTA", "La vigencia se cruza con otra.").ConDetalle("VigenteDesde", p.VigenteDesde, "Vigencia del producto seleccionado");
         x.CostoReferencia = p.CostoReferencia;
         x.PrecioVenta = p.PrecioVenta;
         x.VigenteDesde = inicio;
@@ -60,10 +60,10 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
     });
     public Task<bool> Finalizar(Guid id, DateTime fin) => unidad.Ejecutar(async () =>
     {
-        var x = await db.PreciosProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Vigencia no encontrada.", 404);
+        var x = await db.PreciosProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Vigencia no encontrada.", 404).ConDetalle("Id", null, "Vigencia del producto seleccionado");
         fin = Consultas.Utc(fin);
         if (x.VigenteHasta is not null || fin <= x.VigenteDesde)
-            throw new ReglaException("FECHAS_INVALIDAS", "Finaliza una vigencia abierta después de su inicio.", 400);
+            throw new ReglaException("FECHAS_INVALIDAS", "Finaliza una vigencia abierta después de su inicio.", 400).ConDetalle("VigenteHasta", null, "Vigencia del producto seleccionado");
         x.VigenteHasta = fin;
         auditoria.Registrar("FINALIZAR_VIGENCIA", "PrecioProducto", id);
         return true;
