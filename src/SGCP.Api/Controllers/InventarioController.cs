@@ -149,11 +149,35 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
 [ApiController, Route("api/v1/controles-frio"), Authorize(Policy = "frio.administrar")]
 public class FrioController(SgcpContext db, ServicioInventario servicio, SGCP.Api.Seguridad.ActorActual actor) : ControllerBase
 {
+    /// <summary>Lecturas de frío. Cada una trae su cámara (si se eligió de la lista) y <c>FueraDeRango</c>: la temperatura
+    /// quedó fuera del rango de esa cámara. Las lecturas sin cámara o de cámaras AMBIENTE nunca están fuera de rango.</summary>
     [HttpGet]
     public async Task<IActionResult> Listar(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.ControlesFrio.AsNoTracking().Vigentes()
-            .Where(x => actor.Tiene("inventario.administrar") || db.Entregas.Any(e => e.Id == x.EntregaId && e.ResponsableId == actor.Id))
-            .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+        Ok(await (from x in db.ControlesFrio.AsNoTracking().Vigentes()
+                  where actor.Tiene("inventario.administrar") || db.Entregas.Any(e => e.Id == x.EntregaId && e.ResponsableId == actor.Id)
+                  join c in db.Camaras on x.CamaraId equals c.Id into cs
+                  from c in cs.DefaultIfEmpty()
+                  orderby x.Fecha descending, x.Id
+                  select new
+                  {
+                      x.Id,
+                      x.EntregaId,
+                      x.LoteId,
+                      x.ResponsableId,
+                      x.Unidad,
+                      x.Temperatura,
+                      x.Ubicacion,
+                      x.Evaluacion,
+                      x.Observacion,
+                      x.Fecha,
+                      x.InicioFalla,
+                      x.CamaraId,
+                      Camara = c == null ? null : c.Nombre,
+                      TemperaturaMinima = c == null ? null : c.TemperaturaMinima,
+                      TemperaturaMaxima = c == null ? null : c.TemperaturaMaxima,
+                      FueraDeRango = c != null && c.TemperaturaMinima != null && c.TemperaturaMaxima != null
+                          && (x.Temperatura < c.TemperaturaMinima || x.Temperatura > c.TemperaturaMaxima)
+                  }).Paginar(pagina, tamanoPagina));
 
     [HttpPost]
     public async Task<IActionResult> Crear(FrioPeticion p) => StatusCode(201, new { Id = await servicio.Frio(p) });
