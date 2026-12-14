@@ -18,9 +18,9 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         Validar.Cantidad(p.PesoIngreso);
         var x = id is null ? new Animal { Estado = EstadoAnimal.PENDIENTE, FechaIngreso = DateTime.UtcNow, Activo = true }
-            : await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+            : await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404).ConDetalle("Id", null, "Animal seleccionado");
         if (id is not null && await db.ControlesSanitarios.AnyAsync(c => c.AnimalId == id))
-            throw new ReglaException("ANIMAL_CON_HISTORIAL", "La identificación y procedencia se conservan tras el control sanitario.");
+            throw new ReglaException("ANIMAL_CON_HISTORIAL", "La identificación y procedencia se conservan tras el control sanitario.").ConDetalle("Identificacion", p.Identificacion, "Animal " + x.Identificacion);
         x.Identificacion = p.Identificacion.Trim();
         x.Procedencia = p.Procedencia.Trim();
         x.Proveedor = p.Proveedor.Trim();
@@ -33,10 +33,10 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
 
     public Task<bool> CambiarEstadoAnimal(Guid id, bool activo) => unidad.Ejecutar(async () =>
     {
-        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404).ConDetalle("Id", null, "Animal seleccionado");
         if (!activo && await db.OrdenesProduccion.AnyAsync(x => x.AnimalId == id &&
             (x.Estado == EstadoOrdenProduccion.PLANIFICADA || x.Estado == EstadoOrdenProduccion.EN_PROCESO)))
-            throw new ReglaException("ANIMAL_EN_PRODUCCION", "Anula o concluye primero la orden pendiente.");
+            throw new ReglaException("ANIMAL_EN_PRODUCCION", "Anula o concluye primero la orden pendiente.").ConDetalle("Activo", null, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         if (activo)
             Validar.NoEliminado(animal, $"El animal {animal.Identificacion}", "id");
         animal.Activo = activo;
