@@ -101,6 +101,7 @@ public static class Eliminacion
         await Pedidos();
         await Cargos();
         await Pagos();
+        await Senas();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -566,5 +567,18 @@ public static class Eliminacion
         senaCobro = Id(await Ok("POST", "senas", new { pedidoId = pedidoCobro, referenciaUnica = "ELSEN-1", importe = 10m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "QR" }));
         var pagoSena = (await Ok("GET", $"pagos?clienteId={clienteCobro}&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["referenciaUnica"]!.ToString() == "ELSEN-1")!;
         Check(await Rechazo($"pagos/{Id(pagoSena)}") == "SENA_REQUIERE_ACUERDO", "El pago de una seña no se elimina como pago: SENA_REQUIERE_ACUERDO");
+    }
+
+    private static async Task Senas()
+    {
+        var r = await Borrar($"senas/{senaCobro}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "SENA_SIN_RESOLVER" && r.Json["mensaje"]!.ToString().Contains("ELSEN-1"),
+            "Seña sin resolver: SENA_SIN_RESOLVER con su referencia");
+        await Ok("POST", $"senas/{senaCobro}/resolver", new { motivo = "Se devolvió en efectivo al cliente" });
+        var rl = await Borrar($"senas/{senaCobro}");
+        Check(rl.Estado == 200 && rl.Json!["modo"]!.ToString() == "LOGICO" && !await EnListado($"senas?pedidoId={pedidoCobro}", senaCobro),
+            "Seña resuelta: a la papelera y fuera del listado");
+        Check(!(await Ok("GET", $"pagos?clienteId={clienteCobro}&tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["referenciaUnica"]!.ToString() == "ELSEN-1"),
+            "El pago de la seña eliminada ya no aparece en Cobranza");
     }
 }
