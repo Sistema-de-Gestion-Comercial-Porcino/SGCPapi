@@ -29,7 +29,7 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     }
     [HttpGet("cargos"), Authorize(Policy = "cargos.administrar")]
     public async Task<IActionResult> Cargos(Guid? pedidoId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Cargos.AsNoTracking().Where(x => pedidoId == null || x.PedidoId == pedidoId)
+        Ok(await db.Cargos.AsNoTracking().Vigentes().Where(x => pedidoId == null || x.PedidoId == pedidoId)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
     [HttpPost("cargos"), Authorize(Policy = "cargos.administrar")]
     public async Task<IActionResult> Cargo(CargoPeticion p) => StatusCode(201, new { Id = await servicio.CargoServicio(p) });
@@ -39,6 +39,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         await servicio.AnularCargo(id, p.Motivo);
         return NoContent();
     }
+    [HttpDelete("cargos/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarCargo(Guid id, string? motivo) => Ok(await servicio.EliminarCargo(id, motivo));
     /// <summary>H-04 · Resolución comercial de una entrega observada o de un pedido despachado (Ventas y Finanzas).</summary>
     [HttpPost("entregas/{id:guid}/resolucion"), Authorize(Policy = "cargos.administrar")]
     public async Task<IActionResult> ResolverEntrega(Guid id, ResolucionPeticion p)

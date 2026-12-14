@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -13,7 +14,7 @@ public record SaldoCargo(Guid CargoId, Guid PedidoId, Guid ClienteId, TipoCargo 
     decimal Importe, decimal Aplicado, decimal Saldo, string Condicion, DateTime? Vencimiento);
 
 public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
-    ServicioAuditoria auditoria, SelectorCondicion estrategias)
+    ServicioAuditoria auditoria, SelectorCondicion estrategias, ServicioEliminacion eliminacion)
 {
     private static readonly System.Globalization.CultureInfo Bolivia = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
     public async Task<List<SaldoCargo>> Saldos(Guid? clienteId = null, Guid? pedidoId = null)
@@ -67,6 +68,14 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var cargo = await db.Cargos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cargo no encontrado.", 404);
         if (cargo.Anulado)
             throw new ReglaException("CARGO_ANULADO", "El cargo ya está anulado.");
+        await Anular(cargo, motivo);
+        return true;
+    });
+
+    /// <summary>Anula un cargo vigente: no se anula el producto de un pedido confirmado ni un cargo con pagos aplicados.</summary>
+    private async Task Anular(Cargo cargo, string motivo)
+    {
+        var id = cargo.Id;
         if (cargo.Tipo == TipoCargo.PRODUCTO && await db.Pedidos.AnyAsync(x => x.Id == cargo.PedidoId && x.EstadoComercial == EstadoComercial.CONFIRMADO))
             throw new ReglaException("CARGO_HISTORICO", "No se anula el producto de un pedido confirmado; resuelve primero el pedido.");
         if (await db.AplicacionesPago.AnyAsync(x => x.CargoId == id && db.Pagos.Any(p => p.Id == x.PagoId && !p.Anulado)))
@@ -74,7 +83,20 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         cargo.Anulado = true;
         cargo.MotivoAnulacion = motivo.Trim();
         auditoria.Registrar("ANULAR_CARGO", "Cargo", id);
-        return true;
+    }
+
+    /// <summary>
+    /// Cargo: nunca se borra de la base, porque el saldo del pedido se explica con él. Uno anulado va a la papelera; uno
+    /// vigente se anula primero con el mismo motivo (las reglas de siempre) y después va a la papelera. Con pagos aplicados
+    /// no se elimina: CARGO_CON_PAGOS.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarCargo(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var cargo = await db.Cargos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cargo no encontrado.", 404);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        if (cargo.EliminadoEn is null && !cargo.Anulado)
+            await Anular(cargo, texto);
+        return eliminacion.Eliminar(cargo, "Cargo", id, texto, ["pedido"]);
     });
 
     /// <summary>H-04 · Resolución comercial de una entrega OBSERVADA o de un pedido ya DESPACHADO: aceptar tal cual, descontar un
