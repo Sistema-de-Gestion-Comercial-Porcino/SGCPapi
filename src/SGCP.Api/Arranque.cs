@@ -56,6 +56,9 @@ public static class Arranque
         b.Services.AddScoped<ServicioConfirmarPedido>();
         b.Services.AddScoped<ServicioProduccion>();
         b.Services.AddScoped<ServicioFinanzas>();
+        b.Services.AddScoped<ServicioTablero>();
+        b.Services.AddScoped<IAlertasCamarasTablero, AlertasCamarasTableroPendientes>();
+        b.Services.AddSingleton(TimeProvider.System);
         b.Services.AddScoped<SGCP.Api.Patrones.Reportes.ReportesFacade>();
         b.Services.AddSingleton<ExportadorReportes>();
         b.Services.AddScoped<ServicioFiscal>();
@@ -71,11 +74,19 @@ public static class Arranque
         b.Services.AddControllers(o => o.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true)
             .AddApplicationPart(typeof(Arranque).Assembly)
             .AddJsonOptions(o => { o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)); o.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles; o.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull; });
-        b.Services.Configure<ApiBehaviorOptions>(o => o.InvalidModelStateResponseFactory = c => new BadRequestObjectResult(new ErrorRespuesta("DATOS_INVALIDOS",
-                "Revisa los campos del formulario.",
-                c.ModelState.Where(x => x.Value?.Errors.Count > 0)
-                    .Select(x => (object)new { Campo = x.Key, Mensajes = x.Value!.Errors.Select(e => e.ErrorMessage).ToArray() })
-                    .ToArray())));
+        b.Services.Configure<ApiBehaviorOptions>(o => o.InvalidModelStateResponseFactory = c =>
+        {
+            var detalles = c.ModelState.Where(x => x.Value?.Errors.Count > 0)
+                .Select(x => new DetalleError(DetalleError.NormalizarCampo(x.Key),
+                    DetalleError.ValorSeguro(x.Key, x.Value!.AttemptedValue),
+                    string.Join(" ", x.Value.Errors.Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage)
+                        ? "El valor no tiene el formato esperado. Corrígelo y vuelve a guardar." : e.ErrorMessage))))
+                .ToArray();
+            var campos = detalles.Select(x => DetalleError.Etiqueta(x.Campo)).Distinct().ToArray();
+            return new BadRequestObjectResult(new ErrorRespuesta("DATOS_INVALIDOS",
+                $"Revisa {campos.Length} {(campos.Length == 1 ? "campo" : "campos")}: {string.Join(", ", campos)}.",
+                detalles.Cast<object>().ToArray()));
+        });
         personalizar?.Invoke(b);
         var clave = b.Configuration["Jwt:Clave"];
         if (string.IsNullOrWhiteSpace(clave) || Encoding.UTF8.GetByteCount(clave) < 32)
