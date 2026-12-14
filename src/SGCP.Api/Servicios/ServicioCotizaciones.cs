@@ -41,27 +41,27 @@ public class ServicioCotizaciones(SgcpContext db,
     public Task<Guid> Solicitar(Guid? id, SolicitudCotizacionPeticion p) => unidad.Ejecutar(async () =>
     {
         if (!actor.Comprador || actor.ClienteId is not Guid clienteId)
-            throw new ReglaException("COMPRADOR_REQUERIDO", "Inicia sesión con una cuenta de comprador vinculada a un cliente.", 403);
+            throw new ReglaException("COMPRADOR_REQUERIDO", "Inicia sesión con una cuenta de comprador vinculada a un cliente.", 403).ConDetalle("ClienteId", null, "Cotización seleccionada");
         if (!await db.Clientes.AnyAsync(x => x.Id == clienteId && x.Activo))
-            throw new ReglaException("CLIENTE_NO_ACTIVO", "Tu ficha de cliente está inactiva; contacta a Ventas.", 400);
+            throw new ReglaException("CLIENTE_NO_ACTIVO", "Tu ficha de cliente está inactiva; contacta a Ventas.", 400).ConDetalle("ClienteId", null, "Cotización seleccionada");
         if (p.Detalles is null || p.Detalles.Count is < 1 or > 100 || p.Detalles.Any(x => x is null))
-            throw new ReglaException("DATOS_INVALIDOS", "Selecciona entre 1 y 100 productos.", 400);
+            throw new ReglaException("DATOS_INVALIDOS", "Selecciona entre 1 y 100 productos.", 400).ConDetalle("Detalles", null, "Cotización seleccionada");
 
         var c = id is null
             ? new Cotizacion { Codigo = await codigos.SiguienteAsync("COT"), Fecha = DateTime.UtcNow,
                 ClienteId = clienteId, Canal = CanalSolicitud.PORTAL }
             : await Obtener(id.Value);
         if (c.Estado != EstadoCotizacion.BORRADOR || c.VigenteHasta is not null || c.Canal != CanalSolicitud.PORTAL)
-            throw new ReglaException("SOLICITUD_YA_REVISADA", "Ventas ya preparó esta cotización; solicita los cambios mediante su respuesta.");
+            throw new ReglaException("SOLICITUD_YA_REVISADA", "Ventas ya preparó esta cotización; solicita los cambios mediante su respuesta.").ConDetalle("Detalles", null, "Cotización " + c.Codigo);
         await VerificarVersion(c.Id);
         if (id is not null) db.DetallesCotizacion.RemoveRange(c.Detalles);
         c.Detalles = new List<DetalleCotizacion>();
         foreach (var d in p.Detalles)
         {
             if (d.Cantidad <= 0 || d.Cantidad > 999999.999m || d.Cantidad != decimal.Round(d.Cantidad, 3))
-                throw new ReglaException("CANTIDAD_INVALIDA", "Indica una cantidad positiva con hasta tres decimales.", 400);
+                throw new ReglaException("CANTIDAD_INVALIDA", "Indica una cantidad positiva con hasta tres decimales.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].Cantidad", d.Cantidad, "Cotización " + c.Codigo + " · fila " + (p.Detalles.IndexOf(d) + 1));
             var producto = await db.Productos.SingleOrDefaultAsync(x => x.Id == d.ProductoId && x.Activo)
-                ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos ya no está disponible; revisa tu solicitud.", 400);
+                ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos ya no está disponible; revisa tu solicitud.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].ProductoId", d.ProductoId, "Cotización " + c.Codigo + " · fila " + (p.Detalles.IndexOf(d) + 1));
             c.Detalles.Add(new DetalleCotizacion { ProductoId = producto.Id, Cantidad = d.Cantidad, Unidad = producto.UnidadVenta });
         }
         if (id is null) db.Cotizaciones.Add(c);
