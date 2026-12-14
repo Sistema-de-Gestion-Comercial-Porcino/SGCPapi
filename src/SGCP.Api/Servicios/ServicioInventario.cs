@@ -322,6 +322,16 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             if (entrega.ResponsableId != actor.Id && !actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))
                 throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403);
         }
+        Camara? camaraElegida = null;
+        if (p.CamaraId is Guid camaraId)
+        {
+            camaraElegida = await db.Camaras.FindAsync(camaraId) ?? throw new ReglaException("CAMARA_NO_ENCONTRADA",
+                "Elige una cámara de la lista.", 404, new { campo = "camaraId", valor = camaraId, motivo = "No existe" });
+            Validar.NoEliminado(camaraElegida, $"La cámara {camaraElegida.Nombre}", "camaraId");
+        }
+        else if (string.IsNullOrWhiteSpace(p.Ubicacion))
+            throw new ReglaException("UBICACION_REQUERIDA", "Elige la cámara o el lugar donde se tomó la lectura.", 400,
+                new { campo = "camaraId", valor = (object?)null, motivo = "Obligatoria" });
         if (p.LoteId is not null)
         {
             var lote = await db.Lotes.FindAsync(p.LoteId) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
@@ -333,7 +343,8 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             EntregaId = p.EntregaId,
             Temperatura = p.Temperatura,
             Evaluacion = p.Evaluacion,
-            Ubicacion = p.Ubicacion.Trim(),
+            Ubicacion = string.IsNullOrWhiteSpace(p.Ubicacion) ? camaraElegida!.Nombre : p.Ubicacion.Trim(),
+            CamaraId = camaraElegida?.Id,
             Observacion = (p.Observacion?.Trim() ?? ""),
             Fecha = p.Fecha,
             InicioFalla = p.InicioFalla,
@@ -343,7 +354,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         if (p.Evaluacion == EvaluacionFrio.RECHAZADO)
         {
             if (camara)
-                await BloquearCamara(control.Ubicacion, p.InicioFalla!.Value, p.Fecha, control.Observacion);
+                await BloquearCamara(control.Ubicacion, control.CamaraId, p.InicioFalla!.Value, p.Fecha, control.Observacion);
             else if (p.LoteId is Guid loteId)
                 await BloquearLote(loteId, (p.Observacion?.Trim() ?? ""), null, p.InicioFalla);
             else
@@ -478,9 +489,11 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     /// <summary>Falla de una cámara: entra en revisión (bloqueado) todo lote que estuvo en ella desde el inicio de la falla hasta
     /// la lectura: el que seguía con stock y el que tuvo movimientos después del inicio. Lo que salió antes queda libre.
     /// Los derivados se bloquean solo si consumieron después del inicio. La incidencia deja anotado lo despachado en ese lapso.</summary>
-    private async Task BloquearCamara(string ubicacion, DateTime inicio, DateTime lectura, string observacion)
+    // Con cámara elegida se filtra por CamaraId: solo se bloquean los lotes de esa cámara. Las lecturas antiguas, sin
+    // cámara, conservan el filtro por el texto de la ubicación.
+    private async Task BloquearCamara(string ubicacion, Guid? camaraId, DateTime inicio, DateTime lectura, string observacion)
     {
-        var candidatas = await db.Existencias.Where(e => e.Ubicacion == ubicacion)
+        var candidatas = await db.Existencias.Where(e => camaraId != null ? e.CamaraId == camaraId : e.Ubicacion == ubicacion)
             .Select(e => new
             {
                 e.Id,

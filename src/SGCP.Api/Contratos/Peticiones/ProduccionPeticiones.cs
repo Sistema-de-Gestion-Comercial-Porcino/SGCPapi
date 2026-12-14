@@ -27,8 +27,10 @@ public record PesajePeticion(Guid LoteId, decimal PesoBruto, decimal Tara,
 /// <summary>Entrada física: se elige la cámara de la lista; <paramref name="Ubicacion"/> es un detalle opcional (estante o nivel).</summary>
 public record EntradaPeticion(Guid PesajeId, Guid CamaraId, [StringLength(90)] string? Ubicacion = null);
 public record ReservaPeticion(Guid DetallePedidoId, Guid ExistenciaId, decimal Cantidad);
+/// <summary>Lectura de frío. Desde S-E la cámara se elige de la lista (<paramref name="CamaraId"/>); <paramref name="Ubicacion"/>
+/// queda como texto (se completa con el nombre de la cámara si llega vacío) y es obligatoria solo sin cámara.</summary>
 public record FrioPeticion(Guid? LoteId, decimal Temperatura, [property: JsonRequired] EvaluacionFrio Evaluacion,
-    [Required, StringLength(180)] string Ubicacion, DateTime Fecha,
-    [Required, StringLength(1000)] string Observacion, Guid? EntregaId = null, DateTime? InicioFalla = null);
+    [StringLength(180)] string? Ubicacion, DateTime Fecha,
+    [Required, StringLength(1000)] string Observacion, Guid? EntregaId = null, DateTime? InicioFalla = null, Guid? CamaraId = null);
 public record CargoPeticion(Guid PedidoId, [Required, StringLength(300)] string Concepto, decimal Importe,
     [Required, StringLength(300)] string AcuerdoServicio, DateTime PrestadoEn);
