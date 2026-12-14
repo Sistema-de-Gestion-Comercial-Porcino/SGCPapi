@@ -114,6 +114,34 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         return ruta.Id;
     });
 
+    /// <summary>
+    /// Entrega: una PREPARADA se borra de la base y el pedido vuelve a quedar sin entrega, con sus reservas intactas. Una
+    /// ENTREGADA, CANCELADA u OBSERVADA ya resuelta va a la papelera. Una DESPACHADA, o una OBSERVADA sin resolver, sigue
+    /// en curso y no se elimina: ENTREGA_EN_CURSO.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarEntrega(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var entrega = await db.Entregas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404);
+        var pedido = await db.Pedidos.Include(x => x.Detalles).SingleAsync(x => x.Id == entrega.PedidoId);
+        if (entrega.Estado == EstadoEntrega.DESPACHADA || (entrega.Estado == EstadoEntrega.OBSERVADA && entrega.ResueltaEn is null))
+            throw new ReglaException("ENTREGA_EN_CURSO",
+                entrega.Estado == EstadoEntrega.DESPACHADA
+                    ? $"La entrega del pedido {pedido.Codigo} ya salió y está en curso. Espera su recepción para eliminarla."
+                    : $"La entrega del pedido {pedido.Codigo} quedó observada y no tiene resolución comercial. Resuélvela primero.",
+                409, new { campo = "id", valor = pedido.Codigo, motivo = entrega.Estado.ToString() });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (entrega.Estado != EstadoEntrega.PREPARADA, "historial de despacho"),
+            (await db.Recepciones.AnyAsync(x => x.EntregaId == id), "recepción"),
+            (await db.ControlesFrio.AnyAsync(x => x.EntregaId == id), "controles de frío"));
+        if (vinculos.Length == 0)
+        {
+            pedido.EstadoPreparacion = EstadoPreparacion.PENDIENTE;
+            foreach (var detalle in pedido.Detalles.Where(d => d.Estado == EstadoDetalle.PREPARADO))
+                detalle.Estado = EstadoDetalle.RESERVADO;
+        }
+        return eliminacion.Eliminar(entrega, "Entrega", id, motivo, vinculos);
+    });
+
     public Task<Guid> Preparar(EntregaPeticion p) => unidad.Ejecutar(async () =>
     {
         var pedido = await db.Pedidos.Include(x => x.Detalles).SingleOrDefaultAsync(x => x.Id == p.PedidoId)

@@ -61,7 +61,7 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
     [HttpGet("entregas"), Authorize(Policy = "entregas.atender")]
     // Incluye el código del pedido y el cliente: quien solo atiende sus entregas no consulta pedidos.
     public async Task<IActionResult> Entregas(int pagina = 1, int tamanoPagina = 20) => Ok(await (
-        from x in db.Entregas.AsNoTracking()
+        from x in db.Entregas.AsNoTracking().Vigentes()
         where actor.GestionGlobal || actor.Principal.IsInRole("ADMINISTRADOR") || x.ResponsableId == actor.Id
         join p in db.Pedidos on x.PedidoId equals p.Id
         join c in db.Clientes on p.ClienteId equals c.Id
@@ -76,6 +76,8 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         }).Paginar(pagina, tamanoPagina));
     [HttpPost("entregas"), Authorize(Policy = "entregas.atender")]
     public async Task<IActionResult> Preparar(EntregaPeticion p) => StatusCode(201, new { Id = await servicio.Preparar(p) });
+    [HttpDelete("entregas/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarEntrega(Guid id, string? motivo) => Ok(await servicio.EliminarEntrega(id, motivo));
     [HttpPost("entregas/{id:guid}/despachar"), Authorize(Policy = "entregas.atender")]
     public async Task<IActionResult> Despachar(Guid id)
     {
