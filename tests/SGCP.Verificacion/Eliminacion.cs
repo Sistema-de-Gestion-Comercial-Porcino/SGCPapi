@@ -52,6 +52,11 @@ public static class Eliminacion
     }
     private static async Task<bool> EnListado(string ruta, string id) =>
         (await Ok("GET", ruta))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == id);
+    private static string repartidor = "";
+    private static async Task<string> Transporte(string codigo) => Id(await Ok("POST", "transportes",
+        new { codigo, modalidad = "PROPIO", transportista = "Prueba", contacto = "70000013", placa = codigo, descripcionVehiculo = "Furgón", conservacion = "Refrigerado" }));
+    private static async Task<string> Ruta(string transporte, string zona) => Id(await Ok("POST", "rutas",
+        new { transporteId = transporte, responsableId = repartidor, fecha = DateTime.UtcNow.AddDays(1), zona }));
     private static async Task<string> Clasificacion(string codigo) =>
         Id(await Ok("POST", "clasificaciones", new { codigo, nombre = "Elim " + codigo, familia = "CARNE_FRESCA", descripcion = "" }));
     private static async Task<string> Producto(string codigo, string clasificacion, string unidad = "kg") =>
@@ -77,6 +82,7 @@ public static class Eliminacion
         await Precios();
         await Clientes();
         await Usuarios();
+        await Transportes();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
     }
 
@@ -188,5 +194,22 @@ public static class Eliminacion
         Token(admin);
         var yo = Id(await Ok("GET", "auth/yo"));
         Check(await Rechazo($"usuarios/{yo}") == "USUARIO_PROPIO", "Nadie elimina su propia cuenta: USUARIO_PROPIO");
+    }
+
+    private static async Task Transportes()
+    {
+        var entrega = Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "ENTREGA")!);
+        repartidor = Id(await Ok("POST", "usuarios", new { nombre = "Repartidor elim", login = "reparto.elim", correo = "reparto.elim@prueba.local", telefono = "70000014", clave = "Reparto-Elim-2026!", roles = new[] { entrega } }));
+        var libre = await Transporte("ELTRA1");
+        Check(await Modo($"transportes/{libre}") == "FISICO", "Transporte sin rutas: borrado físico");
+        var usado = await Transporte("ELTRA2");
+        await Ruta(usado, "Zona elim 1");
+        var r = await Borrar($"transportes/{usado}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "rutas"),
+            "Transporte con rutas: a la papelera");
+        Check(!(await Ok("GET", "transportes?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == usado),
+            "El transporte eliminado sale del listado");
+        Check((await Call("POST", "rutas", new { transporteId = usado, responsableId = repartidor, fecha = DateTime.UtcNow.AddDays(1), zona = "Otra" })).Json?["codigo"]?.ToString() == "TRANSPORTE_INACTIVO",
+            "Una ruta nueva no puede usar un transporte eliminado");
     }
 }
