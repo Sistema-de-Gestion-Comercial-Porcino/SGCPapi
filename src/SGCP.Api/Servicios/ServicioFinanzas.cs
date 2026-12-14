@@ -347,6 +347,23 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         return eliminacion.Eliminar(pago, "Pago", id, texto, vinculos);
     });
 
+    /// <summary>
+    /// Seña: nunca se borra de la base, porque su pago y el pedido la nombran. Una resuelta (con acuerdo) o ya aplicada a un
+    /// cargo va a la papelera y su pago deja de verse en Cobranza. Una seña sin resolver no se elimina: SENA_SIN_RESOLVER.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarSena(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404);
+        var pago = (await db.Pagos.FindAsync(sena.PagoId))!;
+        var aplicada = await db.AplicacionesPago.AnyAsync(x => x.SenaId == id);
+        if (sena.ResueltaEn is null && !aplicada && !pago.Anulado)
+            throw new ReglaException("SENA_SIN_RESOLVER",
+                $"La seña {pago.ReferenciaUnica} de Bs {pago.Importe.ToString("N2", Bolivia)} no está resuelta. Aplícala a un cargo o registra su acuerdo de resolución primero.",
+                409, new { campo = "id", valor = pago.ReferenciaUnica, motivo = "Sin resolver" });
+        var vinculos = ServicioEliminacion.Vinculos((true, "pago"), (aplicada, "aplicación a un cargo"));
+        return eliminacion.Eliminar(sena, "Sena", id, motivo, vinculos);
+    });
+
     public Task<Guid> CrearSeguimiento(Guid condicionId, DateTime proximaFecha) => unidad.Ejecutar(async () =>
     {
         var condicion = await db.CondicionesPago.FindAsync(condicionId)

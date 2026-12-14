@@ -56,6 +56,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     [HttpGet("pagos"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Pagos(Guid? clienteId, int pagina = 1, int tamanoPagina = 20) =>
         Ok(await db.Pagos.AsNoTracking().Vigentes().Where(x => clienteId == null || x.ClienteId == clienteId)
+            // El pago de una seña eliminada sale de Cobranza junto con ella.
+            .Where(x => !db.Senas.Any(sn => sn.PagoId == x.Id && sn.EliminadoEn != null))
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id)
             .Select(x => new
             {
@@ -77,7 +79,7 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     }
     [HttpGet("senas"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Senas(Guid? pedidoId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Senas.AsNoTracking().Where(x => pedidoId == null || x.PedidoId == pedidoId)
+        Ok(await db.Senas.AsNoTracking().Vigentes().Where(x => pedidoId == null || x.PedidoId == pedidoId)
             .OrderBy(x => x.Id)
             .Select(x => new
             {
@@ -90,6 +92,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
             }).Paginar(pagina, tamanoPagina));
     [HttpPost("senas"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Sena(SenaPeticion p) => StatusCode(201, new { Id = await servicio.Sena(p) });
+    [HttpDelete("senas/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarSena(Guid id, string? motivo) => Ok(await servicio.EliminarSena(id, motivo));
     [HttpPost("senas/{id:guid}/aplicar"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Aplicar(Guid id, AplicarSenaPeticion p)
     {
