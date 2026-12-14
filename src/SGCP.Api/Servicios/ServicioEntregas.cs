@@ -376,16 +376,16 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<bool> Revisar(Guid id, RevisarRecepcionPeticion p) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(p.Motivo);
-        var r = await db.Recepciones.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Recepción no encontrada.", 404);
+        var r = await db.Recepciones.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Recepción no encontrada.", 404).ConDetalle("Id", null, "Recepción seleccionada");
         if (r.Estado != EstadoRecepcion.CONFLICTO)
-            throw new ReglaException("RECEPCION_NO_PENDIENTE", "Solo se revisan capturas en conflicto.");
+            throw new ReglaException("RECEPCION_NO_PENDIENTE", "Solo se revisan capturas en conflicto.").ConDetalle("Id", null, "Entrega seleccionada");
         var entrega = await Obtener(r.EntregaId);
         if (entrega.Version != p.VersionActual)
-            throw new ReglaException("VERSION_CONFLICTO", "La entrega cambió; vuelve a revisarla.");
+            throw new ReglaException("VERSION_CONFLICTO", "La entrega cambió; vuelve a revisarla.").ConDetalle("VersionActual", p.VersionActual, "Entrega seleccionada");
         if (p.Aplicar)
         {
             if (entrega.Estado != EstadoEntrega.DESPACHADA || await db.Recepciones.AnyAsync(x => x.EntregaId == entrega.Id && x.Estado == EstadoRecepcion.CONFIRMADA))
-                throw new ReglaException("RECEPCION_NO_APLICABLE", "La entrega ya tiene recepción o no está despachada.");
+                throw new ReglaException("RECEPCION_NO_APLICABLE", "La entrega ya tiene recepción o no está despachada.").ConDetalle("VersionActual", p.VersionActual, "Entrega seleccionada");
             await Aplicar(entrega, r);
             r.Estado = EstadoRecepcion.CONFIRMADA;
         }
