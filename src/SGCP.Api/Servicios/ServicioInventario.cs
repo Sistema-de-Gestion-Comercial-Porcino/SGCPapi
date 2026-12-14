@@ -142,7 +142,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         var existencia = (await db.Existencias.FindAsync(entrada.ExistenciaId))!;
         if (existencia.CantidadFisica != entrada.Cantidad || await db.Reservas.AnyAsync(x => x.ExistenciaId == existencia.Id && x.Estado != EstadoReserva.LIBERADA))
-            throw new ReglaException("ENTRADA_EN_USO", "No se puede anular stock consumido, despachado o reservado.");
+            throw new ReglaException("ENTRADA_EN_USO", "No se puede anular stock consumido, despachado o reservado.").ConDetalle("Id", null, "Lote seleccionado");
         entrada.Anulada = true;
         entrada.AnuladaEn = DateTime.UtcNow;
         entrada.AnuladaPorId = actor.Id;
