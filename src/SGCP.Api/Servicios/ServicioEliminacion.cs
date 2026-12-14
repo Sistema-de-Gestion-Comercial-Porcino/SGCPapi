@@ -1,4 +1,5 @@
 using SGCP.Api.Comun;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio;
 using SGCP.Api.Seguridad;
@@ -29,7 +30,7 @@ public class ServicioEliminacion(SgcpContext db, ActorActual actor, ServicioAudi
     /// <param name="motivo">Motivo que escribió la persona.</param>
     /// <param name="vinculos">Lo que lo referencia; vacío si se puede borrar de la base.</param>
     /// <param name="hijos">Registros que le pertenecen y se borran con él en el borrado físico.</param>
-    public (string Modo, string[] Vinculos) Eliminar<T>(T registro, string entidad, Guid id, string? motivo,
+    public EliminacionRespuesta Eliminar<T>(T registro, string entidad, Guid id, string? motivo,
         IReadOnlyCollection<string> vinculos, IEnumerable<object>? hijos = null) where T : class, IEliminable
     {
         var texto = Motivo(motivo);
@@ -41,13 +42,13 @@ public class ServicioEliminacion(SgcpContext db, ActorActual actor, ServicioAudi
                 db.Remove(hijo);
             db.Remove(registro);
             auditoria.Registrar(Operacion("ELIMINAR_FISICO", texto), entidad, id);
-            return ("FISICO", []);
+            return new("FISICO", []);
         }
         registro.EliminadoEn = DateTime.UtcNow;
         registro.EliminadoPorId = actor.Id;
         registro.MotivoEliminacion = texto;
         auditoria.Registrar(Operacion($"ELIMINAR_LOGICO ({string.Join(", ", vinculos)})", texto), entidad, id);
-        return ("LOGICO", [.. vinculos]);
+        return new("LOGICO", [.. vinculos]);
     }
 
     // La columna Operacion admite 1200 caracteres; el motivo llega con hasta 1000.

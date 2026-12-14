@@ -1,3 +1,4 @@
+using SGCP.Api.Dominio;
 namespace SGCP.Api.Comun;
 
 public static class Validar
@@ -27,5 +28,16 @@ public static class Validar
     {
         if (string.IsNullOrWhiteSpace(motivo) || motivo.Length > 1000)
             throw new ReglaException("MOTIVO_REQUERIDO", "Escribe el motivo (hasta 1000 caracteres).", 400);
+    }
+    /// <summary>
+    /// Una operación nueva no puede usar un registro de la papelera (un producto eliminado en una cotización, un cliente
+    /// eliminado en un pedido…). Responde REGISTRO_ELIMINADO con el nombre del registro y cómo seguir.
+    /// </summary>
+    public static void NoEliminado(IEliminable? registro, string descripcion, string campo)
+    {
+        if (registro?.EliminadoEn is not null)
+            throw new ReglaException("REGISTRO_ELIMINADO",
+                $"{descripcion} está en la papelera. Restáuralo desde la papelera o elige otro.", 409,
+                new { campo, valor = descripcion, motivo = "Eliminado" });
     }
 }
