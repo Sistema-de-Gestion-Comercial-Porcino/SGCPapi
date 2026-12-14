@@ -255,5 +255,5 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
 
     private static T? Estado<T>(string? texto) where T : struct, Enum => texto is null ? null :
         Enum.TryParse<T>(texto, out var valor) && Enum.IsDefined(valor) ? valor :
-        throw new ReglaException("FILTRO_INVALIDO", "Estado no válido para este reporte.", 400);
+        throw new ReglaException("FILTRO_INVALIDO", "Estado no válido para este reporte.", 400).ConDetalle("Estado", texto, "Reporte seleccionado");
 }
