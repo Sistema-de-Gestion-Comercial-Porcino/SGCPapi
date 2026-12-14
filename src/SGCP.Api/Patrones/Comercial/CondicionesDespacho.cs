@@ -16,13 +16,25 @@ public interface IEstrategiaCondicion
 public class CondicionContado : IEstrategiaCondicion
 {
     public FormaPago Modalidad => FormaPago.CONTADO;
-    void Validar(CondicionPago condicion, decimal saldo);
+    public void Validar(CondicionPago condicion, decimal saldo)
+    {
+        if (saldo > 0)
+            throw new ReglaException("PAGO_PENDIENTE", "El despacho al contado requiere el pago completo.").ConDetalle("CondicionPago", saldo, "Condición de pago del pedido seleccionado");
+    }
 }
 
 public class CondicionCredito : IEstrategiaCondicion
 {
     public FormaPago Modalidad => FormaPago.CREDITO_ACORDADO;
-    void Validar(CondicionPago condicion, decimal saldo);
+    public void Validar(CondicionPago condicion, decimal saldo)
+    {
+        if (condicion.Vencimiento is null || condicion.Vencimiento <= DateTime.UtcNow)
+            throw new ReglaException("CREDITO_NO_AUTORIZADO", "El crédito del pedido no tiene un vencimiento vigente. Acuerda y registra un vencimiento antes de despachar.")
+                .ConDetalle("Vencimiento", condicion.Vencimiento, "Condición de pago del pedido seleccionado");
+        if (condicion.ImporteAutorizado < saldo)
+            throw new ReglaException("CREDITO_NO_AUTORIZADO", $"El saldo del pedido ({saldo:0.00}) supera el crédito autorizado ({condicion.ImporteAutorizado:0.00}). Revisa el acuerdo o registra el pago faltante.")
+                .ConDetalle("ImporteAutorizado", condicion.ImporteAutorizado, "Condición de pago del pedido seleccionado");
+    }
 }
 
 public class SelectorCondicion(IEnumerable<IEstrategiaCondicion> estrategias)
