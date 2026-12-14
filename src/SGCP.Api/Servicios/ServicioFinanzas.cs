@@ -316,10 +316,35 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             throw new ReglaException("SENA_REQUIERE_ACUERDO", "Una seña requiere acuerdo explícito; no se anula automáticamente.");
         if (pago.Anulado)
             throw new ReglaException("PAGO_ANULADO", "El pago ya está anulado.");
+        Anular(pago, motivo);
+        return true;
+    });
+
+    private void Anular(Pago pago, string motivo)
+    {
         pago.Anulado = true;
         pago.MotivoAnulacion = motivo.Trim();
-        auditoria.Registrar("ANULAR_PAGO", "Pago", id);
-        return true;
+        auditoria.Registrar("ANULAR_PAGO", "Pago", pago.Id);
+    }
+
+    /// <summary>
+    /// Pago: sin aplicaciones ni seña se borra de la base. Con aplicaciones va a la papelera; si está vigente se anula antes
+    /// con el mismo motivo (el saldo de los cargos vuelve). El pago de una seña no se elimina aquí: SENA_REQUIERE_ACUERDO
+    /// (se resuelve y se elimina la seña).
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarPago(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var pago = await db.Pagos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pago no encontrado.", 404);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        if (pago.Tipo == TipoPago.SENA)
+            throw new ReglaException("SENA_REQUIERE_ACUERDO",
+                $"El pago {pago.ReferenciaUnica} es una seña. Registra su acuerdo de resolución y elimina la seña desde Señas.",
+                409, new { campo = "id", valor = pago.ReferenciaUnica, motivo = "Seña" });
+        var aplicaciones = await db.AplicacionesPago.Where(x => x.PagoId == id).ToListAsync();
+        var vinculos = ServicioEliminacion.Vinculos((aplicaciones.Count > 0, "aplicaciones a cargos"));
+        if (vinculos.Length > 0 && pago.EliminadoEn is null && !pago.Anulado)
+            Anular(pago, texto);
+        return eliminacion.Eliminar(pago, "Pago", id, texto, vinculos);
     });
 
     public Task<Guid> CrearSeguimiento(Guid condicionId, DateTime proximaFecha) => unidad.Ejecutar(async () =>

@@ -55,7 +55,7 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     public async Task<IActionResult> Condicion(Guid id, CondicionPeticion p) => StatusCode(201, new { Id = await servicio.Condicion(id, p) });
     [HttpGet("pagos"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Pagos(Guid? clienteId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Pagos.AsNoTracking().Where(x => clienteId == null || x.ClienteId == clienteId)
+        Ok(await db.Pagos.AsNoTracking().Vigentes().Where(x => clienteId == null || x.ClienteId == clienteId)
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id)
             .Select(x => new
             {
@@ -67,6 +67,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
             }).Paginar(pagina, tamanoPagina));
     [HttpPost("pagos"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Pago(PagoPeticion p) => StatusCode(201, new { Id = await servicio.Pago(p) });
+    [HttpDelete("pagos/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarPago(Guid id, string? motivo) => Ok(await servicio.EliminarPago(id, motivo));
     [HttpPost("pagos/{id:guid}/anular"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> AnularPago(Guid id, MotivoPeticion p)
     {
