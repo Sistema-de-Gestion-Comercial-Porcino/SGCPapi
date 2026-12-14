@@ -285,15 +285,15 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
 
     public Task<bool> AplicarSena(Guid id, Guid cargoId) => unidad.Ejecutar(async () =>
     {
-        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404);
+        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404).ConDetalle("Id", null, "Seña seleccionada");
         if (sena.ResueltaEn is not null || await db.AplicacionesPago.AnyAsync(x => x.SenaId == id))
-            throw new ReglaException("SENA_YA_RESUELTA", "La seña ya se aplicó o tiene un acuerdo de resolución.");
+            throw new ReglaException("SENA_YA_RESUELTA", "La seña ya se aplicó o tiene un acuerdo de resolución.").ConDetalle("Motivo", null, "Operación de cobranza seleccionada");
         var pago = (await db.Pagos.FindAsync(sena.PagoId))!;
         if (pago.Anulado)
-            throw new ReglaException("PAGO_ANULADO", "El pago está anulado.");
+            throw new ReglaException("PAGO_ANULADO", "El pago está anulado.").ConDetalle("Motivo", null, "Pago " + pago.ReferenciaUnica);
         var cargo = (await Saldos(pedidoId: sena.PedidoId)).SingleOrDefault(x => x.CargoId == cargoId);
         if (cargo is null || cargo.Saldo < pago.Importe)
-            throw new ReglaException("APLICACION_NO_VALIDA", "El cargo del pedido debe cubrir la seña completa.");
+            throw new ReglaException("APLICACION_NO_VALIDA", "El cargo del pedido debe cubrir la seña completa.").ConDetalle("Importe", null, cargo is null ? "Cargo seleccionado" : "Cargo " + cargo.Concepto);
         db.AplicacionesPago.Add(new AplicacionPago { SenaId = id, PagoId = pago.Id, CargoId = cargoId, Importe = pago.Importe, Fecha = DateTime.UtcNow });
         auditoria.Registrar("APLICAR_SENA", "Sena", id);
         return true;
