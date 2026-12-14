@@ -90,16 +90,16 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                 x.Roles.Any(r => r.Nombre == "ENTREGA" || (local && r.Nombre == "VENTAS"))))
             throw new ReglaException("RESPONSABLE_INVALIDO", local
                 ? "En retiro en local responde un vendedor (Ventas) o un repartidor que esté en el local."
-                : "A domicilio responde un repartidor (Responsable de entrega).");
+                : "A domicilio responde un repartidor (Responsable de entrega).").ConDetalle("ResponsableId", null, "Entrega seleccionada");
     }
 
     public Task<Guid> CrearRuta(RutaPeticion p) => unidad.Ejecutar(async () =>
     {
         await Responsable(p.ResponsableId, ModalidadEntrega.DOMICILIO);
         if (!await db.Transportes.AnyAsync(x => x.Id == p.TransporteId && x.Activo && x.EliminadoEn == null))
-            throw new ReglaException("TRANSPORTE_INACTIVO", "Selecciona un transporte activo.");
+            throw new ReglaException("TRANSPORTE_INACTIVO", "Selecciona un transporte activo.").ConDetalle("TransporteId", p.TransporteId, "Entrega seleccionada");
         if (p.Fecha.Kind != DateTimeKind.Utc || p.Fecha.Year < 2020)
-            throw new ReglaException("FECHA_INVALIDA", "Indica fecha UTC.", 400);
+            throw new ReglaException("FECHA_INVALIDA", "Indica fecha UTC.", 400).ConDetalle("Fecha", p.Fecha, "Entrega seleccionada");
         var ruta = new Ruta
         {
             Codigo = await codigos.SiguienteAsync("RUT"),
