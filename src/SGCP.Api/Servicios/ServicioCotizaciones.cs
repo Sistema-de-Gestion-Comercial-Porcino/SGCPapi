@@ -142,10 +142,10 @@ public class ServicioCotizaciones(SgcpContext db,
         Validar.NoEliminado(anterior, $"La cotización {anterior.Codigo}", "id");
         await VerificarVersion(id);
         if (anterior.Pedido is not null || anterior.Estado == EstadoCotizacion.BORRADOR)
-            throw new ReglaException("VERSION_NO_PERMITIDA", "Edita el borrador o crea una cotización independiente para un pedido ya confirmado.");
+            throw new ReglaException("VERSION_NO_PERMITIDA", "Edita el borrador o crea una cotización independiente para un pedido ya confirmado.").ConDetalle("Id", null, "Cotización " + anterior.Codigo);
         hasta = Consultas.Utc(hasta);
         if (hasta <= DateTime.UtcNow)
-            throw new ReglaException("VIGENCIA_INVALIDA", "Indica una vigencia futura.", 400);
+            throw new ReglaException("VIGENCIA_INVALIDA", "Indica una vigencia futura.", 400).ConDetalle("VigenteHasta", null, "Cotización " + anterior.Codigo);
         var c = new Cotizacion
         {
             Codigo = await codigos.SiguienteAsync("COT"),
