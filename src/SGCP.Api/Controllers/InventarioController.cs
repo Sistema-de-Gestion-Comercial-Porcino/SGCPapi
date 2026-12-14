@@ -20,13 +20,13 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
         Ok(await db.Lotes.AsNoTracking().Vigentes().OrderByDescending(x => x.FechaProduccion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
 
     [HttpGet("existencias")]
-    public async Task<IActionResult> Existencias(Guid? productoId, int pagina = 1, int tamanoPagina = 20)
+    public async Task<IActionResult> Existencias(Guid? productoId, Guid? camaraId, int pagina = 1, int tamanoPagina = 20)
     {
         var ahora = DateTime.UtcNow;
         var q = from e in db.Existencias.AsNoTracking()
                 join l in db.Lotes on e.LoteId equals l.Id
                 join p in db.Productos on e.ProductoId equals p.Id
-                where (productoId == null || e.ProductoId == productoId) && l.EliminadoEn == null
+                where (productoId == null || e.ProductoId == productoId) && (camaraId == null || e.CamaraId == camaraId) && l.EliminadoEn == null
                 orderby p.Nombre, l.Codigo
                 select new
                 {
@@ -37,6 +37,8 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
                     Lote = l.Codigo,
                     l.Unidad,
                     e.Ubicacion,
+                    e.CamaraId,
+                    CamaraNombre = db.Camaras.Where(c => c.Id == e.CamaraId).Select(c => c.Nombre).FirstOrDefault(),
                     e.CantidadFisica,
                     l.Estado,
                     l.Vencimiento,
