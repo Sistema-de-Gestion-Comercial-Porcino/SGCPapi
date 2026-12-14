@@ -65,9 +65,9 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<bool> AnularCargo(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(motivo);
-        var cargo = await db.Cargos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cargo no encontrado.", 404);
+        var cargo = await db.Cargos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cargo no encontrado.", 404).ConDetalle("CargoId", null, "Cargo seleccionado");
         if (cargo.Anulado)
-            throw new ReglaException("CARGO_ANULADO", "El cargo ya está anulado.");
+            throw new ReglaException("CARGO_ANULADO", "El cargo ya está anulado.").ConDetalle("CargoId", null, cargo is null ? "Cargo seleccionado" : "Cargo " + cargo.Concepto);
         await Anular(cargo, motivo);
         return true;
     });
