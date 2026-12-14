@@ -213,10 +213,10 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var entrega = await Obtener(id);
         VerAsignacion(entrega);
         if (entrega.Estado != EstadoEntrega.PREPARADA)
-            throw new ReglaException("ENTREGA_NO_PREPARADA", "Solo se despacha una entrega preparada.");
+            throw new ReglaException("ENTREGA_NO_PREPARADA", "Solo se despacha una entrega preparada.").ConDetalle("Id", null, "Entrega seleccionada");
         var pedido = await db.Pedidos.Include(x => x.Detalles).SingleAsync(x => x.Id == entrega.PedidoId);
         if (pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido ya no está vigente.");
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido ya no está vigente.").ConDetalle("PedidoId", null, "Pedido " + pedido.Codigo);
         var reservas = await ReservasCompletas(pedido);
         await finanzas.AutorizarDespacho(pedido.Id);
         foreach (var r in reservas)
@@ -231,7 +231,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         {
             var ruta = (await db.Rutas.FindAsync(rutaId))!;
             if (!await db.Transportes.AnyAsync(x => x.Id == ruta.TransporteId && x.Activo))
-                throw new ReglaException("TRANSPORTE_INACTIVO", "El transporte fue desactivado.");
+                throw new ReglaException("TRANSPORTE_INACTIVO", "El transporte fue desactivado.").ConDetalle("TransporteId", null, "Pedido " + pedido.Codigo);
             ruta.Estado = EstadoRuta.EN_REPARTO;
             ruta.SalidaReal ??= DateTime.UtcNow;
         }
