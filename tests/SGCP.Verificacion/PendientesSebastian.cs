@@ -56,6 +56,7 @@ public static class PendientesSebastian
             productoKg = await Producto("kg");
             await CamarasAltaEdicionEstado();
             await EntradaSinEspacioEInactiva();
+            await RechazoDeUnaCamara();
         }
         finally
         {
@@ -128,6 +129,32 @@ public static class PendientesSebastian
         var inactiva = await Call("POST", "entradas-inventario", new { pesajeId = otro, camaraId = apagada });
         Check(inactiva.Estado == 409 && Codigo(inactiva.Json) == "CAMARA_INACTIVA" && Mensaje(inactiva.Json).Contains("Cámara apagada " + sufijo),
             "Una cámara desactivada no recibe lotes: CAMARA_INACTIVA con su nombre");
+    }
+
+    private static async Task RechazoDeUnaCamara()
+    {
+        var camara1 = await Camara("Cámara fría 1", 1000);
+        var camara2 = await Camara("Cámara fría 2", 1000);
+        var lote1 = await Ingresar(camara1, 20m);
+        var lote2 = await Ingresar(camara2, 30m);
+        var ahora = DateTime.UtcNow;
+        var control = Id(await Ok("POST", "controles-frio", new
+        {
+            camaraId = camara1, temperatura = 9m, evaluacion = "RECHAZADO", fecha = ahora,
+            inicioFalla = ahora.AddHours(-2), observacion = "Puerta abierta toda la noche"
+        }));
+        string Estado(JsonNode lista, string lote) => lista["elementos"]!.AsArray().Single(x => x!["loteId"]!.ToString() == lote)!["estado"]!.ToString();
+        Check(Estado(await Ok("GET", $"existencias?camaraId={camara1}&tamanoPagina=100"), lote1) == "BLOQUEADO",
+            "Rechazar la cámara 1 bloquea su lote");
+        Check(Estado(await Ok("GET", $"existencias?camaraId={camara2}&tamanoPagina=100"), lote2) == "APTO",
+            "El lote de la cámara 2 sigue apto: se filtra por cámara, no por texto");
+        var lecturas = (await Ok("GET", "controles-frio?tamanoPagina=100"))["elementos"]!.AsArray();
+        var lectura = lecturas.Single(x => Id(x!) == control)!;
+        Check(lectura["fueraDeRango"]!.GetValue<bool>() && lectura["camaraId"]!.ToString() == camara1 && lectura["ubicacion"]!.ToString() == "Cámara fría 1 " + sufijo,
+            "La lectura de 9 °C queda marcada fuera del rango de 0 a 4 °C de su cámara");
+        var normal = Id(await Ok("POST", "controles-frio", new { camaraId = camara2, temperatura = 3m, evaluacion = "APTO", fecha = DateTime.UtcNow, observacion = "Lectura normal" }));
+        lecturas = (await Ok("GET", "controles-frio?tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(!lecturas.Single(x => Id(x!) == normal)!["fueraDeRango"]!.GetValue<bool>(), "Una lectura dentro del rango no se marca");
     }
 
     /// <summary>Producto propio de estas pruebas (con su clasificación), para no tocar el catálogo que usan los demás módulos.</summary>
