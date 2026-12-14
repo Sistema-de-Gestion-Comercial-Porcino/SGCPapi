@@ -32,7 +32,7 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     {
         var c = await db.ClasificacionesProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
                 "Clasificación no encontrada.",
-                404);
+                404).ConDetalle("Id", null, "Clasificación seleccionada");
         if (activo)
             Validar.NoEliminado(c, $"La clasificación «{c.Nombre}»", "id");
         if (!activo)
@@ -43,7 +43,7 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
                 throw new ReglaException("CLASIFICACION_EN_USO",
                 "Primero desactiva sus productos.",
                 409,
-                productos);
+                productos).ConDetalle("Activo", null, c.Codigo + " · " + c.Nombre + ". Productos activos: " + string.Join(", ", productos));
         }
         c.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "ClasificacionProducto", id);
