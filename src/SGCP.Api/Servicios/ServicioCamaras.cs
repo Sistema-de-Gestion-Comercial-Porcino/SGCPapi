@@ -36,6 +36,35 @@ public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         return camara.Id;
     });
 
+    public Task<bool> CambiarEstado(Guid id, bool activa) => unidad.Ejecutar(async () =>
+    {
+        var camara = await Buscar(id);
+        if (activa)
+            Validar.NoEliminado(camara, $"La cámara {camara.Nombre}", "id");
+        else
+            await ExigirVacia(camara, "desactivar");
+        camara.Activa = activa;
+        auditoria.Registrar("ESTADO_CAMARA", "Camara", id);
+        return true;
+    });
+
+    /// <summary>CAMARA_CON_STOCK si la cámara todavía guarda lotes con cantidad: dice los kg, las unidades y cuántos lotes.</summary>
+    private async Task ExigirVacia(Camara camara, string accion)
+    {
+        var filas = await (from e in db.Existencias
+                           join l in db.Lotes on e.LoteId equals l.Id
+                           where e.CamaraId == camara.Id && e.CantidadFisica > 0
+                           select new { e.CantidadFisica, l.Unidad }).ToListAsync();
+        if (filas.Count == 0)
+            return;
+        var kg = filas.Sum(x => EnKg(x.CantidadFisica, x.Unidad));
+        var unidades = filas.Where(x => x.Unidad == "unidad").Sum(x => x.CantidadFisica);
+        var detalle = Kg(kg) + " kg" + (unidades > 0 ? $" y {unidades:0} unidades" : "");
+        throw new ReglaException("CAMARA_CON_STOCK",
+            $"No se puede {accion} «{camara.Nombre}»: todavía guarda {detalle} en {filas.Count} lote(s). Mueve o consume ese stock primero.", 409,
+            new { campo = "id", valor = camara.Codigo, motivo = $"Con stock: {detalle}" });
+    }
+
     public async Task<Camara> Buscar(Guid id) => await db.Camaras.FindAsync(id)
         ?? throw new ReglaException("CAMARA_NO_ENCONTRADA", "La cámara no existe. Actualiza la lista y elige otra.", 404,
             new { campo = "camaraId", valor = id, motivo = "No existe" });
