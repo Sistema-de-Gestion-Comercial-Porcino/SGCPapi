@@ -130,7 +130,11 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
                 throw new ReglaException("PREVISION_PRODUCTO_INACTIVO",
                     $"El producto «{producto.Nombre}» está inactivo: actívalo en Productos o quítalo de la orden.", 409,
                     new { campo, valor = producto.Nombre, motivo = "Inactivo" });
-            if (producto.UnidadVenta != prevision.Unidad || producto.ClasificacionProducto.Familia != familia)
+            if (producto.UnidadVenta != prevision.Unidad)
+                throw new ReglaException("PREVISION_UNIDAD_INCOMPATIBLE",
+                    $"“{producto.Nombre}” se vende en {producto.UnidadVenta} y la previsión dice {prevision.Unidad}.", 400,
+                    new { campo = $"Previsiones[{i}].Unidad", valor = prevision.Unidad, motivo = $"Se espera {producto.UnidadVenta}" });
+            if (producto.ClasificacionProducto.Familia != familia)
                 throw new ReglaException("PREVISION_INVALIDA", "La previsión requiere producto activo, familia y unidad compatibles.");
             db.PrevisionesProducto.Add(new PrevisionProducto
             {
