@@ -16,7 +16,7 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
 {
     [HttpGet("transportes"), Authorize(Policy = "entregas.administrar")]
     public async Task<IActionResult> Transportes(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Transportes.AsNoTracking().OrderBy(x => x.Codigo).Paginar(pagina, tamanoPagina));
+        Ok(await db.Transportes.AsNoTracking().Vigentes().OrderBy(x => x.Codigo).Paginar(pagina, tamanoPagina));
     [HttpPost("transportes"), Authorize(Policy = "entregas.administrar")]
     public async Task<IActionResult> Transporte(TransportePeticion p) => StatusCode(201, new { Id = await servicio.Transporte(null, p) });
     [HttpPut("transportes/{id:guid}"), Authorize(Policy = "entregas.administrar")]
@@ -27,6 +27,11 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         await servicio.EstadoTransporte(id, p.Activo);
         return NoContent();
     }
+    /// <summary>Elimina un transporte: definitivo si nunca tuvo rutas; si no, a la papelera e inactivo. No mientras esté en reparto.</summary>
+    /// <param name="id">Transporte.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    [HttpDelete("transportes/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarTransporte(Guid id, string? motivo) => Ok(await servicio.EliminarTransporte(id, motivo));
     /// <summary>Quién puede responder por la entrega: a domicilio solo un repartidor (ENTREGA); en retiro en local, el vendedor
     /// (VENTAS) que atiende o, si está libre en el local, un repartidor. Sin modalidad devuelve ambos con su rol.</summary>
     [HttpGet("responsables-entrega"), Authorize(Policy = "entregas.atender")]
@@ -36,11 +41,16 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         .OrderBy(x => x.Nombre)
         .Select(x => new { x.Id, x.Nombre, Rol = x.Roles.Any(r => r.Nombre == "ENTREGA") ? "ENTREGA" : "VENTAS" }).ToListAsync());
     [HttpGet("rutas"), Authorize(Policy = "entregas.administrar")]
-    public async Task<IActionResult> Rutas(int pagina = 1, int tamanoPagina = 20) => Ok(await db.Rutas.AsNoTracking()
+    public async Task<IActionResult> Rutas(int pagina = 1, int tamanoPagina = 20) => Ok(await db.Rutas.AsNoTracking().Vigentes()
         .Where(x => actor.GestionGlobal || actor.Principal.IsInRole("ADMINISTRADOR") || x.ResponsableId == actor.Id)
         .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
     [HttpPost("rutas"), Authorize(Policy = "entregas.administrar")]
     public async Task<IActionResult> Ruta(RutaPeticion p) => StatusCode(201, new { Id = await servicio.CrearRuta(p) });
+    /// <summary>Elimina una ruta: definitiva si no tiene entregas; si no, a la papelera. No mientras esté en reparto.</summary>
+    /// <param name="id">Ruta.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    [HttpDelete("rutas/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> EliminarRuta(Guid id, string? motivo) => Ok(await servicio.EliminarRuta(id, motivo));
     // El repartidor finaliza su propia ruta (app); la gestión de rutas puede finalizar cualquiera.
     [HttpPost("rutas/{id:guid}/finalizar"), Authorize(Policy = "rutas.finalizar")]
     public async Task<IActionResult> Finalizar(Guid id)

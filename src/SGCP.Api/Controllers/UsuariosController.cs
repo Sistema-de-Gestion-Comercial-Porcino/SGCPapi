@@ -15,7 +15,7 @@ public class UsuariosController(ServicioUsuarios servicio) : ControllerBase
     [HttpGet]
     public async Task<IActionResult> Listar(string? busqueda, EstadoUsuario? estado, Guid? rol, int pagina = 1, int tamanoPagina = 20)
     {
-        var q = servicio.Consulta().AsNoTracking();
+        var q = servicio.Consulta().AsNoTracking().Vigentes();
         if (!string.IsNullOrWhiteSpace(busqueda))
             q = q.Where(x => x.Nombre.Contains(busqueda) || x.Login.Contains(busqueda));
         if (estado is not null)
@@ -44,6 +44,11 @@ public class UsuariosController(ServicioUsuarios servicio) : ControllerBase
             Authorize(Policy = "usuarios.administrar")]
     public async Task<IActionResult> Editar(Guid id,
             UsuarioPeticion p) => Ok(await servicio.Guardar(id, p));
+    /// <summary>Elimina una cuenta: definitiva si nunca inició sesión ni tiene operaciones; si no, a la papelera y deshabilitada.</summary>
+    /// <param name="id">Cuenta.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    [HttpDelete("{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> Eliminar(Guid id, string? motivo) => Ok(await servicio.Eliminar(id, motivo));
     [HttpPost("{id:guid}/estado"),
             Authorize(Policy = "usuarios.administrar")]
     public async Task<IActionResult> Estado(Guid id,

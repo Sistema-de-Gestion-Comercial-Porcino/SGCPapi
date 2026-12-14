@@ -1,16 +1,17 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 namespace SGCP.Api.Servicios;
 
-public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria)
+public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria, ServicioEliminacion eliminacion)
 {
     public async Task<PrecioProducto?> Vigente(Guid producto, DateTime? fecha = null)
     {
         var ahora = fecha ?? DateTime.UtcNow;
-        return await db.PreciosProducto.Where(x => x.ProductoId == producto
+        return await db.PreciosProducto.Vigentes().Where(x => x.ProductoId == producto
             && x.VigenteDesde <= ahora
             && (x.VigenteHasta == null || x.VigenteHasta > ahora))
             .OrderByDescending(x => x.VigenteDesde)
@@ -22,7 +23,7 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         if (!await db.Productos.AnyAsync(x => x.Id == producto && x.Activo))
             throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona un producto activo.");
         var inicio = Consultas.Utc(p.VigenteDesde);
-        var historial = await db.PreciosProducto.Where(x => x.ProductoId == producto).ToListAsync();
+        var historial = await db.PreciosProducto.Vigentes().Where(x => x.ProductoId == producto).ToListAsync();
         if (historial.Any(x => x.VigenteDesde >= inicio || x.VigenteHasta > inicio))
             throw new ReglaException("VIGENCIA_SUPERPUESTA", "La nueva vigencia debe comenzar después de las anteriores.");
         var anterior = historial.SingleOrDefault(x => x.VigenteHasta == null);
@@ -46,7 +47,7 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         var inicio = Consultas.Utc(p.VigenteDesde);
         if (x.VigenteHasta <= inicio)
             throw new ReglaException("FECHAS_INVALIDAS", "El inicio debe preceder al fin.", 400);
-        if (await db.PreciosProducto.AnyAsync(y => y.ProductoId == x.ProductoId
+        if (await db.PreciosProducto.Vigentes().AnyAsync(y => y.ProductoId == x.ProductoId
             && y.Id != id
             && (x.VigenteHasta == null || y.VigenteDesde < x.VigenteHasta)
             && (y.VigenteHasta == null || y.VigenteHasta > inicio)))
@@ -76,4 +77,29 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         if (p.PrecioVenta <= p.CostoReferencia && !p.ConfirmarMargenNoPositivo)
             throw new ReglaException("CONFIRMAR_MARGEN", "El precio no supera el costo. Confirma expresamente para guardar.");
     }
+    /// <summary>
+    /// Precio: una vigencia que todavía no empezó se borra (y la anterior vuelve a quedar abierta); una que ya rigió va a la
+    /// papelera, porque las cotizaciones y los márgenes de esas fechas la usaron. La vigencia actual no se elimina:
+    /// el producto se quedaría sin precio.
+    /// </summary>
+    public Task<EliminacionRespuesta> Eliminar(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var x = await db.PreciosProducto.Include(p => p.Producto).SingleOrDefaultAsync(p => p.Id == id)
+            ?? throw new ReglaException("NO_ENCONTRADO", "Vigencia no encontrada.", 404);
+        var ahora = DateTime.UtcNow;
+        if (x.EliminadoEn is null && x.VigenteDesde <= ahora && (x.VigenteHasta is null || x.VigenteHasta > ahora))
+            throw new ReglaException("PRECIO_VIGENTE_UNICO",
+                $"Es el precio vigente de «{x.Producto.Nombre}» (Bs {x.PrecioVenta:0.00} desde {x.VigenteDesde.AddHours(-4):dd/MM/yyyy HH:mm}). Abre una vigencia nueva o finalízala antes de eliminarla.",
+                409, new { campo = "id", valor = x.PrecioVenta.ToString("0.00"), motivo = "Vigencia actual" });
+        if (x.VigenteDesde > ahora && x.EliminadoEn is null)
+        {
+            // La vigencia anterior se cerró en el inicio de esta; al borrarla, la anterior vuelve a quedar abierta.
+            var anterior = await db.PreciosProducto.Vigentes()
+                .Where(p => p.ProductoId == x.ProductoId && p.Id != id && p.VigenteHasta == x.VigenteDesde).SingleOrDefaultAsync();
+            if (anterior is not null && x.VigenteHasta is null)
+                anterior.VigenteHasta = null;
+        }
+        return eliminacion.Eliminar(x, "PrecioProducto", id, motivo,
+            ServicioEliminacion.Vinculos((x.VigenteDesde <= ahora, "vigencia ya aplicada")));
+    });
 }

@@ -38,7 +38,7 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Acto
                 x.ClasificacionProducto.Nombre,
                 x.ClasificacionProducto.Familia
             },
-            PrecioVigente = x.Precios.Where(p => verPrecio && p.VigenteDesde <= ahora && (p.VigenteHasta == null || p.VigenteHasta > ahora))
+            PrecioVigente = x.Precios.Where(p => verPrecio && p.EliminadoEn == null && p.VigenteDesde <= ahora && (p.VigenteHasta == null || p.VigenteHasta > ahora))
                     .Select(p => new { p.PrecioVenta, CostoReferencia = costos ? (decimal?)p.CostoReferencia : null, p.VigenteDesde })
                     .FirstOrDefault()
         });
@@ -61,7 +61,7 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Acto
             int pagina = 1,
             int tamanoPagina = 20)
     {
-        var q = db.Productos.AsNoTracking();
+        var q = db.Productos.AsNoTracking().Vigentes();
         if (actor.Comprador)
             q = q.Where(x => x.Activo && x.ClasificacionProducto.Activo);
         if (activo is not null)
@@ -131,4 +131,12 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Acto
         await servicio.EstadoProducto(id, p.Activo);
         return NoContent();
     }
+    /// <summary>Elimina un producto: definitivo si nunca se usó; a la papelera (e inactivo) si tiene historial.</summary>
+    /// <param name="id">Identificador del producto.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    /// <response code="409">PRODUCTO_CON_EXISTENCIA o PRODUCTO_CON_PEDIDOS.</response>
+    [HttpDelete("{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    [ProducesResponseType(typeof(EliminacionRespuesta), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Eliminar(Guid id, string? motivo) => Ok(await servicio.EliminarProducto(id, motivo));
 }

@@ -2,13 +2,14 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
 using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
-public class ServicioUsuarios(SgcpContext db, ActorActual actor, UnidadTrabajo unidad, ServicioAuditoria auditoria)
+public class ServicioUsuarios(SgcpContext db, ActorActual actor, UnidadTrabajo unidad, ServicioAuditoria auditoria, ServicioEliminacion eliminacion)
 {
     public IQueryable<Usuario> Consulta() => db.Usuarios.Include(x => x.Roles);
     public bool PuedeGestionar(Usuario u) => actor.Principal.IsInRole("SUPERADMIN") ||
@@ -85,6 +86,8 @@ public class ServicioUsuarios(SgcpContext db, ActorActual actor, UnidadTrabajo u
         var u = await Consulta()
             .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Usuario no encontrado.", 404);
         VerificarGestion(u);
+        if (estado == EstadoUsuario.ACTIVO)
+            Validar.NoEliminado(u, $"La cuenta «{u.Login}»", "id");
         if (u.Estado == EstadoUsuario.ACTIVO && estado != EstadoUsuario.ACTIVO && u.Roles.Any(x => x.Nombre == "SUPERADMIN"))
             await ProtegerAdministrador(id);
         u.Estado = estado;
@@ -94,6 +97,43 @@ public class ServicioUsuarios(SgcpContext db, ActorActual actor, UnidadTrabajo u
             s.Revocada = true;
         auditoria.Registrar("ESTADO_" + estado, "Usuario", id);
         return true;
+    });
+    /// <summary>
+    /// Usuario: se borra si nunca inició sesión ni tiene nada a su cargo; con historial va a la papelera, queda deshabilitado
+    /// y se cierran sus sesiones. No se elimina la propia cuenta ni el último superadministrador activo.
+    /// </summary>
+    public Task<EliminacionRespuesta> Eliminar(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var u = await Consulta().Include(x => x.Sesiones).Include(x => x.Recuperaciones)
+            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Usuario no encontrado.", 404);
+        ServicioEliminacion.Motivo(motivo);
+        if (u.Id == actor.Id)
+            throw new ReglaException("USUARIO_PROPIO", "No puedes eliminar tu propia cuenta. Pide a otro superadministrador o propietario que lo haga.",
+                409, new { campo = "id", valor = u.Login, motivo = "Cuenta propia" });
+        VerificarGestion(u);
+        if (u.EliminadoEn is null && u.Estado == EstadoUsuario.ACTIVO && u.Roles.Any(x => x.Nombre == "SUPERADMIN"))
+            await ProtegerAdministrador(id);
+        var aCargo = await db.Rutas.AnyAsync(x => x.ResponsableId == id) || await db.Entregas.AnyAsync(x => x.ResponsableId == id)
+            || await db.Pagos.AnyAsync(x => x.ResponsableId == id) || await db.CondicionesPago.AnyAsync(x => x.ResponsableId == id)
+            || await db.ComprobantesFiscales.AnyAsync(x => x.ResponsableId == id) || await db.Incidencias.AnyAsync(x => x.ResponsableId == id)
+            || await db.OrdenesProduccion.AnyAsync(x => x.ResponsableId == id) || await db.InsumosProduccion.AnyAsync(x => x.ResponsableId == id)
+            || await db.ControlesSanitarios.AnyAsync(x => x.ResponsableId == id) || await db.ControlesFrio.AnyAsync(x => x.ResponsableId == id)
+            || await db.Pesajes.AnyAsync(x => x.ResponsableId == id) || await db.EntradasInventario.AnyAsync(x => x.ResponsableId == id)
+            || await db.Reservas.AnyAsync(x => x.ResponsableId == id) || await db.MovimientosStock.AnyAsync(x => x.ResponsableId == id);
+        var vinculos = ServicioEliminacion.Vinculos(
+            (u.UltimoAcceso is not null || u.Sesiones.Count > 0, "inicios de sesión"),
+            (await db.RegistrosAuditoria.AnyAsync(x => x.UsuarioId == id), "auditoría"),
+            (aCargo, "operaciones a su cargo"),
+            (u.ClienteId is not null, "cliente asociado"));
+        if (vinculos.Length > 0 && u.EliminadoEn is null)
+        {
+            u.Estado = EstadoUsuario.DESHABILITADO;
+            foreach (var sesion in u.Sesiones.Where(x => !x.Revocada))
+                sesion.Revocada = true;
+        }
+        if (vinculos.Length == 0)
+            u.Roles.Clear();
+        return eliminacion.Eliminar(u, "Usuario", id, motivo, vinculos, u.Recuperaciones);
     });
     private async Task ProtegerAdministrador(Guid id)
     {

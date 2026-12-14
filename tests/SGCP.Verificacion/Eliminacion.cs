@@ -36,12 +36,42 @@ public static class Eliminacion
     private static void Token(string token) => http.DefaultRequestHeaders.Authorization = new("Bearer", token);
     private static string Id(JsonNode j) => j["id"]!.ToString();
     private static async Task<string> Login(string login, string clave) => (await Ok("POST", "auth/login", new { login, clave }))["token"]!.ToString();
+    private static string admin = "";
+    private static async Task<(int Estado, JsonNode? Json)> Borrar(string ruta, string? motivo = "Prueba del verificador") =>
+        await Call("DELETE", ruta + (motivo is null ? "" : "?motivo=" + Uri.EscapeDataString(motivo)));
+    private static async Task<string> Modo(string ruta, string? motivo = "Prueba del verificador")
+    {
+        var r = await Borrar(ruta, motivo);
+        if (r.Estado != 200) throw new Exception($"ELIMINACIÓN DELETE {ruta}: {r.Estado} {r.Json}");
+        return r.Json!["modo"]!.ToString();
+    }
+    private static async Task<string> Rechazo(string ruta)
+    {
+        var r = await Borrar(ruta);
+        return r.Estado == 409 ? r.Json!["codigo"]!.ToString() : $"estado {r.Estado}";
+    }
+    private static async Task<bool> EnListado(string ruta, string id) =>
+        (await Ok("GET", ruta))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == id);
+    private static string repartidor = "";
+    private static async Task<string> Transporte(string codigo) => Id(await Ok("POST", "transportes",
+        new { codigo, modalidad = "PROPIO", transportista = "Prueba", contacto = "70000013", placa = codigo, descripcionVehiculo = "Furgón", conservacion = "Refrigerado" }));
+    private static async Task<string> Ruta(string transporte, string zona) => Id(await Ok("POST", "rutas",
+        new { transporteId = transporte, responsableId = repartidor, fecha = DateTime.UtcNow.AddDays(1), zona }));
+    private static async Task<string> Animal(string arete) => Id(await Ok("POST", "animales",
+        new { identificacion = arete, procedencia = "Granja de prueba", proveedor = "Proveedor elim", pesoIngreso = 95.5m }));
+    private static async Task<string> Control(string animal, string resultado, int minutosAtras) => Id(await Ok("POST", $"animales/{animal}/controles-sanitarios",
+        new { resultado, observacion = resultado == "APROBADO" ? "Sin observaciones" : "Lesiones en la piel", fecha = DateTime.UtcNow.AddMinutes(-minutosAtras) }));
+    private static async Task<string> Clasificacion(string codigo) =>
+        Id(await Ok("POST", "clasificaciones", new { codigo, nombre = "Elim " + codigo, familia = "CARNE_FRESCA", descripcion = "" }));
+    private static async Task<string> Producto(string codigo, string clasificacion, string unidad = "kg") =>
+        Id(await Ok("POST", "productos", new { codigo, nombre = "Elim " + codigo, presentacion = "Prueba", unidadVenta = unidad, descripcion = "", clasificacionProductoId = clasificacion }));
 
     public static async Task Ejecutar(HttpClient cliente)
     {
         http = cliente;
         numero = 0;
-        Token(await Login("admin", "Prueba-local-2026!"));
+        admin = await Login("admin", "Prueba-local-2026!");
+        Token(admin);
 
         var roles = (await Ok("GET", "roles")).AsArray();
         bool Puede(string rol) => roles.Single(x => x!["nombre"]!.ToString() == rol)!["permisos"]!.AsArray().Any(p => p!.ToString() == "registros.eliminar");
@@ -51,6 +81,192 @@ public static class Eliminacion
         Check((await Ok("GET", "auth/yo"))["permisos"]!.AsArray().Any(p => p!.ToString() == "registros.eliminar"),
             "La sesión del superadministrador lleva el permiso");
 
+        await Clasificaciones();
+        await Productos();
+        await Precios();
+        await Clientes();
+        await Usuarios();
+        await Transportes();
+        await Rutas();
+        await Animales();
+        await ControlesSanitarios();
         Console.WriteLine($"RESULTADO ELIMINACIÓN: {numero} comprobaciones correctas.");
+    }
+
+    private static async Task Clasificaciones()
+    {
+        var vacia = await Clasificacion("ELCLS1");
+        await Ok("POST", "auth/registro-comprador", new { nombre = "Comprador elim", login = "comprador.elim", correo = "comprador.elim@prueba.local", clave = "Comprador-Elim-2026!", telefono = "70000009" });
+        Token(await Login("comprador.elim", "Comprador-Elim-2026!"));
+        Check((await Borrar($"clasificaciones/{vacia}")).Estado == 403, "Sin registros.eliminar el DELETE responde 403");
+        Token(admin);
+        var sinMotivo = await Borrar($"clasificaciones/{vacia}", null);
+        Check(sinMotivo.Estado == 400 && sinMotivo.Json!["codigo"]!.ToString() == "MOTIVO_REQUERIDO", "Sin motivo responde 400 MOTIVO_REQUERIDO");
+        Check(await Modo($"clasificaciones/{vacia}") == "FISICO" && (await Call("GET", $"clasificaciones/{vacia}")).Estado == 404,
+            "Clasificación sin productos: borrado físico");
+        var conProducto = await Clasificacion("ELCLS2");
+        await Producto("ELPRD1", conProducto);
+        var r = await Borrar($"clasificaciones/{conProducto}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "CLASIFICACION_CON_PRODUCTOS" && r.Json["mensaje"]!.ToString().Contains("Elim ELPRD1"),
+            "Clasificación con productos vigentes: CLASIFICACION_CON_PRODUCTOS con sus nombres");
+        var auditoria = (await Ok("GET", "auditoria?accion=ELIMINAR_FISICO&modulo=ClasificacionProducto"))["elementos"]!.AsArray();
+        Check(auditoria.Any(x => x!["entidadId"]!.ToString() == vacia && x["operacion"]!.ToString().EndsWith("Prueba del verificador")),
+            "La auditoría guarda el modo y el motivo");
+    }
+
+    private static async Task Productos()
+    {
+        var clasificacion = await Clasificacion("ELCLS3");
+        var nuevo = await Producto("ELPRD2", clasificacion);
+        Check(await Modo($"productos/{nuevo}") == "FISICO" && (await Call("GET", $"productos/{nuevo}")).Estado == 404,
+            "Producto sin uso: borrado físico");
+        var conPrecio = await Producto("ELPRD3", clasificacion);
+        await Ok("POST", $"productos/{conPrecio}/precios", new { costoReferencia = 20, precioVenta = 30, vigenteDesde = DateTime.UtcNow.AddMinutes(-5) });
+        var r = await Borrar($"productos/{conPrecio}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "precios"),
+            "Producto con precios: a la papelera, con el vínculo «precios»");
+        Check(!await EnListado("productos?busqueda=ELPRD3", conPrecio) && (await Ok("GET", $"productos/{conPrecio}"))["activo"]!.GetValue<bool>() == false,
+            "El producto eliminado sale del listado, pero su ficha sigue disponible para el historial");
+        Check((await Call("POST", $"productos/{conPrecio}/estado", new { activo = true })).Json?["codigo"]?.ToString() == "REGISTRO_ELIMINADO",
+            "Un producto en la papelera no se puede reactivar");
+        Check(await Rechazo($"productos/{conPrecio}") == "REGISTRO_ELIMINADO", "Eliminar dos veces responde REGISTRO_ELIMINADO");
+        Check(await Modo($"clasificaciones/{clasificacion}") == "LOGICO",
+            "Clasificación cuyos productos están todos eliminados: a la papelera");
+        var enPedido = (await Ok("GET", "productos?busqueda=CU05PRD"))["elementos"]!.AsArray().Single()!;
+        var rp = await Borrar($"productos/{Id(enPedido)}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "PRODUCTO_CON_PEDIDOS" && rp.Json["mensaje"]!.ToString().Contains("CU05PRD"),
+            "Producto en un pedido abierto: PRODUCTO_CON_PEDIDOS con su nombre y el pedido");
+    }
+
+    private static async Task Precios()
+    {
+        var producto = await Producto("ELPRD4", await Clasificacion("ELCLS4"));
+        async Task<string> Abrir(double horas) => Id(await Ok("POST", $"productos/{producto}/precios",
+            new { costoReferencia = 20, precioVenta = 30, vigenteDesde = DateTime.UtcNow.AddHours(horas) }));
+        var pasado = await Abrir(-2);
+        var actual = await Abrir(-1);
+        var futuro = await Abrir(24);
+        Check(await Modo($"precios/{futuro}") == "FISICO", "Precio que todavía no empezó: borrado físico");
+        var lista = (await Ok("GET", $"productos/{producto}/precios")).AsArray();
+        Check(lista.Single(x => x!["id"]!.ToString() == actual)!["vigenteHasta"] is null, "Al borrar la vigencia futura, la actual vuelve a quedar abierta");
+        var r = await Borrar($"precios/{actual}");
+        Check(r.Estado == 409 && r.Json!["codigo"]!.ToString() == "PRECIO_VIGENTE_UNICO" && r.Json["mensaje"]!.ToString().Contains("Elim ELPRD4"),
+            "El precio vigente no se elimina: PRECIO_VIGENTE_UNICO con el producto");
+        Check(await Modo($"precios/{pasado}") == "LOGICO", "Precio que ya rigió: a la papelera");
+        lista = (await Ok("GET", $"productos/{producto}/precios")).AsArray();
+        Check(lista.Count == 1 && lista[0]!["id"]!.ToString() == actual, "El historial de precios ya no muestra los eliminados");
+    }
+
+    private static async Task Clientes()
+    {
+        object Ficha(string nombre) => new { nombre, tipo = "Restaurante", telefono = "70000010", direccion = "", identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" };
+        var nuevo = Id(await Ok("POST", "clientes", Ficha("Cliente elim nuevo")));
+        Check(await Modo($"clientes/{nuevo}") == "FISICO", "Cliente sin historial: borrado físico");
+        await Ok("POST", "auth/registro-comprador", new { nombre = "Comprador papelera", login = "comprador.papelera", correo = "comprador.papelera@prueba.local", clave = "Comprador-Elim-2026!", telefono = "70000011" });
+        var sesion = await Ok("POST", "auth/login", new { login = "comprador.papelera", clave = "Comprador-Elim-2026!" });
+        var conCuenta = sesion["usuario"]!["clienteId"]!.ToString();
+        var r = await Borrar($"clientes/{conCuenta}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "cuenta de comprador"),
+            "Cliente con cuenta de comprador: a la papelera");
+        Check(!await EnListado("clientes?busqueda=Comprador%20papelera", conCuenta), "El cliente eliminado sale del listado");
+        Check((await Call("POST", "auth/login", new { login = "comprador.papelera", clave = "Comprador-Elim-2026!" })).Estado is 401 or 403,
+            "Su cuenta de comprador queda deshabilitada");
+        Token(sesion["token"]!.ToString());
+        Check((await Call("GET", "auth/yo")).Estado == 401, "Y la sesión abierta se cierra");
+        Token(admin);
+        var conPedido = (await Ok("POST", "auth/login", new { login = "comprador.cu05", clave = "Comprador-CU08-2026!" }))["usuario"]!["clienteId"]!.ToString();
+        Token(admin);
+        var rp = await Borrar($"clientes/{conPedido}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() is "CLIENTE_CON_PEDIDOS" or "CLIENTE_CON_SALDO",
+            "Cliente con pedidos abiertos: se rechaza y dice qué resolver");
+    }
+
+    private static async Task Usuarios()
+    {
+        var almacen = Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "ALMACEN")!);
+        async Task<string> Cuenta(string login) => Id(await Ok("POST", "usuarios",
+            new { nombre = "Cuenta " + login, login, correo = login + "@prueba.local", telefono = "70000012", clave = "Almacen-Elim-2026!", roles = new[] { almacen } }));
+        var nueva = await Cuenta("almacen.elim1");
+        Check(await Modo($"usuarios/{nueva}") == "FISICO", "Cuenta que nunca inició sesión: borrado físico");
+        var usada = await Cuenta("almacen.elim2");
+        var token = await Login("almacen.elim2", "Almacen-Elim-2026!");
+        var r = await Borrar($"usuarios/{usada}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "inicios de sesión"),
+            "Cuenta que ya inició sesión: a la papelera");
+        Check(!await EnListado("usuarios?busqueda=almacen.elim2", usada), "La cuenta eliminada sale del listado");
+        Check((await Call("POST", "auth/login", new { login = "almacen.elim2", clave = "Almacen-Elim-2026!" })).Estado is 401 or 403,
+            "La cuenta eliminada ya no puede entrar");
+        Token(token);
+        Check((await Call("GET", "auth/yo")).Estado == 401, "Y su sesión abierta se cierra");
+        Token(admin);
+        var yo = Id(await Ok("GET", "auth/yo"));
+        Check(await Rechazo($"usuarios/{yo}") == "USUARIO_PROPIO", "Nadie elimina su propia cuenta: USUARIO_PROPIO");
+    }
+
+    private static async Task Transportes()
+    {
+        var entrega = Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "ENTREGA")!);
+        repartidor = Id(await Ok("POST", "usuarios", new { nombre = "Repartidor elim", login = "reparto.elim", correo = "reparto.elim@prueba.local", telefono = "70000014", clave = "Reparto-Elim-2026!", roles = new[] { entrega } }));
+        var libre = await Transporte("ELTRA1");
+        Check(await Modo($"transportes/{libre}") == "FISICO", "Transporte sin rutas: borrado físico");
+        var usado = await Transporte("ELTRA2");
+        await Ruta(usado, "Zona elim 1");
+        var r = await Borrar($"transportes/{usado}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "rutas"),
+            "Transporte con rutas: a la papelera");
+        Check(!(await Ok("GET", "transportes?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == usado),
+            "El transporte eliminado sale del listado");
+        Check((await Call("POST", "rutas", new { transporteId = usado, responsableId = repartidor, fecha = DateTime.UtcNow.AddDays(1), zona = "Otra" })).Json?["codigo"]?.ToString() == "TRANSPORTE_INACTIVO",
+            "Una ruta nueva no puede usar un transporte eliminado");
+    }
+
+    private static async Task Rutas()
+    {
+        var ruta = await Ruta(await Transporte("ELTRA3"), "Zona elim 2");
+        Check((await Ok("GET", "rutas?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == ruta), "La ruta nueva aparece en el listado");
+        Check(await Modo($"rutas/{ruta}") == "FISICO", "Ruta sin entregas: borrado físico");
+        Check(!(await Ok("GET", "rutas?tamanoPagina=100"))["elementos"]!.AsArray().Any(x => x!["id"]!.ToString() == ruta), "Y sale del listado");
+        Check((await Borrar($"rutas/{Guid.NewGuid()}")).Estado == 404, "Eliminar una ruta que no existe responde 404");
+    }
+
+    private static async Task Animales()
+    {
+        var nuevo = await Animal("ELANI-1");
+        Check(await Modo($"animales/{nuevo}") == "FISICO", "Animal sin controles: borrado físico");
+        var controlado = await Animal("ELANI-2");
+        await Control(controlado, "APROBADO", 30);
+        var r = await Borrar($"animales/{controlado}");
+        Check(r.Estado == 200 && r.Json!["modo"]!.ToString() == "LOGICO" && r.Json["vinculos"]!.AsArray().Any(v => v!.ToString() == "controles sanitarios"),
+            "Animal con controles sanitarios: a la papelera");
+        Check(!(await Ok("GET", "animales?busqueda=ELANI-2"))["elementos"]!.AsArray().Any(), "El animal eliminado sale del listado");
+        Check((await Call("POST", "ordenes-produccion", new { tipo = "FAENEO", animalId = controlado, inicioPrevisto = DateTime.UtcNow.AddHours(1), finPrevisto = DateTime.UtcNow.AddHours(3) })).Json?["codigo"]?.ToString() == "ANIMAL_RECHAZADO",
+            "Una orden nueva no puede usar un animal eliminado");
+        var enOrden = await Animal("ELANI-3");
+        await Control(enOrden, "APROBADO", 30);
+        await Ok("POST", "ordenes-produccion", new { tipo = "FAENEO", animalId = enOrden, inicioPrevisto = DateTime.UtcNow.AddHours(1), finPrevisto = DateTime.UtcNow.AddHours(3) });
+        var rp = await Borrar($"animales/{enOrden}");
+        Check(rp.Estado == 409 && rp.Json!["codigo"]!.ToString() == "ANIMAL_EN_PRODUCCION" && rp.Json["mensaje"]!.ToString().Contains("ELANI-3"),
+            "Animal con una orden planificada: ANIMAL_EN_PRODUCCION con su arete");
+    }
+
+    private static async Task ControlesSanitarios()
+    {
+        var animal = await Animal("ELANI-4");
+        var primero = await Control(animal, "APROBADO", 60);
+        var ultimo = await Control(animal, "RECHAZADO", 30);
+        async Task<string> Estado() => (await Ok("GET", "animales?busqueda=ELANI-4"))["elementos"]!.AsArray().Single()!["estado"]!.ToString();
+        Check(await Rechazo($"animales/{animal}/controles-sanitarios/{primero}") == "CONTROL_SANITARIO_CON_HISTORIAL",
+            "Un control que no es el último se conserva: CONTROL_SANITARIO_CON_HISTORIAL");
+        Check(await Rechazo($"animales/{animal}/controles-sanitarios/{ultimo}") == "CONTROL_SANITARIO_CON_HISTORIAL",
+            "Un rechazo que abrió una incidencia se conserva");
+        var otro = await Animal("ELANI-5");
+        var aprobado = await Control(otro, "APROBADO", 60);
+        var segundo = await Control(otro, "APROBADO", 30);
+        Check(await Modo($"animales/{otro}/controles-sanitarios/{segundo}") == "FISICO", "El último control de un animal sin órdenes: borrado físico");
+        Check((await Ok("GET", $"animales/{otro}/controles-sanitarios")).AsArray().Count == 1, "El control borrado ya no aparece en el historial del animal");
+        await Modo($"animales/{otro}/controles-sanitarios/{aprobado}");
+        Check((await Ok("GET", "animales?busqueda=ELANI-5"))["elementos"]!.AsArray().Single()!["estado"]!.ToString() == "PENDIENTE",
+            "Sin controles, el animal vuelve a PENDIENTE");
+        Check(await Estado() == "BLOQUEADO", "El animal con el rechazo conservado sigue bloqueado");
     }
 }

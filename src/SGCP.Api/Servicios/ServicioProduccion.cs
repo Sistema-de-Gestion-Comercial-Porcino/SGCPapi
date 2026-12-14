@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
+using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
@@ -10,7 +11,8 @@ using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
 public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
-    ServicioAuditoria auditoria, ServicioInventario inventario, SelectorFabrica fabricas, GeneradorCodigo codigos)
+    ServicioAuditoria auditoria, ServicioInventario inventario, SelectorFabrica fabricas, GeneradorCodigo codigos,
+    ServicioEliminacion eliminacion)
 {
     public Task<Guid> Animal(Guid? id, AnimalPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -35,6 +37,8 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         if (!activo && await db.OrdenesProduccion.AnyAsync(x => x.AnimalId == id &&
             (x.Estado == EstadoOrdenProduccion.PLANIFICADA || x.Estado == EstadoOrdenProduccion.EN_PROCESO)))
             throw new ReglaException("ANIMAL_EN_PRODUCCION", "Anula o concluye primero la orden pendiente.");
+        if (activo)
+            Validar.NoEliminado(animal, $"El animal {animal.Identificacion}", "id");
         animal.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "Animal", id);
         return true;
@@ -224,4 +228,54 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
 
     private async Task<OrdenProduccion> Orden(Guid id) => await db.OrdenesProduccion.FindAsync(id)
         ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404);
+
+    /// <summary>
+    /// Animal: se borra si no tiene controles sanitarios, incidencias ni órdenes; con historial va a la papelera e inactivo.
+    /// No se elimina mientras tenga una orden PLANIFICADA o EN_PROCESO.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarAnimal(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+        var pendiente = await db.OrdenesProduccion.Where(x => x.AnimalId == id &&
+            (x.Estado == EstadoOrdenProduccion.PLANIFICADA || x.Estado == EstadoOrdenProduccion.EN_PROCESO)).Select(x => x.Codigo).FirstOrDefaultAsync();
+        if (pendiente is not null)
+            throw new ReglaException("ANIMAL_EN_PRODUCCION",
+                $"El animal {animal.Identificacion} está en la orden {pendiente}, que sigue pendiente. Anúlala o confírmala antes de eliminarlo.",
+                409, new { campo = "id", valor = animal.Identificacion, motivo = "Orden pendiente" });
+        var vinculos = ServicioEliminacion.Vinculos(
+            (await db.ControlesSanitarios.AnyAsync(x => x.AnimalId == id), "controles sanitarios"),
+            (await db.Incidencias.AnyAsync(x => x.AnimalId == id), "incidencias"),
+            (await db.OrdenesProduccion.AnyAsync(x => x.AnimalId == id), "órdenes de producción"));
+        animal.Activo = false;
+        return eliminacion.Eliminar(animal, "Animal", id, motivo, vinculos);
+    });
+
+    /// <summary>
+    /// Control sanitario: solo se borra el último control de un animal que no tiene órdenes ni fue faenado, y el animal vuelve
+    /// al estado que le dio el control anterior (o a PENDIENTE si era el único). Un rechazo que abrió una incidencia, un
+    /// control que no es el último o el de un animal con orden se conservan: CONTROL_SANITARIO_CON_HISTORIAL.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarControlSanitario(Guid animalId, Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var animal = await db.Animales.FindAsync(animalId) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+        var control = await db.ControlesSanitarios.SingleOrDefaultAsync(x => x.Id == id && x.AnimalId == animalId)
+            ?? throw new ReglaException("NO_ENCONTRADO", "Control sanitario no encontrado.", 404);
+        ServicioEliminacion.Motivo(motivo);
+        var controles = await db.ControlesSanitarios.Where(x => x.AnimalId == animalId && x.Id != id).OrderByDescending(x => x.Fecha).ToListAsync();
+        string? razon = null;
+        if (controles.Any(x => x.Fecha > control.Fecha))
+            razon = "no es el último control del animal";
+        else if (animal.Estado == EstadoAnimal.FAENADO || await db.OrdenesProduccion.AnyAsync(x => x.AnimalId == animalId))
+            razon = "el animal ya tiene una orden de producción";
+        else if (control.Resultado == ResultadoSanitario.RECHAZADO && await db.Incidencias.AnyAsync(x => x.AnimalId == animalId && x.Fecha >= control.Fecha))
+            razon = "el rechazo abrió una incidencia";
+        if (razon is not null)
+            throw new ReglaException("CONTROL_SANITARIO_CON_HISTORIAL",
+                $"El control del {control.Fecha.AddHours(-4):dd/MM/yyyy HH:mm} del animal {animal.Identificacion} se conserva porque {razon}. Registra un control nuevo si cambió su estado.",
+                409, new { campo = "id", valor = animal.Identificacion, motivo = razon });
+        var anterior = controles.FirstOrDefault();
+        animal.Estado = anterior is null ? EstadoAnimal.PENDIENTE
+            : anterior.Resultado == ResultadoSanitario.APROBADO ? EstadoAnimal.APTO : EstadoAnimal.BLOQUEADO;
+        return eliminacion.Eliminar(control, "ControlSanitario", id, motivo, []);
+    });
 }

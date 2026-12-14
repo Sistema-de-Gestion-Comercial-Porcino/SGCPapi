@@ -13,7 +13,7 @@ namespace SGCP.Api.Controllers;
 public class PreciosController(SgcpContext db, ServicioPrecios servicio) : ControllerBase
 {
     [HttpGet("api/v1/productos/{id:guid}/precios")]
-    public async Task<IActionResult> Listar(Guid id) => Ok(await db.PreciosProducto.Where(x => x.ProductoId == id).OrderByDescending(x => x.VigenteDesde).Select(x => new
+    public async Task<IActionResult> Listar(Guid id) => Ok(await db.PreciosProducto.Vigentes().Where(x => x.ProductoId == id).OrderByDescending(x => x.VigenteDesde).Select(x => new
     {
         x.Id,
         x.ProductoId,
@@ -37,4 +37,9 @@ public class PreciosController(SgcpContext db, ServicioPrecios servicio) : Contr
     public async Task<IActionResult> Finalizar(Guid id,
             FinalizarPrecioPeticion p)
     { await servicio.Finalizar(id, p.VigenteHasta); return NoContent(); }
+    /// <summary>Elimina una vigencia de precio: definitiva si todavía no empezó; a la papelera si ya rigió. La vigencia actual no se elimina.</summary>
+    /// <param name="id">Vigencia de precio.</param>
+    /// <param name="motivo">Motivo de la eliminación (obligatorio, hasta 1000 caracteres).</param>
+    [HttpDelete("api/v1/precios/{id:guid}"), Authorize(Policy = "registros.eliminar")]
+    public async Task<IActionResult> Eliminar(Guid id, string? motivo) => Ok(await servicio.Eliminar(id, motivo));
 }

@@ -70,24 +70,25 @@ public static class ClientesRest
         Check((await Call("PUT", "clientes/" + Guid.NewGuid(), NuevoCliente("Nadie", "NITREST9"))).Estado == HttpStatusCode.NotFound, "PUT de un id inexistente responde 404");
 
         // DELETE con regla de dominio
-        var borrado = await Call("DELETE", "clientes/" + id);
-        Check(borrado.Estado == HttpStatusCode.NoContent, "DELETE de un cliente sin historial responde 204");
+        Check((await Call("DELETE", "clientes/" + id)).Estado == HttpStatusCode.BadRequest, "DELETE sin motivo responde 400");
+        var borrado = await Call("DELETE", "clientes/" + id + "?motivo=Alta%20de%20prueba");
+        Check(borrado.Estado == HttpStatusCode.OK && borrado.Json!["modo"]?.ToString() == "FISICO", "DELETE de un cliente sin historial lo borra (modo FISICO)");
         var tras = await Call("GET", "clientes/" + id);
         Check(tras.Estado == HttpStatusCode.NotFound && Codigo(tras) == "NO_ENCONTRADO", "Después del DELETE, GET clientes/{id} responde 404");
         var auditoria = await Call("GET", "auditoria?tamanoPagina=100");
-        Check(auditoria.Json!["elementos"]!.AsArray().Any(x => x!["operacion"]?.ToString() == "ELIMINAR_CLIENTE" && x["entidadId"]?.ToString() == id),
-            "El borrado queda en la auditoría como ELIMINAR_CLIENTE");
+        Check(auditoria.Json!["elementos"]!.AsArray().Any(x => x!["operacion"]?.ToString() == "ELIMINAR_FISICO: Alta de prueba" && x["entidadId"]?.ToString() == id),
+            "El borrado queda en la auditoría como ELIMINAR_FISICO con el motivo");
         var inexistente = Guid.NewGuid();
-        Check((await Call("DELETE", "clientes/" + inexistente)).Estado == HttpStatusCode.NotFound, "DELETE de un id inexistente responde 404");
+        Check((await Call("DELETE", "clientes/" + inexistente + "?motivo=x")).Estado == HttpStatusCode.NotFound, "DELETE de un id inexistente responde 404");
         Check((await Call("GET", "clientes/" + inexistente)).Estado == HttpStatusCode.NotFound, "GET de un id inexistente responde 404");
 
         var comprador = await Login("comprador.s234", "Comprador-2026!");
         Token(comprador);
         var clienteComprador = (await Call("GET", "auth/yo")).Json!["clienteId"]!.ToString();
         Token(admin);
-        var conPedido = await Call("DELETE", "clientes/" + clienteComprador);
-        Check(conPedido.Estado == HttpStatusCode.Conflict && Codigo(conPedido) == "CLIENTE_CON_HISTORIAL"
-            && conPedido.Json!["mensaje"]!.ToString().Contains("Desactív"), "DELETE de un cliente con pedidos responde 409 CLIENTE_CON_HISTORIAL y sugiere desactivarlo");
+        var conPedido = await Call("DELETE", "clientes/" + clienteComprador + "?motivo=Prueba");
+        Check(conPedido.Estado == HttpStatusCode.Conflict && Codigo(conPedido) is "CLIENTE_CON_PEDIDOS" or "CLIENTE_CON_SALDO",
+            "DELETE de un cliente con pedidos abiertos o saldo responde 409 y dice qué resolver");
         Check((await Call("GET", "clientes/" + clienteComprador)).Estado == HttpStatusCode.OK, "El cliente con historial sigue existiendo");
 
         // Recurso relacionado: pedidos del cliente
