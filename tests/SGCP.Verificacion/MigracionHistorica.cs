@@ -55,10 +55,10 @@ public static class MigracionHistorica
                 }]
             };
             // Se inserta con el contrato del esquema histórico: TipoDocumento todavía no existe.
-            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Clientes (Id,Nombre,Tipo,Telefono,Direccion,IdentificacionFiscal,CondicionHabitual,Activo,FechaAlta,Observaciones) VALUES ({cliente.Id},{cliente.Nombre},{cliente.Tipo},{cliente.Telefono},{cliente.Direccion},{cliente.IdentificacionFiscal},{cliente.CondicionHabitual.ToString()},{cliente.Activo},{cliente.FechaAlta},{cliente.Observaciones})");
-            db.AddRange(clasificacion, producto, cotizacion, pedido);
-            await db.SaveChangesAsync();
-            db.ChangeTracker.Clear();
+            await using var historico = new ContextoSprint1(new DbContextOptionsBuilder<SgcpContext>().UseMySQL(cadena).Options);
+            await historico.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Clientes (Id,Nombre,Tipo,Telefono,Direccion,IdentificacionFiscal,CondicionHabitual,Activo,FechaAlta,Observaciones) VALUES ({cliente.Id},{cliente.Nombre},{cliente.Tipo},{cliente.Telefono},{cliente.Direccion},{cliente.IdentificacionFiscal},{cliente.CondicionHabitual.ToString()},{cliente.Activo},{cliente.FechaAlta},{cliente.Observaciones})");
+            historico.AddRange(clasificacion, producto, cotizacion, pedido);
+            await historico.SaveChangesAsync();
             await db.Database.MigrateAsync();
             await db.Database.MigrateAsync();
             var cargo = await db.Cargos.SingleAsync(x => x.PedidoId == pedido.Id);
@@ -71,5 +71,21 @@ public static class MigracionHistorica
         {
             await db.Database.EnsureDeletedAsync();
         }
+    }
+}
+
+/// <summary>
+/// El modelo actual sin las columnas que llegaron después del Sprint 1 (las de la eliminación lógica, v5.3.0), para
+/// insertar datos en una base que todavía tiene el esquema del Sprint 1. Solo sirve para escribir: las migraciones se
+/// aplican con <see cref="SgcpContext"/>.
+/// </summary>
+internal sealed class ContextoSprint1(DbContextOptions<SgcpContext> opciones) : SgcpContext(opciones)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        foreach (var entidad in modelBuilder.Model.GetEntityTypes().Where(e => typeof(SGCP.Api.Dominio.IEliminable).IsAssignableFrom(e.ClrType)).ToList())
+            foreach (var columna in new[] { "EliminadoEn", "EliminadoPorId", "MotivoEliminacion" })
+                modelBuilder.Entity(entidad.ClrType).Ignore(columna);
     }
 }
