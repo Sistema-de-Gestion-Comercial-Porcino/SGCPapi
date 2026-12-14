@@ -155,17 +155,17 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         Validar.Cantidad(p.Cantidad);
         var detalle = await db.DetallesPedido.Include(x => x.Pedido).SingleOrDefaultAsync(x => x.Id == p.DetallePedidoId)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Detalle no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Detalle no encontrado.", 404).ConDetalle("Id", null, "Detalle seleccionado");
         if (detalle.Pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.");
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.").ConDetalle("PedidoId", null, "Lote seleccionado");
         var existencia = await db.Existencias.FindAsync(p.ExistenciaId)
-            ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "No hay existencia física para reservar.");
+            ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "No hay existencia física para reservar.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
         var reservadas = await db.Reservas.Where(x => x.DetallePedidoId == detalle.Id && x.Estado != EstadoReserva.LIBERADA)
             .Select(x => x.Cantidad).ToListAsync();
         if (existencia.ProductoId != detalle.ProductoId || reservadas.Sum() + p.Cantidad > detalle.CantidadConfirmada)
-            throw new ReglaException("RESERVA_INVALIDA", "El producto o la cantidad no corresponden al pedido.");
+            throw new ReglaException("RESERVA_INVALIDA", "El producto o la cantidad no corresponden al pedido.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
         if (await Disponible(existencia) < p.Cantidad)
-            throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Solo se reserva stock físico apto, descontando las reservas.");
+            throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Solo se reserva stock físico apto, descontando las reservas.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
         var reserva = new Reserva
         {
             DetallePedidoId = detalle.Id,
