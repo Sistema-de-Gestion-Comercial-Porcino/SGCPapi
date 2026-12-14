@@ -108,9 +108,10 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         {
             LoteId = lote.Id,
             ProductoId = lote.ProductoId,
-            PesoBruto = bruto,
-            Tara = tara,
-            Neto = bruto - tara,
+            // Por unidad: bruto = neto = cantidad y tara cero. La entrada física suma ese neto sin cambios.
+            PesoBruto = porUnidad ? p.Cantidad!.Value : bruto,
+            Tara = porUnidad ? 0 : tara,
+            Neto = porUnidad ? p.Cantidad!.Value : bruto - tara,
             Unidad = p.Unidad,
             Fecha = DateTime.UtcNow,
             ResponsableId = actor.Id,
