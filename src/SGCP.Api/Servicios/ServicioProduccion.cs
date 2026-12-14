@@ -216,10 +216,10 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         Validar.Motivo(motivo);
         var orden = await Orden(id);
         if (orden.Estado == EstadoOrdenProduccion.CONFIRMADA || orden.Estado == EstadoOrdenProduccion.ANULADA)
-            throw new ReglaException("TRANSICION_INVALIDA", "No se anulan órdenes confirmadas o ya anuladas.");
+            throw new ReglaException("TRANSICION_INVALIDA", "No se anulan órdenes confirmadas o ya anuladas.").ConDetalle("Id", null, "Orden " + orden.Codigo);
         // El consumo mezcla los insumos en el producto fabricado: no se separan ni se devuelven a su existencia.
         if (await db.InsumosProduccion.AnyAsync(x => x.OrdenProduccionId == id))
-            throw new ReglaException("ORDEN_CON_CONSUMOS", "La orden ya consumió insumos: el consumo es irreversible y la orden no se anula. Confirma el resultado con lo realmente obtenido y pésalo en almacén.");
+            throw new ReglaException("ORDEN_CON_CONSUMOS", "La orden ya consumió insumos: el consumo es irreversible y la orden no se anula. Confirma el resultado con lo realmente obtenido y pésalo en almacén.").ConDetalle("Motivo", null, "Orden " + orden.Codigo);
         orden.Estado = EstadoOrdenProduccion.ANULADA;
         orden.Observacion = motivo.Trim();
         auditoria.Registrar("ANULAR", "OrdenProduccion", id);
@@ -227,7 +227,7 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     });
 
     private async Task<OrdenProduccion> Orden(Guid id) => await db.OrdenesProduccion.FindAsync(id)
-        ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404);
+        ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404).ConDetalle("Id", null, "Orden seleccionada");
 
     /// <summary>
     /// Orden de producción: una PLANIFICADA o ANULADA sin consumos ni resultados se borra junto con sus previsiones. Una
