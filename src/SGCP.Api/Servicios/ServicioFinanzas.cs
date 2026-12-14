@@ -299,15 +299,46 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         return true;
     });
 
-    public Task<bool> ResolverSena(Guid id, string motivo) => unidad.Ejecutar(async () =>
+    public Task<bool> ResolverSena(Guid id, string motivo) => ResolverSena(id, new ResolucionSenaPeticion(motivo));
+
+    public Task<bool> ResolverSena(Guid id, ResolucionSenaPeticion p) => unidad.Ejecutar(async () =>
     {
-        Validar.Motivo(motivo);
-        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404);
+        Validar.Motivo(p.Motivo);
+        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404).ConDetalle("Id", null, "Seña seleccionada");
         if (sena.ResueltaEn is not null)
-            throw new ReglaException("SENA_YA_RESUELTA", "La seña ya tiene un acuerdo de resolución.");
+            throw new ReglaException("SENA_YA_RESUELTA", "La seña ya tiene un acuerdo de resolución.").ConDetalle("Motivo", null, "Operación de cobranza seleccionada");
+        var pago = (await db.Pagos.FindAsync(sena.PagoId))!;
+        if (pago.Anulado)
+            throw new ReglaException("PAGO_ANULADO", "El pago está anulado.").ConDetalle("Motivo", null, "Pago " + pago.ReferenciaUnica);
+        var devolucion = p.ImporteDevuelto is not null || p.FechaDevolucion is not null
+            || !string.IsNullOrWhiteSpace(p.MedioDevolucion) || !string.IsNullOrWhiteSpace(p.ReferenciaDevolucion);
+        if (devolucion)
+        {
+            if (await db.AplicacionesPago.AnyAsync(x => x.SenaId == id))
+                throw ReglaException.EnCampo("SENA_APLICADA", "Esta seña ya se aplicó a un cargo. No se puede registrar su devolución sin resolver antes esa aplicación.", "ImporteDevuelto", estado: 409);
+            if (p.ImporteDevuelto is not { } importe)
+                throw ReglaException.EnCampo("IMPORTE_REQUERIDO", "Indica el importe que realmente se devolvió.", "ImporteDevuelto");
+            Validar.Dinero(importe, "ImporteDevuelto");
+            if (importe > pago.Importe)
+                throw ReglaException.EnCampo("DEVOLUCION_MAYOR_A_SENA", "La devolución no puede superar el importe recibido de la seña.", "ImporteDevuelto", importe);
+            if (p.FechaDevolucion is not { } fecha)
+                throw ReglaException.EnCampo("FECHA_REQUERIDA", "Indica cuándo se realizó la devolución.", "FechaDevolucion");
+            Validar.FechaReal(fecha, "FechaDevolucion");
+            if (fecha < pago.Fecha)
+                throw ReglaException.EnCampo("FECHA_INVALIDA", "La devolución no puede ser anterior a la recepción de la seña.", "FechaDevolucion", fecha);
+            if (string.IsNullOrWhiteSpace(p.MedioDevolucion) || p.MedioDevolucion.Length > 80)
+                throw ReglaException.EnCampo("MEDIO_REQUERIDO", "Indica el medio de la devolución (hasta 80 caracteres).", "MedioDevolucion");
+            if (string.IsNullOrWhiteSpace(p.ReferenciaDevolucion) || p.ReferenciaDevolucion.Length > 80)
+                throw ReglaException.EnCampo("REFERENCIA_REQUERIDA", "Indica el recibo o comprobante de la devolución (hasta 80 caracteres).", "ReferenciaDevolucion");
+            sena.ImporteDevuelto = importe;
+            sena.FechaDevolucion = fecha;
+            sena.MedioDevolucion = p.MedioDevolucion.Trim();
+            sena.ReferenciaDevolucion = p.ReferenciaDevolucion.Trim();
+            sena.ResponsableDevolucionId = actor.Id;
+        }
         sena.ResueltaEn = DateTime.UtcNow;
-        sena.AcuerdoResolucion = motivo.Trim();
-        auditoria.Registrar("ACUERDO_SENA_SIN_DEVOLUCION_AUTOMATICA", "Sena", id);
+        sena.AcuerdoResolucion = p.Motivo.Trim();
+        auditoria.Registrar(devolucion ? "REGISTRAR_DEVOLUCION_SENA" : "ACUERDO_SENA_SIN_DEVOLUCION_AUTOMATICA", "Sena", id);
         return true;
     });
 
