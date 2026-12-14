@@ -22,6 +22,46 @@ public class ServicioCamaras(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
         return camara.Id;
     });
 
+    public Task<Guid> Editar(Guid id, CamaraPeticion p) => unidad.Ejecutar(async () =>
+    {
+        var camara = await Buscar(id);
+        Validar.NoEliminado(camara, $"La cámara {camara.Nombre}", "id");
+        var ocupado = await KgOcupados(id);
+        if (p.CapacidadKg < ocupado)
+            throw new ReglaException("CAMARA_CAPACIDAD_MENOR_A_OCUPADO",
+                $"«{camara.Nombre}» tiene {Kg(ocupado)} kg; la capacidad no puede ser {Kg(p.CapacidadKg)} kg. Indica al menos {Kg(ocupado)} kg o retira lotes antes.", 409,
+                new { campo = "capacidadKg", valor = p.CapacidadKg, motivo = $"Ocupado {Kg(ocupado)} kg" });
+        await Aplicar(camara, p);
+        auditoria.Registrar("EDITAR_CAMARA", "Camara", camara.Id);
+        return camara.Id;
+    });
+
+    public async Task<Camara> Buscar(Guid id) => await db.Camaras.FindAsync(id)
+        ?? throw new ReglaException("CAMARA_NO_ENCONTRADA", "La cámara no existe. Actualiza la lista y elige otra.", 404,
+            new { campo = "camaraId", valor = id, motivo = "No existe" });
+
+    /// <summary>Kg ocupados por los lotes en kg o en g que siguen en la cámara (los gramos se dividen entre 1000).
+    /// Los lotes por unidad no ocupan kg.</summary>
+    public async Task<decimal> KgOcupados(Guid camaraId)
+    {
+        var filas = await (from e in db.Existencias
+                           join l in db.Lotes on e.LoteId equals l.Id
+                           where e.CamaraId == camaraId && e.CantidadFisica > 0
+                           select new { e.CantidadFisica, l.Unidad }).ToListAsync();
+        return filas.Sum(x => EnKg(x.CantidadFisica, x.Unidad));
+    }
+
+    /// <summary>Cantidad expresada en kg; 0 para «unidad».</summary>
+    public static decimal EnKg(decimal cantidad, string unidad) => unidad switch
+    {
+        "kg" => cantidad,
+        "g" => cantidad / 1000m,
+        _ => 0m
+    };
+
+    /// <summary>Kg con separador de miles y hasta tres decimales, como se muestran en la web (1.150,5).</summary>
+    public static string Kg(decimal valor) => valor.ToString("#,##0.###", System.Globalization.CultureInfo.GetCultureInfo("es-BO"));
+
     private async Task Aplicar(Camara camara, CamaraPeticion p)
     {
         var codigo = p.Codigo.Trim().ToUpperInvariant();
