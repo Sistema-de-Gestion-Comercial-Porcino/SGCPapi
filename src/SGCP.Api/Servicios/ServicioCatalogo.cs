@@ -13,16 +13,16 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     {
         var c = id is null ? new ClasificacionProducto() : await db.ClasificacionesProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
                 "Clasificación no encontrada.",
-                404);
+                404).ConDetalle("Id", null, "Clasificación seleccionada");
         if (id is not null && (c.Familia != p.Familia || c.Nombre != p.Nombre.Trim()) &&
             await db.Lotes.AnyAsync(l => db.Productos.Any(pr => pr.Id == l.ProductoId && pr.ClasificacionProductoId == id)))
-            throw new ReglaException("CLASIFICACION_CON_HISTORIAL", "El tipo de carne o derivado ya tiene lotes; crea una clasificación nueva.");
+            throw new ReglaException("CLASIFICACION_CON_HISTORIAL", "El tipo de carne o derivado ya tiene lotes; crea una clasificación nueva.").ConDetalle("Familia", p.Familia, c.Codigo + " · " + c.Nombre);
         c.Codigo = p.Codigo.Trim().ToUpperInvariant();
         c.Nombre = p.Nombre.Trim();
         c.Familia = p.Familia;
         c.Descripcion = p.Descripcion ?? "";
         if (await db.ClasificacionesProducto.AnyAsync(x => x.Id != c.Id && x.Codigo == c.Codigo))
-            throw new ReglaException("CODIGO_DUPLICADO", "El código de clasificación ya existe.");
+            throw new ReglaException("CODIGO_DUPLICADO", "El código de clasificación ya existe.").ConDetalle("Codigo", p.Codigo, c.Codigo + " · " + c.Nombre);
         if (id is null)
             db.ClasificacionesProducto.Add(c);
         auditoria.Registrar(id is null ? "CREAR" : "EDITAR", "ClasificacionProducto", c.Id);
