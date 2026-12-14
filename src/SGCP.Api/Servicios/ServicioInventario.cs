@@ -187,15 +187,21 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var r = await db.Reservas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Reserva no encontrada.", 404);
         if (r.Estado != EstadoReserva.ACTIVA)
             throw new ReglaException("RESERVA_NO_ACTIVA", "Solo se libera una reserva activa.");
+        await Liberar(r, motivo);
+        return true;
+    });
+
+    /// <summary>Libera una reserva activa: su pedido vuelve a quedar pendiente de preparación.</summary>
+    private async Task Liberar(Reserva r, string motivo)
+    {
         r.Estado = EstadoReserva.LIBERADA;
         r.MotivoLiberacion = motivo.Trim();
         var detalle = (await db.DetallesPedido.FindAsync(r.DetallePedidoId))!;
         detalle.Estado = EstadoDetalle.PENDIENTE;
         var pedido = (await db.Pedidos.FindAsync(detalle.PedidoId))!;
         pedido.EstadoPreparacion = EstadoPreparacion.PENDIENTE;
-        auditoria.Registrar("LIBERAR", "Reserva", id);
-        return true;
-    });
+        auditoria.Registrar("LIBERAR", "Reserva", r.Id);
+    }
 
     /// <summary>Bloquea el lote (en revisión), libera sus reservas, abre su incidencia y alcanza a los derivados que lo consumieron.</summary>
     /// <param name="id">Lote que se bloquea.</param>
@@ -387,6 +393,27 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         if (entrada.EliminadoEn is null && !entrada.Anulada)
             await Anular(entrada, texto);
         return eliminacion.Eliminar(entrada, "EntradaInventario", id, texto, ["movimientos de stock"]);
+    });
+
+    /// <summary>
+    /// Reserva: nunca se borra de la base, porque el pedido la nombra. Una reserva activa se libera primero con el mismo
+    /// motivo y después va a la papelera; una liberada va directo. Una reserva ya despachada no se elimina: RESERVA_DESPACHADA.
+    /// </summary>
+    public Task<EliminacionRespuesta> EliminarReserva(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        var reserva = await db.Reservas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Reserva no encontrada.", 404);
+        var texto = ServicioEliminacion.Motivo(motivo);
+        if (reserva.Estado == EstadoReserva.CONSUMIDA)
+        {
+            var pedido = await (from d in db.DetallesPedido join p in db.Pedidos on d.PedidoId equals p.Id
+                                where d.Id == reserva.DetallePedidoId select p.Codigo).SingleAsync();
+            throw new ReglaException("RESERVA_DESPACHADA",
+                $"La reserva de {reserva.Cantidad:0.###} del pedido {pedido} ya salió en un despacho y forma parte de su entrega. No se elimina.",
+                409, new { campo = "id", valor = pedido, motivo = "Despachada" });
+        }
+        if (reserva.EliminadoEn is null && reserva.Estado == EstadoReserva.ACTIVA)
+            await Liberar(reserva, texto);
+        return eliminacion.Eliminar(reserva, "Reserva", id, texto, ["pedido"]);
     });
 
     private static string Bolivia(DateTime utc) => utc.AddHours(-4).ToString("dd/MM/yyyy HH:mm");
