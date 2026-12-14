@@ -21,6 +21,8 @@ public static class DatosIniciales
                 });
         await db.SaveChangesAsync();
         var permisos = await db.Permisos.ToListAsync();
+        // Los permisos de cada rol se reasignan en cada arranque: una base ya creada también recibe los permisos nuevos
+        // (por ejemplo registros.eliminar, que va a SUPERADMIN y PROPIETARIO porque reciben Permisos.Todos).
         Dictionary<string, string[]> roles = new()
         {
             // Repartir es atender las entregas asignadas a la propia cuenta (la app móvil): solo el responsable de entrega.
