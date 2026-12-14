@@ -70,12 +70,14 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
     });
     private static void Validar(PrecioPeticion p)
     {
-        if (p.CostoReferencia != Consultas.Dinero(p.CostoReferencia) || p.PrecioVenta != Consultas.Dinero(p.PrecioVenta))
-            throw new ReglaException("DECIMALES_INVALIDOS", "Los importes admiten dos decimales.", 400);
+        if (p.CostoReferencia != Consultas.Dinero(p.CostoReferencia))
+            throw new ReglaException("DECIMALES_INVALIDOS", "El costo de referencia admite hasta dos decimales. Corrige el importe.", 400).ConDetalle("CostoReferencia", p.CostoReferencia, "Vigencia del producto seleccionado");
+        if (p.PrecioVenta != Consultas.Dinero(p.PrecioVenta))
+            throw new ReglaException("DECIMALES_INVALIDOS", "Los importes admiten dos decimales.", 400).ConDetalle("PrecioVenta", p.PrecioVenta, "Vigencia del producto seleccionado");
         if (p.VigenteDesde == default)
-            throw new ReglaException("FECHA_REQUERIDA", "Indica el inicio de vigencia.", 400);
+            throw new ReglaException("FECHA_REQUERIDA", "Indica el inicio de vigencia.", 400).ConDetalle("VigenteDesde", p.VigenteDesde, "Vigencia del producto seleccionado");
         if (p.PrecioVenta <= p.CostoReferencia && !p.ConfirmarMargenNoPositivo)
-            throw new ReglaException("CONFIRMAR_MARGEN", "El precio no supera el costo. Confirma expresamente para guardar.");
+            throw new ReglaException("CONFIRMAR_MARGEN", "El precio no supera el costo. Confirma expresamente para guardar.").ConDetalle("ConfirmarMargenNoPositivo", p.ConfirmarMargenNoPositivo, "Vigencia del producto seleccionado");
     }
     /// <summary>
     /// Precio: una vigencia que todavía no empezó se borra (y la anterior vuelve a quedar abierta); una que ya rigió va a la
