@@ -245,7 +245,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var entrega = await Obtener(id);
         await Responsable(p.ResponsableId, entrega.Modalidad);
         if (entrega.Version != p.VersionActual || entrega.Estado is EstadoEntrega.ENTREGADA or EstadoEntrega.OBSERVADA or EstadoEntrega.CANCELADA)
-            throw new ReglaException("VERSION_CONFLICTO", "Actualiza la entrega; no se reasigna una recepción finalizada.");
+            throw new ReglaException("VERSION_CONFLICTO", "Actualiza la entrega; no se reasigna una recepción finalizada.").ConDetalle("VersionActual", p.VersionActual, "Entrega seleccionada");
         await ValidarRuta(p.RutaId, p.ResponsableId, entrega.Modalidad);
         entrega.ResponsableId = p.ResponsableId;
         entrega.RutaId = p.RutaId;
