@@ -265,7 +265,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var disponible = saldo - senasPendientes.Sum();
         if (p.Importe > disponible)
             throw new ReglaException("SENA_MAYOR_AL_SALDO",
-                $"La seña (Bs {p.Importe.ToString("N2", Bolivia)}) no puede superar el saldo del pedido sin señas pendientes (Bs {Math.Max(disponible, 0).ToString("N2", Bolivia)}).", 400);
+                $"La seña (Bs {p.Importe.ToString("N2", Bolivia)}) no puede superar el saldo del pedido sin señas pendientes (Bs {Math.Max(disponible, 0).ToString("N2", Bolivia)}).", 400).ConDetalle("Importe", p.Importe, "Pedido " + pedido.Codigo);
         var pago = new Pago
         {
             ClienteId = pedido.ClienteId,
