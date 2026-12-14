@@ -48,11 +48,11 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         var producto = await db.Productos.FindAsync(p.ProductoId);
         if (producto is null || !producto.Activo)
-            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona un producto activo.");
+            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona un producto activo.").ConDetalle("ProductoId", p.ProductoId, producto is null ? "Producto seleccionado" : "Producto " + producto.Codigo + " · " + producto.Nombre);
         Validar.FechaReal(p.FechaProduccion);
         Validar.Previstas(p.FechaProduccion, p.Vencimiento);
         if (p.Vencimiento <= DateTime.UtcNow)
-            throw new ReglaException("LOTE_VENCIDO", "No se puede recibir un lote vencido.");
+            throw new ReglaException("LOTE_VENCIDO", "No se puede recibir un lote vencido.").ConDetalle("Vencimiento", p.Vencimiento, producto is null ? "Producto seleccionado" : "Producto " + producto.Codigo + " · " + producto.Nombre);
         var lote = new Lote
         {
             Codigo = p.Codigo.Trim(),
