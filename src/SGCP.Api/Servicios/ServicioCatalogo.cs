@@ -52,24 +52,24 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     public Task<Producto> Producto(Guid? id, ProductoPeticion p) => unidad.Ejecutar(async () =>
     {
         if (!await db.ClasificacionesProducto.AnyAsync(x => x.Id == p.ClasificacionProductoId && x.Activo && x.EliminadoEn == null))
-            throw new ReglaException("CLASIFICACION_NO_ACTIVA", "Selecciona una clasificación activa.", 400);
+            throw new ReglaException("CLASIFICACION_NO_ACTIVA", "Selecciona una clasificación activa.", 400).ConDetalle("ClasificacionProductoId", p.ClasificacionProductoId, "Registro " + p.Nombre);
         var c = id is null ? new Producto { FechaAlta = DateTime.UtcNow } : await db.Productos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
                 "Producto no encontrado.",
-                404);
+                404).ConDetalle("ProductoId", null, "Producto seleccionado");
         if (id is not null
             && c.UnidadVenta != p.UnidadVenta
                                         && (await db.PreciosProducto.AnyAsync(x => x.ProductoId == id) || await db.DetallesCotizacion.AnyAsync(x => x.ProductoId == id) || await db.Lotes.AnyAsync(x => x.ProductoId == id)))
-            throw new ReglaException("UNIDAD_INCOMPATIBLE", "La unidad tiene precios u operaciones asociados; crea otra presentación.");
+            throw new ReglaException("UNIDAD_INCOMPATIBLE", "La unidad tiene precios u operaciones asociados; crea otra presentación.").ConDetalle("UnidadVenta", p.UnidadVenta, c.Codigo + " · " + c.Nombre);
         c.Codigo = p.Codigo.Trim().ToUpperInvariant();
         c.Nombre = p.Nombre.Trim();
         c.Presentacion = p.Presentacion.Trim();
         c.UnidadVenta = p.UnidadVenta;
         c.Descripcion = p.Descripcion ?? "";
         if (id is not null && c.ClasificacionProductoId != p.ClasificacionProductoId && await db.Lotes.AnyAsync(x => x.ProductoId == id))
-            throw new ReglaException("PRODUCTO_CON_HISTORIAL", "No se cambia el tipo de carne o derivado de un producto con lotes.");
+            throw new ReglaException("PRODUCTO_CON_HISTORIAL", "No se cambia el tipo de carne o derivado de un producto con lotes.").ConDetalle("ClasificacionProductoId", p.ClasificacionProductoId, c.Codigo + " · " + c.Nombre);
         c.ClasificacionProductoId = p.ClasificacionProductoId;
         if (await db.Productos.AnyAsync(x => x.Id != c.Id && x.Codigo == c.Codigo))
-            throw new ReglaException("CODIGO_DUPLICADO", "El código de producto ya existe.");
+            throw new ReglaException("CODIGO_DUPLICADO", "El código de producto ya existe.").ConDetalle("Codigo", p.Codigo, c.Codigo + " · " + c.Nombre);
         if (id is null)
             db.Productos.Add(c);
         auditoria.Registrar(id is null ? "CREAR" : "EDITAR", "Producto", c.Id);
