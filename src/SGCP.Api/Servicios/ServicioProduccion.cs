@@ -135,7 +135,11 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
                     $"“{producto.Nombre}” se vende en {producto.UnidadVenta} y la previsión dice {prevision.Unidad}.", 400,
                     new { campo = $"Previsiones[{i}].Unidad", valor = prevision.Unidad, motivo = $"Se espera {producto.UnidadVenta}" });
             if (producto.ClasificacionProducto.Familia != familia)
-                throw new ReglaException("PREVISION_INVALIDA", "La previsión requiere producto activo, familia y unidad compatibles.");
+                throw new ReglaException("PREVISION_FAMILIA_INCOMPATIBLE",
+                    p.Tipo == TipoOrdenProduccion.FAENEO
+                        ? $"Una orden de faeneo solo prevé carne fresca; “{producto.Nombre}” es {Familia(producto.ClasificacionProducto.Familia)}."
+                        : $"Una orden de fabricación solo prevé derivados; “{producto.Nombre}” es {Familia(producto.ClasificacionProducto.Familia)}.", 400,
+                    new { campo, valor = producto.Nombre, motivo = "Familia incompatible" });
             db.PrevisionesProducto.Add(new PrevisionProducto
             {
                 OrdenProduccionId = orden.Id,
@@ -316,4 +320,12 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
             : anterior.Resultado == ResultadoSanitario.APROBADO ? EstadoAnimal.APTO : EstadoAnimal.BLOQUEADO;
         return eliminacion.Eliminar(control, "ControlSanitario", id, motivo, []);
     });
+
+    /// <summary>Familia en palabras para los mensajes: «carne fresca», «un derivado» o «un insumo».</summary>
+    private static string Familia(TipoProducto familia) => familia switch
+    {
+        TipoProducto.CARNE_FRESCA => "carne fresca",
+        TipoProducto.DERIVADO => "un derivado",
+        _ => "un insumo"
+    };
 }
