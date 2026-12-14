@@ -21,13 +21,13 @@ public class ServicioConfirmarPedido(SgcpContext db,
         Validar.NoEliminado(c, $"La cotización {c.Codigo}", "cotizacionId");
         await cotizaciones.VerificarVersion(c.Id);
         if (c.Pedido is not null)
-            throw new ReglaException("COTIZACION_YA_TIENE_PEDIDO", "La cotización ya generó un pedido.");
+            throw new ReglaException("COTIZACION_YA_TIENE_PEDIDO", "La cotización ya generó un pedido.").ConDetalle("CotizacionId", p.CotizacionId, "Cotización " + c.Codigo);
         if (c.Estado != EstadoCotizacion.ACEPTADA)
-            throw new ReglaException("COTIZACION_NO_ACEPTADA", "Solo una cotización aceptada permite confirmar.");
+            throw new ReglaException("COTIZACION_NO_ACEPTADA", "Solo una cotización aceptada permite confirmar.").ConDetalle("CotizacionId", p.CotizacionId, "Cotización " + c.Codigo);
         if (c.VigenteHasta is null || c.VigenteHasta <= DateTime.UtcNow)
-            throw new ReglaException("COTIZACION_NO_VIGENTE", "La aceptación ya no está vigente; renueva el acuerdo.");
+            throw new ReglaException("COTIZACION_NO_VIGENTE", "La aceptación ya no está vigente; renueva el acuerdo.").ConDetalle("VigenteHasta", null, "Cotización " + c.Codigo);
         if (!c.Cliente.Activo)
-            throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente está desactivado.");
+            throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente está desactivado.").ConDetalle("ClienteId", null, "Cotización " + c.Codigo);
         var builder = new PedidoBuilder()
             .ParaCliente(c.Cliente)
             .DesdeCotizacion(c)
@@ -37,11 +37,11 @@ public class ServicioConfirmarPedido(SgcpContext db,
         foreach (var d in c.Detalles)
         {
             if (!d.Producto.Activo)
-                throw new ReglaException("PRODUCTO_NO_ACTIVO", "La cotización contiene un producto desactivado.");
+                throw new ReglaException("PRODUCTO_NO_ACTIVO", "La cotización contiene un producto desactivado.").ConDetalle("ProductoId", null, "Cotización " + c.Codigo);
             var precio = await precios.Vigente(d.ProductoId) ?? throw new ReglaException("SIN_COSTO_VIGENTE",
                     "El producto no tiene costo vigente.",
                     409,
-                    d.Producto.Nombre);
+                    d.Producto.Nombre).ConDetalle("CotizacionId", p.CotizacionId, "Cotización " + c.Codigo);
             builder.AgregarDetalle(d.ProductoId, d.Cantidad, d.Unidad, d.PrecioUnitario, precio.CostoReferencia);
         }
         var pedido = builder.Construir();
