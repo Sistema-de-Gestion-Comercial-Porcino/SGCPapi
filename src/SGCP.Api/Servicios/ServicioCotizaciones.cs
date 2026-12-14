@@ -72,12 +72,12 @@ public class ServicioCotizaciones(SgcpContext db,
     public Task<Guid> Guardar(Guid? id, CotizacionPeticion p) => unidad.Ejecutar(async () =>
     {
         if (!await db.Clientes.AnyAsync(x => x.Id == p.ClienteId && x.Activo))
-            throw new ReglaException("CLIENTE_NO_ACTIVO", "Selecciona un cliente activo.", 400);
+            throw new ReglaException("CLIENTE_NO_ACTIVO", "Selecciona un cliente activo.", 400).ConDetalle("ClienteId", p.ClienteId, "Cotización seleccionada");
         if (Consultas.Utc(p.VigenteHasta) <= DateTime.UtcNow)
-            throw new ReglaException("VIGENCIA_INVALIDA", "La cotización debe vencer en el futuro.", 400);
+            throw new ReglaException("VIGENCIA_INVALIDA", "La cotización debe vencer en el futuro.", 400).ConDetalle("VigenteHasta", p.VigenteHasta, "Cotización seleccionada");
         var c = id is null ? new Cotizacion { Codigo = await codigos.SiguienteAsync("COT"), Fecha = DateTime.UtcNow } : await Obtener(id.Value);
         if (c.Estado != EstadoCotizacion.BORRADOR)
-            throw new ReglaException("TRANSICION_INVALIDA", "Crea una versión nueva para modificar una cotización presentada.");
+            throw new ReglaException("TRANSICION_INVALIDA", "Crea una versión nueva para modificar una cotización presentada.").ConDetalle("Id", null, "Cotización " + c.Codigo);
         await VerificarVersion(c.Id);
         c.ClienteId = p.ClienteId;
         c.Canal = p.Canal;
@@ -88,13 +88,13 @@ public class ServicioCotizaciones(SgcpContext db,
         foreach (var d in p.Detalles)
         {
             var producto = await db.Productos.SingleOrDefaultAsync(x => x.Id == d.ProductoId
-                && x.Activo) ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos no está habilitado.");
+                && x.Activo) ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos no está habilitado.").ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].ProductoId", d.ProductoId, "Cotización " + c.Codigo + " · fila " + (p.Detalles.IndexOf(d) + 1));
             if (producto.UnidadVenta != d.Unidad)
-                throw new ReglaException("UNIDAD_INCOMPATIBLE", "Usa la unidad de venta del producto.", 400);
+                throw new ReglaException("UNIDAD_INCOMPATIBLE", "Usa la unidad de venta del producto.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].Unidad", d.Unidad, "Producto " + producto.Codigo + " · " + producto.Nombre);
             if (d.Cantidad != decimal.Round(d.Cantidad, 3) || d.PrecioUnitario != Consultas.Dinero(d.PrecioUnitario))
-                throw new ReglaException("DECIMALES_INVALIDOS", "Cantidad: tres decimales. Precio: dos.", 400);
+                throw new ReglaException("DECIMALES_INVALIDOS", "Cantidad: tres decimales. Precio: dos.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].Cantidad", d.Cantidad, "Producto " + producto.Codigo + " · " + producto.Nombre);
             if (await precios.Vigente(d.ProductoId) is null)
-                throw new ReglaException("SIN_PRECIO_VIGENTE", "El producto requiere costo y precio vigentes.");
+                throw new ReglaException("SIN_PRECIO_VIGENTE", "El producto requiere costo y precio vigentes.").ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].ProductoId", d.ProductoId, "Producto " + producto.Codigo + " · " + producto.Nombre);
             c.Detalles.Add(new DetalleCotizacion
             {
                 ProductoId = d.ProductoId,
