@@ -71,12 +71,18 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
 
     public Task<Guid> Pesar(PesajePeticion p) => unidad.Ejecutar(async () =>
     {
+        var lote = await LoteApto(p.LoteId);
+        var porUnidad = lote.Unidad == "unidad";
+        // Un lote por unidad (por ejemplo cabezas de cerdo) se cuenta: la cantidad es entera y mayor que cero.
+        if (porUnidad && (p.Cantidad is not decimal cantidad || cantidad <= 0 || cantidad > 999999999m || cantidad != decimal.Truncate(cantidad)))
+            throw new ReglaException("PESAJE_CANTIDAD_INVALIDA",
+                $"El lote {lote.Codigo} se cuenta por unidad: escribe una cantidad entera mayor que cero (por ejemplo 5, no 5,5).", 400,
+                new { campo = "Cantidad", valor = p.Cantidad, motivo = "Debe ser entera" });
         var bruto = p.PesoBruto ?? 0;
         var tara = p.Tara ?? 0;
         Validar.Cantidad(bruto);
         if (tara < 0 || tara >= bruto || decimal.Round(tara, 3) != tara)
             throw new ReglaException("TARA_INVALIDA", "La tara debe ser no negativa y menor al peso bruto.", 400);
-        var lote = await LoteApto(p.LoteId);
         if (lote.Unidad != p.Unidad)
             throw new ReglaException("UNIDAD_INCOMPATIBLE", "El pesaje debe usar la unidad del producto.");
         if (await db.Pesajes.AnyAsync(x => x.LoteId == lote.Id))

@@ -205,7 +205,10 @@ public static class PendientesSebastian
     private static async Task<string> Ingresar(string camara, decimal neto, string? producto = null, string unidad = "kg")
     {
         var lote = await LoteExterno(producto ?? productoKg);
-        var pesaje = Id(await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = neto + 0.5m, tara = 0.5m, unidad }));
+        // Un lote por unidad se pesa con su cantidad entera (S-A).
+        var pesaje = Id(await Ok("POST", "pesajes", unidad == "unidad"
+            ? new { loteId = lote, pesoBruto = (decimal?)neto + 0.5m, tara = (decimal?)0.5m, unidad, cantidad = (decimal?)neto }
+            : new { loteId = lote, pesoBruto = (decimal?)neto + 0.5m, tara = (decimal?)0.5m, unidad, cantidad = (decimal?)null }));
         await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = camara });
         return lote;
     }
