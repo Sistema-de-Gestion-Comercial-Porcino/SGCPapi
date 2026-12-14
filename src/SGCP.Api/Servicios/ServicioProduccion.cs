@@ -180,10 +180,16 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var orden = await Orden(id);
         if (orden.Tipo != TipoOrdenProduccion.FABRICACION || orden.Estado != EstadoOrdenProduccion.EN_PROCESO)
             throw new ReglaException("ORDEN_NO_CONSUMIBLE", "Solo una fabricación en proceso registra consumo real.");
-        var existencia = await db.Existencias.FindAsync(p.ExistenciaId) ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Insumo sin existencia física.");
-        if (await inventario.Disponible(existencia) < p.Cantidad)
-            throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Stock apto insuficiente para consumir.");
+        var existencia = await db.Existencias.FindAsync(p.ExistenciaId) ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE",
+            "El insumo elegido ya no tiene existencia física. Actualiza la lista y elige otro lote.", 409,
+            new { campo = "ExistenciaId", valor = p.ExistenciaId, motivo = "Sin existencia" });
         var lote = (await db.Lotes.FindAsync(existencia.LoteId))!;
+        var producto = (await db.Productos.FindAsync(lote.ProductoId))!;
+        var disponible = await inventario.Disponible(existencia);
+        if (disponible < p.Cantidad)
+            throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE",
+                $"El lote {lote.Codigo} de “{producto.Nombre}” tiene {Numero(disponible)} {lote.Unidad}; pediste {Numero(p.Cantidad)} {lote.Unidad}.", 409,
+                new { campo = "Cantidad", valor = p.Cantidad, motivo = $"Disponible {Numero(disponible)} {lote.Unidad}" });
         var insumo = new InsumoProduccion { ReferenciaUnica = p.ReferenciaUnica, OrdenProduccionId = id, ExistenciaId = existencia.Id, Cantidad = p.Cantidad, Unidad = lote.Unidad, Fecha = DateTime.UtcNow, ResponsableId = actor.Id };
         db.InsumosProduccion.Add(insumo);
         inventario.Movimiento(existencia, -p.Cantidad, "CONSUMO", insumo.Id);
@@ -340,4 +346,8 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         TipoProducto.DERIVADO => "un derivado",
         _ => "un insumo"
     };
+
+    /// <summary>Cantidad para los mensajes, con coma decimal (3 · 2,5 · 0,125).</summary>
+    private static string Numero(decimal valor) =>
+        valor.ToString("#,##0.###", System.Globalization.CultureInfo.GetCultureInfo("es-BO"));
 }
