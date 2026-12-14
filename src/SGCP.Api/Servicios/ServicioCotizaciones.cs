@@ -117,20 +117,20 @@ public class ServicioCotizaciones(SgcpContext db,
         Validar.NoEliminado(c, $"La cotización {c.Codigo}", "id");
         await VerificarVersion(id);
         if (c.VigenteHasta is null)
-            throw new ReglaException("SOLICITUD_PENDIENTE", "Ventas debe revisar los productos, precios y vigencia antes de presentar la cotización.");
+            throw new ReglaException("SOLICITUD_PENDIENTE", "Ventas debe revisar los productos, precios y vigencia antes de presentar la cotización.").ConDetalle("VigenteHasta", null, "Cotización " + c.Codigo);
         var esperado = estado == EstadoCotizacion.PRESENTADA ? EstadoCotizacion.BORRADOR : EstadoCotizacion.PRESENTADA;
         if (c.VigenteHasta <= DateTime.UtcNow)
-            throw new ReglaException("COTIZACION_NO_VIGENTE", "La cotización venció; prepara otra versión.");
+            throw new ReglaException("COTIZACION_NO_VIGENTE", "La cotización venció; prepara otra versión.").ConDetalle("VigenteHasta", null, "Cotización " + c.Codigo);
         if (c.Estado != esperado)
-            throw new ReglaException("TRANSICION_INVALIDA", "Esta acción no corresponde al estado actual.");
+            throw new ReglaException("TRANSICION_INVALIDA", "Esta acción no corresponde al estado actual.").ConDetalle("Id", null, "Cotización " + c.Codigo);
         if (c.Detalles.Any(x => !x.Producto.Activo))
-            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Revisa los productos de esta versión antes de continuar.");
+            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Revisa los productos de esta versión antes de continuar.").ConDetalle("ProductoId", null, "Cotización " + c.Codigo);
         if (c.Detalles.Count == 0)
-            throw new ReglaException("COTIZACION_SIN_DETALLE", "Agrega al menos un producto.");
+            throw new ReglaException("COTIZACION_SIN_DETALLE", "Agrega al menos un producto.").ConDetalle("Detalles", null, "Cotización " + c.Codigo);
         if (estado == EstadoCotizacion.RECHAZADA && string.IsNullOrWhiteSpace(motivo))
-            throw new ReglaException("MOTIVO_REQUERIDO", "Registra el motivo de la respuesta.", 400);
+            throw new ReglaException("MOTIVO_REQUERIDO", "Registra el motivo de la respuesta.", 400).ConDetalle("Motivo", null, "Cotización " + c.Codigo);
         if (!c.Cliente.Activo)
-            throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente fue desactivado.");
+            throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente fue desactivado.").ConDetalle("ClienteId", null, "Cotización " + c.Codigo);
         c.Estado = estado;
         c.MotivoRespuesta = motivo.Trim();
         auditoria.Registrar(estado.ToString(), "Cotizacion", id);
