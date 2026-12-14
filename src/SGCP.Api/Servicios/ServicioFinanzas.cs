@@ -314,11 +314,11 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<bool> AnularPago(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(motivo);
-        var pago = await db.Pagos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pago no encontrado.", 404);
+        var pago = await db.Pagos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pago no encontrado.", 404).ConDetalle("Id", null, "Pago seleccionado");
         if (pago.Tipo == TipoPago.SENA)
-            throw new ReglaException("SENA_REQUIERE_ACUERDO", "Una seña requiere acuerdo explícito; no se anula automáticamente.");
+            throw new ReglaException("SENA_REQUIERE_ACUERDO", "Una seña requiere acuerdo explícito; no se anula automáticamente.").ConDetalle("Motivo", null, "Pago " + pago.ReferenciaUnica);
         if (pago.Anulado)
-            throw new ReglaException("PAGO_ANULADO", "El pago ya está anulado.");
+            throw new ReglaException("PAGO_ANULADO", "El pago ya está anulado.").ConDetalle("Motivo", null, "Pago " + pago.ReferenciaUnica);
         Anular(pago, motivo);
         return true;
     });
