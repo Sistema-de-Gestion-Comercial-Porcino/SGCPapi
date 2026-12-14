@@ -18,5 +18,6 @@ public class ControlFrioConfiguration : IEntityTypeConfiguration<ControlFrio>
         b.Property(x => x.Observacion).HasMaxLength(1000);
         b.HasOne<Lote>().WithMany().HasForeignKey(x => x.LoteId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Usuario>().WithMany().HasForeignKey(x => x.ResponsableId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Camara>().WithMany().HasForeignKey(x => x.CamaraId).OnDelete(DeleteBehavior.Restrict);
     }
 }

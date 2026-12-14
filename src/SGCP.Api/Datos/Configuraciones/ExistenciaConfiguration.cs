@@ -14,6 +14,7 @@ public class ExistenciaConfiguration : IEntityTypeConfiguration<Existencia>
         b.Property(x => x.CantidadFisica).HasPrecision(12, 3);
         b.HasOne<Lote>().WithMany().HasForeignKey(x => x.LoteId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Producto>().WithMany().HasForeignKey(x => x.ProductoId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Camara>().WithMany().HasForeignKey(x => x.CamaraId).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(x => new { x.LoteId, x.ProductoId }).IsUnique();
     }
 }
