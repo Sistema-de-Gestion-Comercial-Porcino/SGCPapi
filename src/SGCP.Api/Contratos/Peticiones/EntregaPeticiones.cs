@@ -11,6 +11,9 @@ public record PagoPeticion(Guid ClienteId, [Required, StringLength(80)] string R
 public record SenaPeticion(Guid PedidoId, [Required, StringLength(80)] string ReferenciaUnica,
     decimal Importe, DateTime Fecha, [Required, StringLength(80)] string Medio);
 public record AplicarSenaPeticion(Guid CargoId);
+public record ResolucionSenaPeticion([Required, StringLength(1000)] string Motivo,
+    decimal? ImporteDevuelto = null, DateTime? FechaDevolucion = null,
+    [StringLength(80)] string? MedioDevolucion = null, [StringLength(80)] string? ReferenciaDevolucion = null);
 /// <summary>H-04 · Resolución comercial de una entrega OBSERVADA o DESPACHADA. Importe solo para DESCONTAR; CargoId solo para ANULAR_CARGO.</summary>
 public record ResolucionPeticion(TipoResolucion Tipo, decimal? Importe, Guid? CargoId, [Required, StringLength(1000)] string Motivo, int VersionActual);
 public record TransportePeticion([Required, StringLength(80)] string Codigo, TipoTransporte Modalidad,
