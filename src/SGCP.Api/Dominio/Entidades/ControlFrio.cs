@@ -1,8 +1,9 @@
+using SGCP.Api.Dominio;
 using SGCP.Api.Dominio.Enumeraciones;
 
 namespace SGCP.Api.Dominio.Entidades;
 
-public class ControlFrio
+public class ControlFrio : IEliminable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? EntregaId
@@ -38,4 +39,8 @@ public class ControlFrio
     {
         get; set;
     }
+
+    public DateTime? EliminadoEn { get; set; }
+    public Guid? EliminadoPorId { get; set; }
+    public string MotivoEliminacion { get; set; } = string.Empty;
 }

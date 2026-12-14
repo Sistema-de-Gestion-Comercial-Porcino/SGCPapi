@@ -1,8 +1,9 @@
+using SGCP.Api.Dominio;
 using SGCP.Api.Dominio.Enumeraciones;
 
 namespace SGCP.Api.Dominio.Entidades;
 
-public class EntradaInventario
+public class EntradaInventario : IEliminable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid LoteId
@@ -46,4 +47,8 @@ public class EntradaInventario
         get; set;
     }
     public string MotivoAnulacion { get; set; } = string.Empty;
+
+    public DateTime? EliminadoEn { get; set; }
+    public Guid? EliminadoPorId { get; set; }
+    public string MotivoEliminacion { get; set; } = string.Empty;
 }

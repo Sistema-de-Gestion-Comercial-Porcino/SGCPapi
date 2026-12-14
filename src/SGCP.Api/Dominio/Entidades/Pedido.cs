@@ -1,7 +1,8 @@
+using SGCP.Api.Dominio;
 using SGCP.Api.Dominio.Enumeraciones;
 namespace SGCP.Api.Dominio.Entidades;
 
-public class Pedido
+public class Pedido : IEliminable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Codigo { get; set; } = string.Empty;
@@ -19,4 +20,8 @@ public class Pedido
     public Cliente Cliente { get; set; } = null!;
     public Cotizacion Cotizacion { get; set; } = null!;
     public ICollection<DetallePedido> Detalles { get; set; } = new List<DetallePedido>();
+
+    public DateTime? EliminadoEn { get; set; }
+    public Guid? EliminadoPorId { get; set; }
+    public string MotivoEliminacion { get; set; } = string.Empty;
 }
