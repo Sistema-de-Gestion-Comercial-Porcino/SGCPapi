@@ -20,9 +20,9 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<Guid> Transporte(Guid? id, TransportePeticion p) => unidad.Ejecutar(async () =>
     {
         var t = id is null ? new Transporte { Activo = true } : await db.Transportes.FindAsync(id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404).ConDetalle("Id", null, "Transporte seleccionado");
         if (id is not null && await db.Rutas.AnyAsync(x => x.TransporteId == id && x.Estado == EstadoRuta.EN_REPARTO))
-            throw new ReglaException("TRANSPORTE_EN_USO", "No se cambia un transporte en reparto.");
+            throw new ReglaException("TRANSPORTE_EN_USO", "No se cambia un transporte en reparto.").ConDetalle("Activo", null, "Transporte " + t.Codigo);
         t.Codigo = p.Codigo.Trim();
         t.Modalidad = p.Modalidad;
         t.Transportista = p.Transportista.Trim();
@@ -38,9 +38,9 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
 
     public Task<bool> EstadoTransporte(Guid id, bool activo) => unidad.Ejecutar(async () =>
     {
-        var t = await db.Transportes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404);
+        var t = await db.Transportes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404).ConDetalle("Id", null, "Transporte seleccionado");
         if (!activo && await db.Rutas.AnyAsync(x => x.TransporteId == id && x.Estado != EstadoRuta.FINALIZADA))
-            throw new ReglaException("TRANSPORTE_EN_USO", "El transporte tiene rutas pendientes.");
+            throw new ReglaException("TRANSPORTE_EN_USO", "El transporte tiene rutas pendientes.").ConDetalle("Activo", null, "Transporte " + t.Codigo);
         if (activo)
             Validar.NoEliminado(t, $"El transporte {t.Codigo}", "id");
         t.Activo = activo;
