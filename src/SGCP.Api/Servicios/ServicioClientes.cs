@@ -13,7 +13,7 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     {
         var c = id is null ? new Cliente { FechaAlta = DateTime.UtcNow } : await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
                 "Cliente no encontrado.",
-                404);
+                404).ConDetalle("ClienteId", null, "Registro " + p.Nombre);
         c.Nombre = p.Nombre.Trim();
         c.Tipo = p.Tipo.Trim();
         c.Telefono = p.Telefono.Trim();
@@ -27,7 +27,7 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         c.Observaciones = p.Observaciones ?? "";
         if (c.IdentificacionFiscal != ""
             && await db.Clientes.AnyAsync(x => x.Id != c.Id && x.IdentificacionFiscal == c.IdentificacionFiscal))
-            throw new ReglaException("CLIENTE_DUPLICADO", "Ya existe un cliente con ese documento; revisa también los desactivados.");
+            throw new ReglaException("CLIENTE_DUPLICADO", "Ya existe un cliente con ese documento; revisa también los desactivados.").ConDetalle("IdentificacionFiscal", p.IdentificacionFiscal, "Cliente " + c.Nombre);
         if (id is null)
             db.Clientes.Add(c);
         auditoria.Registrar(id is null ? "CREAR" : "EDITAR", "Cliente", c.Id);
