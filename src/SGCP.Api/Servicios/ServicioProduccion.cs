@@ -111,14 +111,35 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
             Observacion = (p.Observacion?.Trim() ?? "")
         };
         db.OrdenesProduccion.Add(orden);
-        foreach (var prevision in p.Previsiones ?? [])
+        var previsiones = p.Previsiones ?? [];
+        for (var i = 0; i < previsiones.Count; i++)
         {
+            var prevision = previsiones[i];
+            var campo = $"Previsiones[{i}].ProductoId";
             Validar.Cantidad(prevision.CantidadEstimada);
-            var producto = await db.Productos.Include(x => x.ClasificacionProducto).SingleOrDefaultAsync(x => x.Id == prevision.ProductoId);
+            var producto = await db.Productos.Include(x => x.ClasificacionProducto).SingleOrDefaultAsync(x => x.Id == prevision.ProductoId)
+                ?? throw new ReglaException("PRODUCTO_NO_ENCONTRADO",
+                    $"El producto de la previsión {i + 1} no existe. Actualiza la lista de productos y elígelo de nuevo.", 404,
+                    new { campo, valor = prevision.ProductoId, motivo = "No existe" });
             var familia = p.Tipo == TipoOrdenProduccion.FAENEO ? TipoProducto.CARNE_FRESCA : TipoProducto.DERIVADO;
-            if (producto is null || !producto.Activo || !producto.ClasificacionProducto.Activo ||
-                producto.UnidadVenta != prevision.Unidad || producto.ClasificacionProducto.Familia != familia)
-                throw new ReglaException("PREVISION_INVALIDA", "La previsión requiere producto activo, familia y unidad compatibles.");
+            if (!producto.ClasificacionProducto.Activo)
+                throw new ReglaException("PREVISION_CLASIFICACION_INACTIVA",
+                    $"La clasificación «{producto.ClasificacionProducto.Nombre}» del producto «{producto.Nombre}» está inactiva: actívala en Clasificaciones (y luego el producto) o quita el producto de la orden.", 409,
+                    new { campo, valor = producto.Nombre, motivo = "Clasificación inactiva" });
+            if (!producto.Activo)
+                throw new ReglaException("PREVISION_PRODUCTO_INACTIVO",
+                    $"El producto «{producto.Nombre}» está inactivo: actívalo en Productos o quítalo de la orden.", 409,
+                    new { campo, valor = producto.Nombre, motivo = "Inactivo" });
+            if (producto.UnidadVenta != prevision.Unidad)
+                throw new ReglaException("PREVISION_UNIDAD_INCOMPATIBLE",
+                    $"“{producto.Nombre}” se vende en {producto.UnidadVenta} y la previsión dice {prevision.Unidad}.", 400,
+                    new { campo = $"Previsiones[{i}].Unidad", valor = prevision.Unidad, motivo = $"Se espera {producto.UnidadVenta}" });
+            if (producto.ClasificacionProducto.Familia != familia)
+                throw new ReglaException("PREVISION_FAMILIA_INCOMPATIBLE",
+                    p.Tipo == TipoOrdenProduccion.FAENEO
+                        ? $"Una orden de faeneo solo prevé carne fresca; “{producto.Nombre}” es {Familia(producto.ClasificacionProducto.Familia)}."
+                        : $"Una orden de fabricación solo prevé derivados; “{producto.Nombre}” es {Familia(producto.ClasificacionProducto.Familia)}.", 400,
+                    new { campo, valor = producto.Nombre, motivo = "Familia incompatible" });
             db.PrevisionesProducto.Add(new PrevisionProducto
             {
                 OrdenProduccionId = orden.Id,
@@ -159,10 +180,16 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var orden = await Orden(id);
         if (orden.Tipo != TipoOrdenProduccion.FABRICACION || orden.Estado != EstadoOrdenProduccion.EN_PROCESO)
             throw new ReglaException("ORDEN_NO_CONSUMIBLE", "Solo una fabricación en proceso registra consumo real.");
-        var existencia = await db.Existencias.FindAsync(p.ExistenciaId) ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Insumo sin existencia física.");
-        if (await inventario.Disponible(existencia) < p.Cantidad)
-            throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Stock apto insuficiente para consumir.");
+        var existencia = await db.Existencias.FindAsync(p.ExistenciaId) ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE",
+            "El insumo elegido ya no tiene existencia física. Actualiza la lista y elige otro lote.", 409,
+            new { campo = "ExistenciaId", valor = p.ExistenciaId, motivo = "Sin existencia" });
         var lote = (await db.Lotes.FindAsync(existencia.LoteId))!;
+        var producto = (await db.Productos.FindAsync(lote.ProductoId))!;
+        var disponible = await inventario.Disponible(existencia);
+        if (disponible < p.Cantidad)
+            throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE",
+                $"El lote {lote.Codigo} de “{producto.Nombre}” tiene {Numero(disponible)} {lote.Unidad}; pediste {Numero(p.Cantidad)} {lote.Unidad}.", 409,
+                new { campo = "Cantidad", valor = p.Cantidad, motivo = $"Disponible {Numero(disponible)} {lote.Unidad}" });
         var insumo = new InsumoProduccion { ReferenciaUnica = p.ReferenciaUnica, OrdenProduccionId = id, ExistenciaId = existencia.Id, Cantidad = p.Cantidad, Unidad = lote.Unidad, Fecha = DateTime.UtcNow, ResponsableId = actor.Id };
         db.InsumosProduccion.Add(insumo);
         inventario.Movimiento(existencia, -p.Cantidad, "CONSUMO", insumo.Id);
@@ -195,11 +222,23 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
             }
         }
         var ids = new List<Guid>();
-        foreach (var r in p.Resultados)
+        for (var i = 0; i < p.Resultados.Count; i++)
         {
+            var r = p.Resultados[i];
+            var campo = $"Resultados[{i}].ProductoId";
             Validar.Previstas(DateTime.UtcNow, r.Vencimiento);
-            var producto = await db.Productos.Include(x => x.ClasificacionProducto).SingleOrDefaultAsync(x => x.Id == r.ProductoId && x.Activo && x.ClasificacionProducto.Activo)
-                ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona productos activos del catálogo.");
+            var producto = await db.Productos.Include(x => x.ClasificacionProducto).SingleOrDefaultAsync(x => x.Id == r.ProductoId)
+                ?? throw new ReglaException("PRODUCTO_NO_ENCONTRADO",
+                    $"El producto del resultado {i + 1} no existe. Actualiza la lista de productos y elígelo de nuevo.", 404,
+                    new { campo, valor = r.ProductoId, motivo = "No existe" });
+            if (!producto.ClasificacionProducto.Activo)
+                throw new ReglaException("PRODUCTO_NO_ACTIVO",
+                    $"La clasificación “{producto.ClasificacionProducto.Nombre}” del producto “{producto.Nombre}” está inactiva: actívala en Clasificaciones (y luego el producto) o quita el producto.", 409,
+                    new { campo, valor = producto.Nombre, motivo = "Clasificación inactiva" });
+            if (!producto.Activo)
+                throw new ReglaException("PRODUCTO_NO_ACTIVO",
+                    $"El producto “{producto.Nombre}” está inactivo: actívalo en Productos o quítalo de los resultados.", 409,
+                    new { campo, valor = producto.Nombre, motivo = "Inactivo" });
             var (lote, resultado) = fabricas.Para(orden.Tipo).Crear(orden, producto, r.CodigoLote, r.Vencimiento, origen);
             db.Lotes.Add(lote);
             db.ResultadosProduccion.Add(resultado);
@@ -299,4 +338,16 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
             : anterior.Resultado == ResultadoSanitario.APROBADO ? EstadoAnimal.APTO : EstadoAnimal.BLOQUEADO;
         return eliminacion.Eliminar(control, "ControlSanitario", id, motivo, []);
     });
+
+    /// <summary>Familia en palabras para los mensajes: «carne fresca», «un derivado» o «un insumo».</summary>
+    private static string Familia(TipoProducto familia) => familia switch
+    {
+        TipoProducto.CARNE_FRESCA => "carne fresca",
+        TipoProducto.DERIVADO => "un derivado",
+        _ => "un insumo"
+    };
+
+    /// <summary>Cantidad para los mensajes, con coma decimal (3 · 2,5 · 0,125).</summary>
+    private static string Numero(decimal valor) =>
+        valor.ToString("#,##0.###", System.Globalization.CultureInfo.GetCultureInfo("es-BO"));
 }
