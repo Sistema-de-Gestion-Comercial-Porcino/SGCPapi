@@ -120,15 +120,19 @@ public static class ErroresYTablero
             async Task<(string Lote, string Existencia)> Entrada(string productoId, string codigo, string unidad, decimal cantidad)
             {
                 var lote = (await Ok("POST", "lotes/externos", new { productoId, codigo, referencia = codigo, procedencia = "Prueba aislada", fechaProduccion = DateTime.UtcNow.AddDays(-1), vencimiento = DateTime.UtcNow.AddDays(2) }))["id"]!.ToString();
-                var pesaje = (await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = cantidad, tara = 0, unidad, observacion = "Prueba aislada" }))["id"]!.ToString();
-                await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, ubicacion = "Ubicación de verificación Victor" });
+                var pesaje = (await Ok("POST", "pesajes", unidad == "unidad"
+                    ? new { loteId = lote, cantidad, unidad, observacion = "Prueba aislada" }
+                    : (object)new { loteId = lote, pesoBruto = cantidad, tara = 0, unidad, observacion = "Prueba aislada" }))["id"]!.ToString();
+                await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = await CamarasDePrueba.Id(http, "Cámara de verificación Victor") });
                 var existencias = (await Ok("GET", $"existencias?productoId={productoId}"))["elementos"]!.AsArray();
                 return (lote, existencias.Single(x => x!["loteId"]!.ToString() == lote)!["id"]!.ToString());
             }
             var principal = await Entrada(producto, "VIC-LOTE-KG", "kg", 20);
             async Task<string> ProductoUnidad(string codigo, string unidadVenta) => (await Ok("POST", "productos", new { codigo, nombre = codigo, presentacion = "Prueba", unidadVenta, descripcion = "", clasificacionProductoId = clasificacion }))["id"]!.ToString();
-            var gramos = await Entrada(await ProductoUnidad("VIC-GRAMOS", "g"), "VIC-LOTE-G", "g", 500);
-            await Entrada(await ProductoUnidad("VIC-UNIDADES", "unidad"), "VIC-LOTE-UN", "unidad", 5);
+            var productoGramos = await ProductoUnidad("VIC-GRAMOS", "g");
+            var gramos = await Entrada(productoGramos, "VIC-LOTE-G", "g", 500);
+            var productoUnidades = await ProductoUnidad("VIC-UNIDADES", "unidad");
+            await Entrada(productoUnidades, "VIC-LOTE-UN", "unidad", 5);
             var detalle = (await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray().Single()!["id"]!.ToString();
             await Ok("POST", "reservas", new { detallePedidoId = detalle, existenciaId = principal.Existencia, cantidad = 10 });
             var inventarioActual = await Ok("GET", "tablero");
@@ -214,6 +218,7 @@ public static class ErroresYTablero
             }
             http.DefaultRequestHeaders.Authorization = new("Bearer", acceso["token"]!.ToString());
             await DevolucionesSenas.Ejecutar(http, producto, cliente, sena, sesionesPerfiles);
+            await AlertasCamarasVerificacion.Ejecutar(http, producto, productoGramos, productoUnidades, sesionesPerfiles);
             Console.WriteLine($"RESULTADO Victor: {numero} comprobaciones de errores y tablero correctas.");
         }
         finally { http.DefaultRequestHeaders.Authorization = original; }
