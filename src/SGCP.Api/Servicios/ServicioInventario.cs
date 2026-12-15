@@ -104,6 +104,28 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             throw new ReglaException("UNIDAD_INCOMPATIBLE", "El pesaje debe usar la unidad del producto.");
         if (await db.Pesajes.AnyAsync(x => x.LoteId == lote.Id))
             throw new ReglaException("LOTE_YA_PESADO", "El lote ya tiene un pesaje confirmado.");
+        // De un animal no puede salir más peso del que tenía al entrar: lo que falta es hueso y merma.
+        // Se suma lo ya pesado de los lotes de su orden de faeneo (g se pasa a kg; los lotes por unidad no tienen peso).
+        if (!porUnidad && lote.OrdenProduccionId is Guid ordenId)
+        {
+            var animal = await db.OrdenesProduccion.Where(o => o.Id == ordenId && o.AnimalId != null)
+                .Join(db.Animales, o => o.AnimalId, a => a.Id, (o, a) => new { a.Identificacion, a.PesoIngreso })
+                .FirstOrDefaultAsync();
+            if (animal is not null)
+            {
+                var lotesDeLaOrden = db.Lotes.Vigentes().Where(l => l.OrdenProduccionId == ordenId).Select(l => l.Id);
+                var anteriores = await db.Pesajes.Vigentes().Where(x => lotesDeLaOrden.Contains(x.LoteId))
+                    .Select(x => new { x.Neto, x.Unidad }).ToListAsync();
+                var yaPesado = anteriores.Sum(x => ServicioCamaras.EnKg(x.Neto, x.Unidad));
+                var nuevo = ServicioCamaras.EnKg(bruto - tara, lote.Unidad);
+                if (yaPesado + nuevo > animal.PesoIngreso)
+                    throw new ReglaException("PESO_SUPERA_ANIMAL",
+                        $"El animal {animal.Identificacion} entró con {ServicioCamaras.Kg(animal.PesoIngreso)} kg y de sus lotes ya se pesaron " +
+                        $"{ServicioCamaras.Kg(yaPesado)} kg; con este pesaje ({ServicioCamaras.Kg(nuevo)} kg neto) se pasaría de su peso. " +
+                        "Revisa el peso bruto y la tara.", 400,
+                        new { campo = "PesoBruto", valor = p.PesoBruto, motivo = "Supera el peso de ingreso del animal" });
+            }
+        }
         var pesaje = new Pesaje
         {
             LoteId = lote.Id,

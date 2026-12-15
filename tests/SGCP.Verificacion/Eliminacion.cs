@@ -37,6 +37,8 @@ public static class Eliminacion
     private static string Id(JsonNode j) => j["id"]!.ToString();
     private static async Task<string> Login(string login, string clave) => (await Ok("POST", "auth/login", new { login, clave }))["token"]!.ToString();
     private static string admin = "";
+    /// <summary>Sesión de admin abierta por esta verificación; la reutiliza PesoPorAnimal para no sumar otro login (límite de 40 por minuto).</summary>
+    public static string TokenAdmin => admin;
     private static async Task<(int Estado, JsonNode? Json)> Borrar(string ruta, string? motivo = "Prueba del verificador") =>
         await Call("DELETE", ruta + (motivo is null ? "" : "?motivo=" + Uri.EscapeDataString(motivo)));
     private static async Task<string> Modo(string ruta, string? motivo = "Prueba del verificador")
