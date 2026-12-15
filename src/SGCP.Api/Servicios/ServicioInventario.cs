@@ -10,7 +10,7 @@ using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
 public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
-    ServicioEliminacion eliminacion)
+    ServicioEliminacion eliminacion, ServicioCamaras camaras)
 {
     public async Task<Lote> LoteApto(Guid id)
     {
@@ -71,10 +71,35 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
 
     public Task<Guid> Pesar(PesajePeticion p) => unidad.Ejecutar(async () =>
     {
-        Validar.Cantidad(p.PesoBruto);
-        if (p.Tara < 0 || p.Tara >= p.PesoBruto || decimal.Round(p.Tara, 3) != p.Tara)
-            throw new ReglaException("TARA_INVALIDA", "La tara debe ser no negativa y menor al peso bruto.", 400);
         var lote = await LoteApto(p.LoteId);
+        var porUnidad = lote.Unidad == "unidad";
+        // Un lote por unidad (por ejemplo cabezas de cerdo) se cuenta: la cantidad es entera y mayor que cero.
+        if (porUnidad && (p.Cantidad is not decimal cantidad || cantidad <= 0 || cantidad > 999999999m || cantidad != decimal.Truncate(cantidad)))
+            throw new ReglaException("PESAJE_CANTIDAD_INVALIDA",
+                $"El lote {lote.Codigo} se cuenta por unidad: escribe una cantidad entera mayor que cero (por ejemplo 5, no 5,5).", 400,
+                new { campo = "Cantidad", valor = p.Cantidad, motivo = "Debe ser entera" });
+        if (porUnidad && (p.PesoBruto is not null || p.Tara is not null))
+        {
+            var producto = await db.Productos.Where(x => x.Id == lote.ProductoId).Select(x => x.Nombre).FirstOrDefaultAsync();
+            throw new ReglaException("PESAJE_UNIDAD_SIN_PESO",
+                $"El lote {lote.Codigo} de «{producto}» se cuenta por unidad: no lleva peso bruto ni tara, solo la cantidad.", 400,
+                new { campo = p.PesoBruto is not null ? "PesoBruto" : "Tara", valor = p.PesoBruto ?? p.Tara, motivo = "No corresponde por unidad" });
+        }
+        // Por unidad la cantidad hace de bruto y la tara es cero; en kg o g se valida el peso como siempre.
+        if (!porUnidad && p.Cantidad is not null)
+            throw new ReglaException("PESAJE_CANTIDAD_NO_CORRESPONDE",
+                $"El lote {lote.Codigo} se pesa en {lote.Unidad}: registra el peso bruto y la tara, no una cantidad.", 400,
+                new { campo = "Cantidad", valor = p.Cantidad, motivo = "Solo para lotes por unidad" });
+        var bruto = porUnidad ? p.Cantidad!.Value : p.PesoBruto ?? 0;
+        var tara = porUnidad ? 0 : p.Tara ?? 0;
+        if (!porUnidad && (bruto <= 0 || bruto > 999999999m || decimal.Round(bruto, 3) != bruto))
+            throw new ReglaException("CANTIDAD_INVALIDA",
+                $"El peso bruto del lote {lote.Codigo} debe ser mayor que cero, en {lote.Unidad} y con hasta tres decimales.", 400,
+                new { campo = "PesoBruto", valor = p.PesoBruto, motivo = "Peso inválido" });
+        if (tara < 0 || tara >= bruto || decimal.Round(tara, 3) != tara)
+            throw new ReglaException("TARA_INVALIDA",
+                $"La tara del lote {lote.Codigo} debe ser cero o positiva y menor que el peso bruto ({bruto:0.###} {lote.Unidad}).", 400,
+                new { campo = "Tara", valor = p.Tara, motivo = "Mayor o igual al bruto" });
         if (lote.Unidad != p.Unidad)
             throw new ReglaException("UNIDAD_INCOMPATIBLE", "El pesaje debe usar la unidad del producto.");
         if (await db.Pesajes.AnyAsync(x => x.LoteId == lote.Id))
@@ -83,9 +108,10 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         {
             LoteId = lote.Id,
             ProductoId = lote.ProductoId,
-            PesoBruto = p.PesoBruto,
-            Tara = p.Tara,
-            Neto = p.PesoBruto - p.Tara,
+            // Por unidad: bruto = neto = cantidad y tara cero. La entrada física suma ese neto sin cambios.
+            PesoBruto = porUnidad ? p.Cantidad!.Value : bruto,
+            Tara = porUnidad ? 0 : tara,
+            Neto = porUnidad ? p.Cantidad!.Value : bruto - tara,
             Unidad = p.Unidad,
             Fecha = DateTime.UtcNow,
             ResponsableId = actor.Id,
@@ -109,7 +135,38 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         await LoteApto(peso.LoteId);
         if (await db.EntradasInventario.AnyAsync(x => x.LoteId == peso.LoteId && x.ProductoId == peso.ProductoId))
             throw new ReglaException("ENTRADA_YA_REGISTRADA", "Este lote y producto ya tienen una entrada física.");
-        var existencia = new Existencia { LoteId = peso.LoteId, ProductoId = peso.ProductoId, Ubicacion = p.Ubicacion.Trim() };
+        var camara = await db.Camaras.FindAsync(p.CamaraId) ?? throw new ReglaException("CAMARA_NO_ENCONTRADA",
+            "Elige una cámara de la lista para guardar el lote.", 404, new { campo = "camaraId", valor = p.CamaraId, motivo = "No existe" });
+        Validar.NoEliminado(camara, $"La cámara {camara.Nombre}", "camaraId");
+        if (!camara.Activa)
+            throw new ReglaException("CAMARA_INACTIVA",
+                $"«{camara.Nombre}» está desactivada y no recibe lotes. Elige otra cámara o actívala en Cámaras.", 409,
+                new { campo = "camaraId", valor = camara.Codigo, motivo = "Inactiva" });
+        // Los lotes por unidad no ocupan kg; los de g se pasan a kg.
+        var kgEntrada = ServicioCamaras.EnKg(peso.Neto, peso.Unidad);
+        if (kgEntrada > 0)
+        {
+            var libres = camara.CapacidadKg - await camaras.KgOcupados(camara.Id);
+            if (kgEntrada > libres)
+            {
+                var sugeridas = await camaras.ConEspacio(kgEntrada, camara.Id);
+                var sugerencia = sugeridas.Count == 0
+                    ? " Ninguna otra cámara activa tiene ese espacio: libera espacio o amplía la capacidad."
+                    : " Con espacio: " + string.Join(", ", sugeridas.Select(s => $"«{s.Nombre}» ({ServicioCamaras.Kg(s.KgLibres)} kg libres)")) + ".";
+                throw new ReglaException("CAMARA_SIN_ESPACIO",
+                    $"«{camara.Nombre}» tiene {ServicioCamaras.Kg(Math.Max(0, libres))} kg libres y la entrada es de {ServicioCamaras.Kg(kgEntrada)} kg. Elige otra cámara o libera espacio.{sugerencia}", 409,
+                    new { campo = "camaraId", valor = camara.Codigo, motivo = "Sin espacio" });
+            }
+        }
+        // El texto conserva el nombre de la cámara (y el estante, si se indicó) para el historial y las lecturas antiguas.
+        var detalle = p.Ubicacion?.Trim() ?? "";
+        var existencia = new Existencia
+        {
+            LoteId = peso.LoteId,
+            ProductoId = peso.ProductoId,
+            CamaraId = camara.Id,
+            Ubicacion = detalle.Length == 0 ? camara.Nombre : camara.Nombre + " · " + detalle
+        };
         var entrada = new EntradaInventario
         {
             PesajeId = peso.Id,
@@ -291,6 +348,16 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             if (entrega.ResponsableId != actor.Id && !actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))
                 throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403);
         }
+        Camara? camaraElegida = null;
+        if (p.CamaraId is Guid camaraId)
+        {
+            camaraElegida = await db.Camaras.FindAsync(camaraId) ?? throw new ReglaException("CAMARA_NO_ENCONTRADA",
+                "Elige una cámara de la lista.", 404, new { campo = "camaraId", valor = camaraId, motivo = "No existe" });
+            Validar.NoEliminado(camaraElegida, $"La cámara {camaraElegida.Nombre}", "camaraId");
+        }
+        else if (string.IsNullOrWhiteSpace(p.Ubicacion))
+            throw new ReglaException("UBICACION_REQUERIDA", "Elige la cámara o el lugar donde se tomó la lectura.", 400,
+                new { campo = "camaraId", valor = (object?)null, motivo = "Obligatoria" });
         if (p.LoteId is not null)
         {
             var lote = await db.Lotes.FindAsync(p.LoteId) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
@@ -302,7 +369,8 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             EntregaId = p.EntregaId,
             Temperatura = p.Temperatura,
             Evaluacion = p.Evaluacion,
-            Ubicacion = p.Ubicacion.Trim(),
+            Ubicacion = string.IsNullOrWhiteSpace(p.Ubicacion) ? camaraElegida!.Nombre : p.Ubicacion.Trim(),
+            CamaraId = camaraElegida?.Id,
             Observacion = (p.Observacion?.Trim() ?? ""),
             Fecha = p.Fecha,
             InicioFalla = p.InicioFalla,
@@ -312,7 +380,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         if (p.Evaluacion == EvaluacionFrio.RECHAZADO)
         {
             if (camara)
-                await BloquearCamara(control.Ubicacion, p.InicioFalla!.Value, p.Fecha, control.Observacion);
+                await BloquearCamara(control.Ubicacion, control.CamaraId, p.InicioFalla!.Value, p.Fecha, control.Observacion);
             else if (p.LoteId is Guid loteId)
                 await BloquearLote(loteId, (p.Observacion?.Trim() ?? ""), null, p.InicioFalla);
             else
@@ -447,9 +515,11 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     /// <summary>Falla de una cámara: entra en revisión (bloqueado) todo lote que estuvo en ella desde el inicio de la falla hasta
     /// la lectura: el que seguía con stock y el que tuvo movimientos después del inicio. Lo que salió antes queda libre.
     /// Los derivados se bloquean solo si consumieron después del inicio. La incidencia deja anotado lo despachado en ese lapso.</summary>
-    private async Task BloquearCamara(string ubicacion, DateTime inicio, DateTime lectura, string observacion)
+    // Con cámara elegida se filtra por CamaraId: solo se bloquean los lotes de esa cámara. Las lecturas antiguas, sin
+    // cámara, conservan el filtro por el texto de la ubicación.
+    private async Task BloquearCamara(string ubicacion, Guid? camaraId, DateTime inicio, DateTime lectura, string observacion)
     {
-        var candidatas = await db.Existencias.Where(e => e.Ubicacion == ubicacion)
+        var candidatas = await db.Existencias.Where(e => camaraId != null ? e.CamaraId == camaraId : e.Ubicacion == ubicacion)
             .Select(e => new
             {
                 e.Id,

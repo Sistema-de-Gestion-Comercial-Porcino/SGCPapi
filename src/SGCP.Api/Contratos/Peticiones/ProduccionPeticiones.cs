@@ -22,12 +22,17 @@ public record InsumoPeticion(Guid ExistenciaId, decimal Cantidad, Guid Referenci
 public record LoteExternoPeticion(Guid ProductoId, [Required, StringLength(80)] string Codigo,
     [Required, StringLength(180)] string Referencia, [Required, StringLength(500)] string Procedencia,
     DateTime FechaProduccion, DateTime Vencimiento);
-public record PesajePeticion(Guid LoteId, decimal PesoBruto, decimal Tara,
-    [Required, StringLength(20)] string Unidad, [StringLength(1000)] string Observacion = "");
-public record EntradaPeticion(Guid PesajeId, [Required, StringLength(180)] string Ubicacion);
+/// <summary>Pesaje de un lote. En kg o g se envían <paramref name="PesoBruto"/> y <paramref name="Tara"/>; en un lote por
+/// unidad se envía solo <paramref name="Cantidad"/> (entera).</summary>
+public record PesajePeticion(Guid LoteId, decimal? PesoBruto, decimal? Tara,
+    [Required, StringLength(20)] string Unidad, [StringLength(1000)] string Observacion = "", decimal? Cantidad = null);
+/// <summary>Entrada física: se elige la cámara de la lista; <paramref name="Ubicacion"/> es un detalle opcional (estante o nivel).</summary>
+public record EntradaPeticion(Guid PesajeId, Guid CamaraId, [StringLength(90)] string? Ubicacion = null);
 public record ReservaPeticion(Guid DetallePedidoId, Guid ExistenciaId, decimal Cantidad);
+/// <summary>Lectura de frío. Desde S-E la cámara se elige de la lista (<paramref name="CamaraId"/>); <paramref name="Ubicacion"/>
+/// queda como texto (se completa con el nombre de la cámara si llega vacío) y es obligatoria solo sin cámara.</summary>
 public record FrioPeticion(Guid? LoteId, decimal Temperatura, [property: JsonRequired] EvaluacionFrio Evaluacion,
-    [Required, StringLength(180)] string Ubicacion, DateTime Fecha,
-    [Required, StringLength(1000)] string Observacion, Guid? EntregaId = null, DateTime? InicioFalla = null);
+    [StringLength(180)] string? Ubicacion, DateTime Fecha,
+    [Required, StringLength(1000)] string Observacion, Guid? EntregaId = null, DateTime? InicioFalla = null, Guid? CamaraId = null);
 public record CargoPeticion(Guid PedidoId, [Required, StringLength(300)] string Concepto, decimal Importe,
     [Required, StringLength(300)] string AcuerdoServicio, DateTime PrestadoEn);

@@ -24,6 +24,11 @@ public class ControlFrio : IEliminable
         get; set;
     }
     public string Ubicacion { get; set; } = string.Empty;
+    /// <summary>Cámara controlada; nula en lecturas anteriores a la gestión de cámaras (esas conservan el texto).</summary>
+    public Guid? CamaraId
+    {
+        get; set;
+    }
     public EvaluacionFrio Evaluacion
     {
         get; set;

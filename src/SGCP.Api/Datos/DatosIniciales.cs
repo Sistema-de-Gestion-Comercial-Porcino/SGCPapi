@@ -122,6 +122,7 @@ public static class DatosIniciales
         }
         await db.SaveChangesAsync();
         await CorregirCargosAnteriores(db);
+        await CamarasDesdeUbicaciones(db);
         await tx.CommitAsync();
     }
 
@@ -161,5 +162,52 @@ public static class DatosIniciales
             e.ResolucionComercial = t.Frase + e.ResolucionComercial[t.Codigo.Length..];
         }
         await db.SaveChangesAsync();
+    }
+
+    // S-E (v5.2.2): antes de las cámaras, la ubicación de cada existencia era texto libre. Cada texto distinto pasa a ser
+    // una cámara CAM-001, CAM-002… (REFRIGERACION, 1000 kg, 0 a 4 °C, con el texto como nombre) y se enlazan con ella
+    // las existencias y los controles de frío que tenían ese texto. «Cámara 1» y «camara 1 » son la misma cámara.
+    // Es idempotente: si la cámara ya existe (mismo nombre) solo se enlaza, y lo ya enlazado no se vuelve a tocar.
+    private static async Task CamarasDesdeUbicaciones(SgcpContext db)
+    {
+        var textos = await db.Existencias.Where(e => e.CamaraId == null && e.Ubicacion != "").Select(e => e.Ubicacion).Distinct().ToListAsync();
+        if (textos.Count == 0)
+            return;
+        var camaras = await db.Camaras.ToListAsync();
+        var porClave = camaras.GroupBy(c => ClaveUbicacion(c.Nombre)).ToDictionary(g => g.Key, g => g.First());
+        var numero = camaras.Select(c => c.Codigo.StartsWith("CAM-") && int.TryParse(c.Codigo[4..], out var n) ? n : 0).DefaultIfEmpty(0).Max();
+        foreach (var texto in textos.OrderBy(t => t))
+        {
+            var clave = ClaveUbicacion(texto);
+            if (clave.Length == 0 || porClave.ContainsKey(clave))
+                continue;
+            var camara = new Camara
+            {
+                Codigo = $"CAM-{++numero:000}",
+                Nombre = texto.Trim().Length <= 80 ? texto.Trim() : texto.Trim()[..80],
+                Tipo = TipoCamara.REFRIGERACION,
+                CapacidadKg = 1000,
+                TemperaturaMinima = 0,
+                TemperaturaMaxima = 4,
+                Activa = true
+            };
+            db.Camaras.Add(camara);
+            porClave[clave] = camara;
+        }
+        foreach (var existencia in await db.Existencias.Where(e => e.CamaraId == null && e.Ubicacion != "").ToListAsync())
+            if (porClave.TryGetValue(ClaveUbicacion(existencia.Ubicacion), out var camara))
+                existencia.CamaraId = camara.Id;
+        foreach (var control in await db.ControlesFrio.Where(c => c.CamaraId == null && c.Ubicacion != "").ToListAsync())
+            if (porClave.TryGetValue(ClaveUbicacion(control.Ubicacion), out var camara))
+                control.CamaraId = camara.Id;
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Clave para comparar ubicaciones escritas a mano: sin tildes, en minúsculas y con un solo espacio.</summary>
+    public static string ClaveUbicacion(string texto)
+    {
+        var sinTildes = new string(texto.Normalize(System.Text.NormalizationForm.FormD)
+            .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark).ToArray());
+        return string.Join(' ', sinTildes.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
     }
 }
