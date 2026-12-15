@@ -162,6 +162,34 @@ public static class ErroresYTablero
                 "Un ajuste negativo por resolución reduce el saldo del tablero");
             Check(descontado["entregasPorRepartidor"]!.AsArray().Any(x => x!["nombre"]!.ToString() == "Repartidor Victor" && x["entregadas"]!.GetValue<int>() == 1),
                 "Una entrega resuelta actualiza el gráfico de repartidores");
+            // D-B · La entrega quedó ENTREGADA: emitir, consultar, PDF, anular y volver a emitir.
+            var nota = await Ok("POST", $"pedidos/{pedido}/nota-venta");
+            var notaId = nota["id"]!.ToString();
+            var numeroNota = nota["numero"]!.GetValue<int>();
+            Check(nota["codigo"]!.ToString() == $"NV-{numeroNota:000000}" && nota["total"]!.GetValue<decimal>() > 0,
+                "La nota emitida recibe correlativo NV y total de cargos entregados");
+            var notaConsultada = await Ok("GET", $"notas-venta/{notaId}");
+            Check(notaConsultada["lineas"] is JsonArray lineasNota && lineasNota.Count > 0,
+                "La consulta conserva las líneas comerciales de la nota");
+            using (var pdfNota = await http.GetAsync($"notas-venta/{notaId}/pdf"))
+                Check(pdfNota.IsSuccessStatusCode && pdfNota.Content.Headers.ContentType?.MediaType == "application/pdf"
+                    && (await pdfNota.Content.ReadAsByteArrayAsync()).Length > 500,
+                    "La nota genera un PDF descargable");
+            var repetida = await Call("POST", $"pedidos/{pedido}/nota-venta");
+            Check(repetida.Estado == 409 && repetida.Json?["codigo"]?.ToString() == "NOTA_YA_EMITIDA",
+                "No se permite emitir dos notas vigentes para el mismo pedido");
+            http.DefaultRequestHeaders.Authorization = new("Bearer", sesionesPerfiles["vic.comprador"]);
+            using (var pdfAjeno = await http.GetAsync($"notas-venta/{notaId}/pdf"))
+                Check((int)pdfAjeno.StatusCode == 403, "El PDF de una nota ajena respeta permisos del comprador");
+            http.DefaultRequestHeaders.Authorization = new("Bearer", acceso["token"]!.ToString());
+            var anulacion = await Call("POST", $"notas-venta/{notaId}/anular", new { motivo = "Prueba de anulación comercial" });
+            Check(anulacion.Estado == 204, "La nota se anula conservando el motivo");
+            var notaAnulada = await Ok("GET", $"notas-venta/{notaId}");
+            Check(notaAnulada["anulada"]!.GetValue<bool>() && notaAnulada["motivoAnulacion"]!.ToString() == "Prueba de anulación comercial",
+                "La consulta identifica la nota anulada y su motivo");
+            var nuevaNota = await Ok("POST", $"pedidos/{pedido}/nota-venta");
+            Check(nuevaNota["numero"]!.GetValue<int>() == numeroNota + 1,
+                "Una nueva emisión después de anular conserva el correlativo histórico");
             var rango = await Ok("GET", "tablero?desde=2026-01-01&hasta=2026-01-03");
             Check(rango["serie"]!.AsArray().Count == 3 && rango["serie"]!.AsArray().All(x => x!["cobrado"]!.GetValue<decimal>() == 0), "La serie incluye días sin movimiento con cero");
             var roles = (await Ok("GET", "roles")).AsArray();

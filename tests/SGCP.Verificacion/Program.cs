@@ -327,6 +327,7 @@ try
     // El módulo del tablero crea stock y entregas propios; va al final porque Sprints234 comprueba el inventario inicialmente vacío.
     // Se ejecuta también cuando no se solicita --s234-sqlite.
     await ErroresYTablero.Ejecutar(http);
+    await NotasVenta.Ejecutar(http);
 }
 finally
 {
