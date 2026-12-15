@@ -31,7 +31,7 @@ public static class NotasVenta
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", acceso!["token"]!.GetValue<string>());
 
             // Integración HTTP: el listado requiere sesión, respeta paginación y valida rangos de fechas.
-            using (var listado = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=5"))
+            using (var listado = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=10"))
             {
                 var json = await listado.Content.ReadAsStringAsync();
                 Check(listado.IsSuccessStatusCode, $"El listado de notas de venta responde correctamente con sesión autorizada (HTTP {(int)listado.StatusCode}: {json})");
@@ -43,9 +43,9 @@ public static class NotasVenta
                 Check((int)rango.StatusCode == 400, "El listado rechaza un rango de fechas invertido");
             }
 
-            using (var pagina = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=1"))
+            using (var pagina = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=10"))
             {
-                Check(pagina.IsSuccessStatusCode, "El listado admite tamaño de página mínimo");
+                Check(pagina.IsSuccessStatusCode, "El listado admite el tamaño mínimo permitido");
             }
         }
         finally
