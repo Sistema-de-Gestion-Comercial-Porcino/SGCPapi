@@ -2967,5 +2967,3 @@ namespace SGCP.Api.Datos.Migraciones
         }
     }
 }
-    }
-}

@@ -2976,5 +2976,3 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
         }
     }
 }
-    }
-}
