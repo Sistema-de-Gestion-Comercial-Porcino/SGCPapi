@@ -71,10 +71,35 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
 
     public Task<Guid> Pesar(PesajePeticion p) => unidad.Ejecutar(async () =>
     {
-        Validar.Cantidad(p.PesoBruto);
-        if (p.Tara < 0 || p.Tara >= p.PesoBruto || decimal.Round(p.Tara, 3) != p.Tara)
-            throw new ReglaException("TARA_INVALIDA", "La tara debe ser no negativa y menor al peso bruto.", 400);
         var lote = await LoteApto(p.LoteId);
+        var porUnidad = lote.Unidad == "unidad";
+        // Un lote por unidad (por ejemplo cabezas de cerdo) se cuenta: la cantidad es entera y mayor que cero.
+        if (porUnidad && (p.Cantidad is not decimal cantidad || cantidad <= 0 || cantidad > 999999999m || cantidad != decimal.Truncate(cantidad)))
+            throw new ReglaException("PESAJE_CANTIDAD_INVALIDA",
+                $"El lote {lote.Codigo} se cuenta por unidad: escribe una cantidad entera mayor que cero (por ejemplo 5, no 5,5).", 400,
+                new { campo = "Cantidad", valor = p.Cantidad, motivo = "Debe ser entera" });
+        if (porUnidad && (p.PesoBruto is not null || p.Tara is not null))
+        {
+            var producto = await db.Productos.Where(x => x.Id == lote.ProductoId).Select(x => x.Nombre).FirstOrDefaultAsync();
+            throw new ReglaException("PESAJE_UNIDAD_SIN_PESO",
+                $"El lote {lote.Codigo} de «{producto}» se cuenta por unidad: no lleva peso bruto ni tara, solo la cantidad.", 400,
+                new { campo = p.PesoBruto is not null ? "PesoBruto" : "Tara", valor = p.PesoBruto ?? p.Tara, motivo = "No corresponde por unidad" });
+        }
+        // Por unidad la cantidad hace de bruto y la tara es cero; en kg o g se valida el peso como siempre.
+        if (!porUnidad && p.Cantidad is not null)
+            throw new ReglaException("PESAJE_CANTIDAD_NO_CORRESPONDE",
+                $"El lote {lote.Codigo} se pesa en {lote.Unidad}: registra el peso bruto y la tara, no una cantidad.", 400,
+                new { campo = "Cantidad", valor = p.Cantidad, motivo = "Solo para lotes por unidad" });
+        var bruto = porUnidad ? p.Cantidad!.Value : p.PesoBruto ?? 0;
+        var tara = porUnidad ? 0 : p.Tara ?? 0;
+        if (!porUnidad && (bruto <= 0 || bruto > 999999999m || decimal.Round(bruto, 3) != bruto))
+            throw new ReglaException("CANTIDAD_INVALIDA",
+                $"El peso bruto del lote {lote.Codigo} debe ser mayor que cero, en {lote.Unidad} y con hasta tres decimales.", 400,
+                new { campo = "PesoBruto", valor = p.PesoBruto, motivo = "Peso inválido" });
+        if (tara < 0 || tara >= bruto || decimal.Round(tara, 3) != tara)
+            throw new ReglaException("TARA_INVALIDA",
+                $"La tara del lote {lote.Codigo} debe ser cero o positiva y menor que el peso bruto ({bruto:0.###} {lote.Unidad}).", 400,
+                new { campo = "Tara", valor = p.Tara, motivo = "Mayor o igual al bruto" });
         if (lote.Unidad != p.Unidad)
             throw new ReglaException("UNIDAD_INCOMPATIBLE", "El pesaje debe usar la unidad del producto.");
         if (await db.Pesajes.AnyAsync(x => x.LoteId == lote.Id))
@@ -83,9 +108,10 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         {
             LoteId = lote.Id,
             ProductoId = lote.ProductoId,
-            PesoBruto = p.PesoBruto,
-            Tara = p.Tara,
-            Neto = p.PesoBruto - p.Tara,
+            // Por unidad: bruto = neto = cantidad y tara cero. La entrada física suma ese neto sin cambios.
+            PesoBruto = porUnidad ? p.Cantidad!.Value : bruto,
+            Tara = porUnidad ? 0 : tara,
+            Neto = porUnidad ? p.Cantidad!.Value : bruto - tara,
             Unidad = p.Unidad,
             Fecha = DateTime.UtcNow,
             ResponsableId = actor.Id,

@@ -12,6 +12,7 @@ public static class PendientesSebastian
     private static string sufijo = "";
     private static string productoKg = "";
     private static int camaras;
+    private static int productos;
 
     private static void Check(bool valor, string texto)
     {
@@ -49,6 +50,7 @@ public static class PendientesSebastian
         http = cliente;
         numero = 0;
         camaras = 0;
+        productos = 0;
         sufijo = Guid.NewGuid().ToString("N")[..4].ToUpperInvariant();
         var anterior = http.DefaultRequestHeaders.Authorization;
         var login = await Ok("POST", "auth/login", new { login = "admin", clave = "Prueba-local-2026!" });
@@ -56,6 +58,8 @@ public static class PendientesSebastian
         try
         {
             productoKg = await Producto("kg");
+            await PesajePorUnidad();
+            await PesajeEnKg();
             await CamarasAltaEdicionEstado();
             await EntradaSinEspacioEInactiva();
             await RechazoDeUnaCamara();
@@ -66,6 +70,43 @@ public static class PendientesSebastian
             http.DefaultRequestHeaders.Authorization = anterior;
         }
         Console.WriteLine($"RESULTADO PENDIENTES SEBASTIÁN: {numero} comprobaciones correctas.");
+    }
+
+    /// <summary>S-A · un lote por unidad se pesa con una cantidad entera, sin bruto ni tara.</summary>
+    private static async Task PesajePorUnidad()
+    {
+        var cabeza = await Producto("unidad", "DERIVADO", "Cabeza de cerdo " + sufijo);
+        var camara = await Camara("Cámara de cabezas", 500);
+        var lote = await LoteExterno(cabeza);
+        var decimales = await Call("POST", "pesajes", new { loteId = lote, unidad = "unidad", cantidad = 5.5m });
+        Check(decimales.Estado == 400 && Codigo(decimales.Json) == "PESAJE_CANTIDAD_INVALIDA" && Campo(decimales.Json) == "Cantidad",
+            "Por unidad, 5,5 se rechaza: PESAJE_CANTIDAD_INVALIDA en el campo Cantidad");
+        var conPeso = await Call("POST", "pesajes", new { loteId = lote, unidad = "unidad", cantidad = 5m, pesoBruto = 5.5m, tara = 0.5m });
+        Check(conPeso.Estado == 400 && Codigo(conPeso.Json) == "PESAJE_UNIDAD_SIN_PESO" && Mensaje(conPeso.Json).Contains("Cabeza de cerdo " + sufijo),
+            "Por unidad no se aceptan bruto ni tara: PESAJE_UNIDAD_SIN_PESO con el lote y el producto");
+        var pesaje = Id(await Ok("POST", "pesajes", new { loteId = lote, unidad = "unidad", cantidad = 5m }));
+        var guardado = (await Ok("GET", $"pesajes?loteId={lote}"))["elementos"]!.AsArray().Single()!;
+        Check(guardado["neto"]!.GetValue<decimal>() == 5 && guardado["pesoBruto"]!.GetValue<decimal>() == 5 && guardado["tara"]!.GetValue<decimal>() == 0,
+            "Por unidad se guarda neto = bruto = 5 y tara 0");
+        await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = camara });
+        var existencia = (await Ok("GET", $"existencias?camaraId={camara}"))["elementos"]!.AsArray().Single()!;
+        Check(existencia["cantidadFisica"]!.GetValue<decimal>() == 5 && existencia["disponible"]!.GetValue<decimal>() == 5 && existencia["unidad"]!.ToString() == "unidad",
+            "Al dar entrada hay 5 unidades disponibles, no 5 kg");
+    }
+
+    /// <summary>S-A · en kg el pesaje sigue igual: bruto menos tara, y no admite una cantidad.</summary>
+    private static async Task PesajeEnKg()
+    {
+        var lote = await LoteExterno(productoKg);
+        var conCantidad = await Call("POST", "pesajes", new { loteId = lote, unidad = "kg", pesoBruto = 12.5m, tara = 0.5m, cantidad = 12m });
+        Check(conCantidad.Estado == 400 && Codigo(conCantidad.Json) == "PESAJE_CANTIDAD_NO_CORRESPONDE" && Campo(conCantidad.Json) == "Cantidad",
+            "En un lote en kg, enviar Cantidad responde PESAJE_CANTIDAD_NO_CORRESPONDE");
+        var taraMala = await Call("POST", "pesajes", new { loteId = lote, unidad = "kg", pesoBruto = 12.5m, tara = 13m });
+        Check(taraMala.Estado == 400 && Codigo(taraMala.Json) == "TARA_INVALIDA" && Campo(taraMala.Json) == "Tara",
+            "La tara mayor que el bruto sigue rechazada, ahora en el campo Tara y con el lote");
+        await Ok("POST", "pesajes", new { loteId = lote, unidad = "kg", pesoBruto = 12.5m, tara = 0.5m });
+        var guardado = (await Ok("GET", $"pesajes?loteId={lote}"))["elementos"]!.AsArray().Single()!;
+        Check(guardado["neto"]!.GetValue<decimal>() == 12 && guardado["tara"]!.GetValue<decimal>() == 0.5m, "Bruto 12,5 y tara 0,5 dan neto 12 kg, como antes");
     }
 
     private static async Task CamarasAltaEdicionEstado()
@@ -196,7 +237,7 @@ public static class PendientesSebastian
     /// <summary>Producto propio de estas pruebas (con su clasificación), para no tocar el catálogo que usan los demás módulos.</summary>
     private static async Task<string> Producto(string unidad, string familia = "CARNE_FRESCA", string? nombre = null)
     {
-        var codigo = "PS" + sufijo + unidad.ToUpperInvariant()[..1] + familia[..1];
+        var codigo = $"PS{sufijo}{++productos:00}";
         var clasificacion = Id(await Ok("POST", "clasificaciones", new { codigo, nombre = "Prueba S " + codigo, familia, descripcion = "" }));
         return Id(await Ok("POST", "productos", new { codigo, nombre = nombre ?? "Prueba S " + codigo, presentacion = "Prueba", unidadVenta = unidad, descripcion = "", clasificacionProductoId = clasificacion }));
     }
@@ -205,7 +246,10 @@ public static class PendientesSebastian
     private static async Task<string> Ingresar(string camara, decimal neto, string? producto = null, string unidad = "kg")
     {
         var lote = await LoteExterno(producto ?? productoKg);
-        var pesaje = Id(await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = neto + 0.5m, tara = 0.5m, unidad }));
+        // Un lote por unidad se pesa con su cantidad entera (S-A).
+        var pesaje = Id(await Ok("POST", "pesajes", unidad == "unidad"
+            ? new { loteId = lote, pesoBruto = (decimal?)null, tara = (decimal?)null, unidad, cantidad = (decimal?)neto }
+            : new { loteId = lote, pesoBruto = (decimal?)neto + 0.5m, tara = (decimal?)0.5m, unidad, cantidad = (decimal?)null }));
         await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = camara });
         return lote;
     }
