@@ -1,3 +1,6 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using SGCP.Api.Comun;
 
 /// <summary>
@@ -19,22 +22,35 @@ public static class NotasVenta
     {
         ImporteEnLetrasCasos();
 
-        // Integración HTTP: el listado requiere sesión, respeta paginación y valida rangos de fechas.
-        using (var listado = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=5"))
+        var autorizacionOriginal = http.DefaultRequestHeaders.Authorization;
+        try
         {
-            Check(listado.IsSuccessStatusCode, "El listado de notas de venta responde correctamente con sesión autorizada");
-            var json = await listado.Content.ReadAsStringAsync();
-            Check(json.Contains("elementos", StringComparison.OrdinalIgnoreCase), "El listado devuelve la estructura paginada");
-        }
+            using var login = await http.PostAsJsonAsync("auth/login", new { login = "admin", clave = "Prueba-local-2026!" });
+            var acceso = await login.Content.ReadFromJsonAsync<JsonObject>();
+            Check(login.IsSuccessStatusCode && acceso?["token"] is not null, "Se obtiene sesión autorizada para probar notas de venta");
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", acceso!["token"]!.GetValue<string>());
 
-        using (var rango = await http.GetAsync("notas-venta?desde=2026-12-20&hasta=2026-12-01"))
-        {
-            Check((int)rango.StatusCode == 400, "El listado rechaza un rango de fechas invertido");
-        }
+            // Integración HTTP: el listado requiere sesión, respeta paginación y valida rangos de fechas.
+            using (var listado = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=5"))
+            {
+                var json = await listado.Content.ReadAsStringAsync();
+                Check(listado.IsSuccessStatusCode, $"El listado de notas de venta responde correctamente con sesión autorizada (HTTP {(int)listado.StatusCode}: {json})");
+                Check(json.Contains("elementos", StringComparison.OrdinalIgnoreCase), "El listado devuelve la estructura paginada");
+            }
 
-        using (var pagina = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=1"))
+            using (var rango = await http.GetAsync("notas-venta?desde=2026-12-20&hasta=2026-12-01"))
+            {
+                Check((int)rango.StatusCode == 400, "El listado rechaza un rango de fechas invertido");
+            }
+
+            using (var pagina = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=1"))
+            {
+                Check(pagina.IsSuccessStatusCode, "El listado admite tamaño de página mínimo");
+            }
+        }
+        finally
         {
-            Check(pagina.IsSuccessStatusCode, "El listado admite tamaño de página mínimo");
+            http.DefaultRequestHeaders.Authorization = autorizacionOriginal;
         }
     }
 
