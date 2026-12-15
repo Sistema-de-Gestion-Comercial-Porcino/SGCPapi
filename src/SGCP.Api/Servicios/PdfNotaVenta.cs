@@ -62,10 +62,11 @@ internal static class PdfNotaVenta
         T("Saldo: Bs " + saldo.ToString("N2", Cultura), bold, left, y);
         if (nota.Anulada)
         {
+            var estado = g.Save();
             g.RotateAtTransform(-25, new XPoint(page.Width.Point / 2, page.Height.Point / 2));
             g.DrawString("ANULADA", new XFont("SGCP-Reporte", 42, XFontStyleEx.Bold),
                 new XSolidBrush(XColor.FromArgb(150, 170, 0, 0)), new XPoint(page.Width.Point / 2 - 100, page.Height.Point / 2));
-            g.ResetTransform();
+            g.Restore(estado);
             T("Motivo: " + nota.MotivoAnulacion, bold, left, y + 22);
         }
         var firmaY = page.Height.Point - 68;

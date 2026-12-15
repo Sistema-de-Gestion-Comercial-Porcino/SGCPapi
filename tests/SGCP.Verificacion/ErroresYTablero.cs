@@ -162,6 +162,30 @@ public static class ErroresYTablero
                 "Un ajuste negativo por resolución reduce el saldo del tablero");
             Check(descontado["entregasPorRepartidor"]!.AsArray().Any(x => x!["nombre"]!.ToString() == "Repartidor Victor" && x["entregadas"]!.GetValue<int>() == 1),
                 "Una entrega resuelta actualiza el gráfico de repartidores");
+            var rango = await Ok("GET", "tablero?desde=2026-01-01&hasta=2026-01-03");
+            Check(rango["serie"]!.AsArray().Count == 3 && rango["serie"]!.AsArray().All(x => x!["cobrado"]!.GetValue<decimal>() == 0), "La serie incluye días sin movimiento con cero");
+            var roles = (await Ok("GET", "roles")).AsArray();
+            var sesionesPerfiles = new Dictionary<string, string>();
+            foreach (var perfil in new[] { "ALMACEN", "ADMINISTRADOR", "FINANZAS", "PROPIETARIO" })
+            {
+                var rol = roles.Single(x => x!["nombre"]!.ToString() == perfil)!["id"]!.ToString();
+                var login = "vic." + perfil.ToLowerInvariant();
+                await Ok("POST", "usuarios", new { nombre = "Prueba " + perfil, login, correo = login + "@prueba.local", telefono = "70000000", clave = "Prueba-Victor-2026!", roles = new[] { rol } });
+                if (perfil == "ALMACEN") await Error("usuarios", new { nombre = "Correo duplicado", login = "vic.otro.correo", correo = login + "@prueba.local", telefono = "70000000", clave = "Prueba-Victor-2026!", roles = new[] { rol } }, 409, "Correo", login + "@prueba.local");
+                var sesion = await Ok("POST", "auth/login", new { login, clave = "Prueba-Victor-2026!" });
+                sesionesPerfiles[login] = sesion["token"]!.ToString();
+                http.DefaultRequestHeaders.Authorization = new("Bearer", sesion["token"]!.ToString());
+                var vista = await Ok("GET", "tablero");
+                Check(perfil == "PROPIETARIO" ? vista["cobrado"] is not null && vista["inventario"] is not null
+                    : perfil == "FINANZAS" ? vista["cobrado"] is not null && vista["inventario"] is null
+                    : vista["cobrado"] is null && vista["porCobrar"] is null && vista["inventario"] is not null,
+                    $"{perfil}: la API devuelve solo sus bloques autorizados");
+                http.DefaultRequestHeaders.Authorization = new("Bearer", acceso["token"]!.ToString());
+            }
+            await Ok("POST", "auth/registro-comprador", new { nombre = "Comprador Victor", login = "vic.comprador", correo = "vic.comprador@prueba.local", clave = "Prueba-Victor-2026!", telefono = "70000000" });
+            var comprador = await Ok("POST", "auth/login", new { login = "vic.comprador", clave = "Prueba-Victor-2026!" });
+            sesionesPerfiles["vic.comprador"] = comprador["token"]!.ToString();
+            http.DefaultRequestHeaders.Authorization = new("Bearer", acceso["token"]!.ToString());
             // D-B · La entrega quedó ENTREGADA: emitir, consultar, PDF, anular y volver a emitir.
             var nota = await Ok("POST", $"pedidos/{pedido}/nota-venta");
             var notaId = nota["id"]!.ToString();
@@ -190,29 +214,6 @@ public static class ErroresYTablero
             var nuevaNota = await Ok("POST", $"pedidos/{pedido}/nota-venta");
             Check(nuevaNota["numero"]!.GetValue<int>() == numeroNota + 1,
                 "Una nueva emisión después de anular conserva el correlativo histórico");
-            var rango = await Ok("GET", "tablero?desde=2026-01-01&hasta=2026-01-03");
-            Check(rango["serie"]!.AsArray().Count == 3 && rango["serie"]!.AsArray().All(x => x!["cobrado"]!.GetValue<decimal>() == 0), "La serie incluye días sin movimiento con cero");
-            var roles = (await Ok("GET", "roles")).AsArray();
-            var sesionesPerfiles = new Dictionary<string, string>();
-            foreach (var perfil in new[] { "ALMACEN", "ADMINISTRADOR", "FINANZAS", "PROPIETARIO" })
-            {
-                var rol = roles.Single(x => x!["nombre"]!.ToString() == perfil)!["id"]!.ToString();
-                var login = "vic." + perfil.ToLowerInvariant();
-                await Ok("POST", "usuarios", new { nombre = "Prueba " + perfil, login, correo = login + "@prueba.local", telefono = "70000000", clave = "Prueba-Victor-2026!", roles = new[] { rol } });
-                if (perfil == "ALMACEN") await Error("usuarios", new { nombre = "Correo duplicado", login = "vic.otro.correo", correo = login + "@prueba.local", telefono = "70000000", clave = "Prueba-Victor-2026!", roles = new[] { rol } }, 409, "Correo", login + "@prueba.local");
-                var sesion = await Ok("POST", "auth/login", new { login, clave = "Prueba-Victor-2026!" });
-                sesionesPerfiles[login] = sesion["token"]!.ToString();
-                http.DefaultRequestHeaders.Authorization = new("Bearer", sesion["token"]!.ToString());
-                var vista = await Ok("GET", "tablero");
-                Check(perfil == "PROPIETARIO" ? vista["cobrado"] is not null && vista["inventario"] is not null
-                    : perfil == "FINANZAS" ? vista["cobrado"] is not null && vista["inventario"] is null
-                    : vista["cobrado"] is null && vista["porCobrar"] is null && vista["inventario"] is not null,
-                    $"{perfil}: la API devuelve solo sus bloques autorizados");
-                http.DefaultRequestHeaders.Authorization = new("Bearer", acceso["token"]!.ToString());
-            }
-            await Ok("POST", "auth/registro-comprador", new { nombre = "Comprador Victor", login = "vic.comprador", correo = "vic.comprador@prueba.local", clave = "Prueba-Victor-2026!", telefono = "70000000" });
-            var comprador = await Ok("POST", "auth/login", new { login = "vic.comprador", clave = "Prueba-Victor-2026!" });
-            sesionesPerfiles["vic.comprador"] = comprador["token"]!.ToString();
             http.DefaultRequestHeaders.Authorization = new("Bearer", comprador["token"]!.ToString());
             Check((await Call("GET", "tablero")).Estado == 403 && (await Call("GET", "resumen")).Estado == 200, "El comprador conserva su resumen y no accede al tablero interno");
             var tarde = new DateTime(2026, 12, 12, 3, 30, 0, DateTimeKind.Utc);
