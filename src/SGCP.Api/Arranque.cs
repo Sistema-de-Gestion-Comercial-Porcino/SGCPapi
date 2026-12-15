@@ -58,7 +58,7 @@ public static class Arranque
         b.Services.AddScoped<ServicioProduccion>();
         b.Services.AddScoped<ServicioFinanzas>();
         b.Services.AddScoped<ServicioTablero>();
-        b.Services.AddScoped<IAlertasCamarasTablero, AlertasCamarasTableroPendientes>();
+        b.Services.AddScoped<IAlertasCamarasTablero, AlertasCamarasTablero>();
         b.Services.AddSingleton(TimeProvider.System);
         b.Services.AddScoped<SGCP.Api.Patrones.Reportes.ReportesFacade>();
         b.Services.AddSingleton<ExportadorReportes>();
