@@ -2908,6 +2908,17 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.NotaVenta", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Cliente", null).WithMany().HasForeignKey("ClienteId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null).WithMany().HasForeignKey("AnuladaPorId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null).WithMany().HasForeignKey("EmitidaPorId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Pedido", null).WithMany().HasForeignKey("PedidoId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.NotaVentaLinea", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.NotaVenta", null).WithMany("Lineas").HasForeignKey("NotaVentaId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ClasificacionProducto", b =>
                 {
@@ -2936,6 +2947,11 @@ namespace SGCP.Api.Datos.Migraciones
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Producto", b =>
                 {
                     b.Navigation("Precios");
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.NotaVenta", b =>
+                {
+                    b.Navigation("Lineas");
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Usuario", b =>
