@@ -15,10 +15,27 @@ public static class NotasVenta
         Console.WriteLine("OK NV " + ++total + " · " + nombre);
     }
 
-    public static Task Ejecutar(HttpClient http)
+    public static async Task Ejecutar(HttpClient http)
     {
         ImporteEnLetrasCasos();
-        return Task.CompletedTask;
+
+        // Integración HTTP: el listado requiere sesión, respeta paginación y valida rangos de fechas.
+        using (var listado = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=5"))
+        {
+            Check(listado.IsSuccessStatusCode, "El listado de notas de venta responde correctamente con sesión autorizada");
+            var json = await listado.Content.ReadAsStringAsync();
+            Check(json.Contains("elementos", StringComparison.OrdinalIgnoreCase), "El listado devuelve la estructura paginada");
+        }
+
+        using (var rango = await http.GetAsync("notas-venta?desde=2026-12-20&hasta=2026-12-01"))
+        {
+            Check((int)rango.StatusCode == 400, "El listado rechaza un rango de fechas invertido");
+        }
+
+        using (var pagina = await http.GetAsync("notas-venta?pagina=1&tamanoPagina=1"))
+        {
+            Check(pagina.IsSuccessStatusCode, "El listado admite tamaño de página mínimo");
+        }
     }
 
     private static void ImporteEnLetrasCasos()
