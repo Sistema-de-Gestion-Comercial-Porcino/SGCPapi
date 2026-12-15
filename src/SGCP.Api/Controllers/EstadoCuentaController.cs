@@ -19,7 +19,7 @@ public class EstadoCuentaController(SgcpContext db, ServicioEstadoCuenta servici
         if (cliente.EliminadoEn is not null) throw new ReglaException("REGISTRO_ELIMINADO", "El cliente está en la papelera.", 409);
         actor.VerCliente(id);
         var inicio = desde ?? new DateOnly(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
-        var fin = hasta ?? DateOnly.FromDateTime(HoraBolivia.Dia(DateTime.UtcNow));
+        var fin = hasta ?? HoraBolivia.Dia(DateTime.UtcNow);
         if (inicio > fin) throw new ReglaException("FILTRO_INVALIDO", "El rango de fechas no es válido.", 400).ConDetalle("Desde", desde, "Debe ser anterior o igual a Hasta.");
         var movimientos = await servicio.Movimientos(id, inicio, fin);
         var saldo = movimientos.LastOrDefault()?.Saldo ?? 0m;
