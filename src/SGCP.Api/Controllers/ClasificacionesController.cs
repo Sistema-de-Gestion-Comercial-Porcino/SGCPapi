@@ -27,7 +27,7 @@ public class ClasificacionesController(SgcpContext db, ServicioCatalogo servicio
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Ver(Guid id) => Ok(await db.ClasificacionesProducto.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO",
             "Clasificación no encontrada.",
-            404));
+            404).ConDetalle("Id", null, "Clasificación seleccionada"));
     [HttpPost,
             Authorize(Policy = "catalogo.administrar")]
     public async Task<IActionResult> Crear(ClasificacionPeticion p) => StatusCode(201,

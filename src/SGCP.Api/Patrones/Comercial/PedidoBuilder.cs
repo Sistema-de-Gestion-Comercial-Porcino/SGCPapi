@@ -18,8 +18,16 @@ public class PedidoBuilder
             decimal precioAcordado,
             decimal costoReferenciaAcordado)
     {
-        if (construido || cantidad <= 0 || precioAcordado <= 0 || costoReferenciaAcordado <= 0 || string.IsNullOrWhiteSpace(unidad))
-            throw new ReglaException("DETALLE_INVALIDO", "El detalle requiere cantidad, unidad, precio y costo válidos.", 400);
+        if (construido)
+            throw ReglaException.EnCampo("DETALLE_INVALIDO", "El pedido ya fue construido. Inicia otra confirmación para agregar productos.", "CotizacionId");
+        if (cantidad <= 0)
+            throw ReglaException.EnCampo("DETALLE_INVALIDO", $"Pedido {pedido.Codigo}: la cantidad del producto debe ser positiva. Corrige la cotización antes de confirmar.", "Cantidad", cantidad);
+        if (precioAcordado <= 0)
+            throw ReglaException.EnCampo("DETALLE_INVALIDO", $"Pedido {pedido.Codigo}: el precio acordado debe ser positivo. Revisa la cotización.", "PrecioUnitario", precioAcordado);
+        if (costoReferenciaAcordado <= 0)
+            throw ReglaException.EnCampo("DETALLE_INVALIDO", $"Pedido {pedido.Codigo}: el producto no tiene un costo de referencia positivo. Revisa su vigencia antes de confirmar.", "CostoReferencia", costoReferenciaAcordado);
+        if (string.IsNullOrWhiteSpace(unidad))
+            throw ReglaException.EnCampo("DETALLE_INVALIDO", $"Pedido {pedido.Codigo}: el producto necesita una unidad de venta. Revisa su ficha y la cotización.", "Unidad");
         pedido.Detalles.Add(new DetallePedido
         {
             ProductoId = productoId,
@@ -39,7 +47,7 @@ public class PedidoBuilder
             || pedido.CotizacionId == Guid.Empty
             || string.IsNullOrWhiteSpace(pedido.Codigo)
             || pedido.FechaComprometida <= DateTime.UtcNow)
-            throw new ReglaException("PEDIDO_INCOMPLETO", "Revisa el cliente, cotización, fecha y detalles.", 400);
+            throw new ReglaException("PEDIDO_INCOMPLETO", "Revisa el cliente, cotización, fecha y detalles.", 400).ConDetalle("FechaComprometida", null, "Pedido " + pedido.Codigo);
         construido = true;
         pedido.Fecha = DateTime.UtcNow;
         pedido.EstadoComercial = EstadoComercial.CONFIRMADO;

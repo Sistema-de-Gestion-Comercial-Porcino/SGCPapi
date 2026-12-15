@@ -28,9 +28,13 @@ public class ErroresMiddleware(RequestDelegate siguiente, ILogger<ErroresMiddlew
             // M-04: decir qué dato está repetido en lugar del mensaje genérico.
             log.LogInformation("Registro duplicado: {Campo}", campo);
             contexto.Response.StatusCode = 409;
+            var propiedad = PropiedadDuplicada(e);
+            var entrada = e.Entries.FirstOrDefault(x => x.Metadata.FindProperty(propiedad) is not null);
+            var valor = entrada is null ? null : DetalleError.ValorSeguro(propiedad, entrada.Property(propiedad).CurrentValue);
+            var mensaje = "Ya existe un registro con " + campo + (string.IsNullOrWhiteSpace(valor) ? "" : $" (“{valor}”)") + ". Usa otro valor.";
             await contexto.Response.WriteAsJsonAsync(new ErrorRespuesta("REGISTRO_DUPLICADO",
-                "Ya existe un registro con " + campo + ". Usa otro valor.",
-                [campo]));
+                mensaje,
+                [new DetalleError(propiedad, valor, mensaje)]));
         }
         catch (DbUpdateException e)
         {
@@ -38,7 +42,7 @@ public class ErroresMiddleware(RequestDelegate siguiente, ILogger<ErroresMiddlew
             contexto.Response.StatusCode = 409;
             await contexto.Response.WriteAsJsonAsync(new ErrorRespuesta("CONFLICTO_DATOS",
                 "Los datos cambiaron o existe un registro con el mismo identificador. Actualiza y vuelve a intentar.",
-                []));
+                [new DetalleError("", null, "Actualiza el formulario para recuperar la versión vigente y vuelve a guardar.")]));
         }
         catch (Exception e)
         {
@@ -65,6 +69,20 @@ public class ErroresMiddleware(RequestDelegate siguiente, ILogger<ErroresMiddlew
         ["Usuarios.Login"] = "ese usuario (login)",
         ["Usuarios.Correo"] = "ese correo"
     };
+
+    private static string PropiedadDuplicada(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(e.Message, @"UNIQUE constraint failed: \w+\.(\w+)|IX_\w+?_(\w+)'");
+            if (m.Success)
+            {
+                var campo = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+                return campo == "IdentificacionFiscalUnica" ? "IdentificacionFiscal" : campo;
+            }
+        }
+        return "";
+    }
 
     /// <summary>M-04 · Tabla.Columna del índice único violado, en los tres motores: MySQL («for key 'Tabla.IX_Tabla_Col'»),
     /// SQL Server («unique index 'IX_Tabla_Col'» con «object 'dbo.Tabla'») y SQLite («UNIQUE constraint failed: Tabla.Col»).

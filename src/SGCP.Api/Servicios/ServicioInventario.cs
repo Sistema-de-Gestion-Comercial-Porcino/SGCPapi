@@ -14,10 +14,10 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
 {
     public async Task<Lote> LoteApto(Guid id)
     {
-        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404).ConDetalle("LoteId", null, "Lote seleccionado");
         Validar.NoEliminado(lote, $"El lote {lote.Codigo}", "loteId");
         if (lote.Estado != EstadoLote.APTO || lote.Vencimiento <= DateTime.UtcNow)
-            throw new ReglaException("LOTE_NO_APTO", "El lote está bloqueado o vencido.");
+            throw new ReglaException("LOTE_NO_APTO", "El lote está bloqueado o vencido.").ConDetalle("LoteId", null, "Lote " + lote.Codigo);
         return lote;
     }
 
@@ -48,11 +48,11 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         var producto = await db.Productos.FindAsync(p.ProductoId);
         if (producto is null || !producto.Activo)
-            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona un producto activo.");
+            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona un producto activo.").ConDetalle("ProductoId", p.ProductoId, producto is null ? "Producto seleccionado" : "Producto " + producto.Codigo + " · " + producto.Nombre);
         Validar.FechaReal(p.FechaProduccion);
         Validar.Previstas(p.FechaProduccion, p.Vencimiento);
         if (p.Vencimiento <= DateTime.UtcNow)
-            throw new ReglaException("LOTE_VENCIDO", "No se puede recibir un lote vencido.");
+            throw new ReglaException("LOTE_VENCIDO", "No se puede recibir un lote vencido.").ConDetalle("Vencimiento", p.Vencimiento, producto is null ? "Producto seleccionado" : "Producto " + producto.Codigo + " · " + producto.Nombre);
         var lote = new Lote
         {
             Codigo = p.Codigo.Trim(),
@@ -187,9 +187,9 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     public Task<bool> AnularEntrada(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(motivo);
-        var entrada = await db.EntradasInventario.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrada no encontrada.", 404);
+        var entrada = await db.EntradasInventario.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrada no encontrada.", 404).ConDetalle("Id", null, "Entrada seleccionada");
         if (entrada.Anulada)
-            throw new ReglaException("ENTRADA_ANULADA", "La entrada ya fue anulada.");
+            throw new ReglaException("ENTRADA_ANULADA", "La entrada ya fue anulada.").ConDetalle("Id", null, "Lote seleccionado");
         await Anular(entrada, motivo);
         return true;
     });
@@ -199,7 +199,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         var existencia = (await db.Existencias.FindAsync(entrada.ExistenciaId))!;
         if (existencia.CantidadFisica != entrada.Cantidad || await db.Reservas.AnyAsync(x => x.ExistenciaId == existencia.Id && x.Estado != EstadoReserva.LIBERADA))
-            throw new ReglaException("ENTRADA_EN_USO", "No se puede anular stock consumido, despachado o reservado.");
+            throw new ReglaException("ENTRADA_EN_USO", "No se puede anular stock consumido, despachado o reservado.").ConDetalle("Id", null, "Lote seleccionado");
         entrada.Anulada = true;
         entrada.AnuladaEn = DateTime.UtcNow;
         entrada.AnuladaPorId = actor.Id;
@@ -212,17 +212,17 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         Validar.Cantidad(p.Cantidad);
         var detalle = await db.DetallesPedido.Include(x => x.Pedido).SingleOrDefaultAsync(x => x.Id == p.DetallePedidoId)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Detalle no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Detalle no encontrado.", 404).ConDetalle("Id", null, "Detalle seleccionado");
         if (detalle.Pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.");
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.").ConDetalle("PedidoId", null, "Lote seleccionado");
         var existencia = await db.Existencias.FindAsync(p.ExistenciaId)
-            ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "No hay existencia física para reservar.");
+            ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "No hay existencia física para reservar.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
         var reservadas = await db.Reservas.Where(x => x.DetallePedidoId == detalle.Id && x.Estado != EstadoReserva.LIBERADA)
             .Select(x => x.Cantidad).ToListAsync();
         if (existencia.ProductoId != detalle.ProductoId || reservadas.Sum() + p.Cantidad > detalle.CantidadConfirmada)
-            throw new ReglaException("RESERVA_INVALIDA", "El producto o la cantidad no corresponden al pedido.");
+            throw new ReglaException("RESERVA_INVALIDA", "El producto o la cantidad no corresponden al pedido.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
         if (await Disponible(existencia) < p.Cantidad)
-            throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Solo se reserva stock físico apto, descontando las reservas.");
+            throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Solo se reserva stock físico apto, descontando las reservas.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
         var reserva = new Reserva
         {
             DetallePedidoId = detalle.Id,
@@ -241,9 +241,9 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     public Task<bool> Liberar(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(motivo);
-        var r = await db.Reservas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Reserva no encontrada.", 404);
+        var r = await db.Reservas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Reserva no encontrada.", 404).ConDetalle("Id", null, "Reserva seleccionada");
         if (r.Estado != EstadoReserva.ACTIVA)
-            throw new ReglaException("RESERVA_NO_ACTIVA", "Solo se libera una reserva activa.");
+            throw new ReglaException("RESERVA_NO_ACTIVA", "Solo se libera una reserva activa.").ConDetalle("Id", null, "Lote seleccionado");
         await Liberar(r, motivo);
         return true;
     });
@@ -271,7 +271,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         visitados ??= [];
         if (!visitados.Add(id))
             return;
-        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
+        var lote = await db.Lotes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404).ConDetalle("LoteId", null, "Lote seleccionado");
         lote.Estado = EstadoLote.BLOQUEADO;
         var resultado = await db.ResultadosProduccion.SingleOrDefaultAsync(x => x.LoteId == id);
         if (resultado is not null)
@@ -312,9 +312,9 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         Validar.Motivo(motivo);
         var incidencia = await db.Incidencias.FindAsync(id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Incidencia no encontrada.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Incidencia no encontrada.", 404).ConDetalle("Id", null, "Incidencia seleccionada");
         if (incidencia.Resuelta)
-            throw new ReglaException("INCIDENCIA_YA_RESUELTA", "La incidencia ya está resuelta.", 400);
+            throw new ReglaException("INCIDENCIA_YA_RESUELTA", "La incidencia ya está resuelta.", 400).ConDetalle("Motivo", null, "Lote seleccionado");
         incidencia.Resuelta = true;
         incidencia.Resolucion = motivo.Trim();
         incidencia.ResueltaEn = DateTime.UtcNow;

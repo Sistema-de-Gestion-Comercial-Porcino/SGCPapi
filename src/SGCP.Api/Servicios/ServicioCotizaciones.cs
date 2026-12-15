@@ -34,34 +34,34 @@ public class ServicioCotizaciones(SgcpContext db,
     public async Task<Cotizacion> Obtener(Guid id)
     {
         var c = await Consulta()
-            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Cotización no encontrada.", 404);
+            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Cotización no encontrada.", 404).ConDetalle("Id", null, "Cotización seleccionada");
         actor.VerCliente(c.ClienteId);
         return c;
     }
     public Task<Guid> Solicitar(Guid? id, SolicitudCotizacionPeticion p) => unidad.Ejecutar(async () =>
     {
         if (!actor.Comprador || actor.ClienteId is not Guid clienteId)
-            throw new ReglaException("COMPRADOR_REQUERIDO", "Inicia sesión con una cuenta de comprador vinculada a un cliente.", 403);
+            throw new ReglaException("COMPRADOR_REQUERIDO", "Inicia sesión con una cuenta de comprador vinculada a un cliente.", 403).ConDetalle("ClienteId", null, "Cotización seleccionada");
         if (!await db.Clientes.AnyAsync(x => x.Id == clienteId && x.Activo))
-            throw new ReglaException("CLIENTE_NO_ACTIVO", "Tu ficha de cliente está inactiva; contacta a Ventas.", 400);
+            throw new ReglaException("CLIENTE_NO_ACTIVO", "Tu ficha de cliente está inactiva; contacta a Ventas.", 400).ConDetalle("ClienteId", null, "Cotización seleccionada");
         if (p.Detalles is null || p.Detalles.Count is < 1 or > 100 || p.Detalles.Any(x => x is null))
-            throw new ReglaException("DATOS_INVALIDOS", "Selecciona entre 1 y 100 productos.", 400);
+            throw new ReglaException("DATOS_INVALIDOS", "Selecciona entre 1 y 100 productos.", 400).ConDetalle("Detalles", null, "Cotización seleccionada");
 
         var c = id is null
             ? new Cotizacion { Codigo = await codigos.SiguienteAsync("COT"), Fecha = DateTime.UtcNow,
                 ClienteId = clienteId, Canal = CanalSolicitud.PORTAL }
             : await Obtener(id.Value);
         if (c.Estado != EstadoCotizacion.BORRADOR || c.VigenteHasta is not null || c.Canal != CanalSolicitud.PORTAL)
-            throw new ReglaException("SOLICITUD_YA_REVISADA", "Ventas ya preparó esta cotización; solicita los cambios mediante su respuesta.");
+            throw new ReglaException("SOLICITUD_YA_REVISADA", "Ventas ya preparó esta cotización; solicita los cambios mediante su respuesta.").ConDetalle("Detalles", null, "Cotización " + c.Codigo);
         await VerificarVersion(c.Id);
         if (id is not null) db.DetallesCotizacion.RemoveRange(c.Detalles);
         c.Detalles = new List<DetalleCotizacion>();
         foreach (var d in p.Detalles)
         {
             if (d.Cantidad <= 0 || d.Cantidad > 999999.999m || d.Cantidad != decimal.Round(d.Cantidad, 3))
-                throw new ReglaException("CANTIDAD_INVALIDA", "Indica una cantidad positiva con hasta tres decimales.", 400);
+                throw new ReglaException("CANTIDAD_INVALIDA", "Indica una cantidad positiva con hasta tres decimales.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].Cantidad", d.Cantidad, "Cotización " + c.Codigo + " · fila " + (p.Detalles.IndexOf(d) + 1));
             var producto = await db.Productos.SingleOrDefaultAsync(x => x.Id == d.ProductoId && x.Activo)
-                ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos ya no está disponible; revisa tu solicitud.", 400);
+                ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos ya no está disponible; revisa tu solicitud.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].ProductoId", d.ProductoId, "Cotización " + c.Codigo + " · fila " + (p.Detalles.IndexOf(d) + 1));
             c.Detalles.Add(new DetalleCotizacion { ProductoId = producto.Id, Cantidad = d.Cantidad, Unidad = producto.UnidadVenta });
         }
         if (id is null) db.Cotizaciones.Add(c);
@@ -72,12 +72,12 @@ public class ServicioCotizaciones(SgcpContext db,
     public Task<Guid> Guardar(Guid? id, CotizacionPeticion p) => unidad.Ejecutar(async () =>
     {
         if (!await db.Clientes.AnyAsync(x => x.Id == p.ClienteId && x.Activo))
-            throw new ReglaException("CLIENTE_NO_ACTIVO", "Selecciona un cliente activo.", 400);
+            throw new ReglaException("CLIENTE_NO_ACTIVO", "Selecciona un cliente activo.", 400).ConDetalle("ClienteId", p.ClienteId, "Cotización seleccionada");
         if (Consultas.Utc(p.VigenteHasta) <= DateTime.UtcNow)
-            throw new ReglaException("VIGENCIA_INVALIDA", "La cotización debe vencer en el futuro.", 400);
+            throw new ReglaException("VIGENCIA_INVALIDA", "La cotización debe vencer en el futuro.", 400).ConDetalle("VigenteHasta", p.VigenteHasta, "Cotización seleccionada");
         var c = id is null ? new Cotizacion { Codigo = await codigos.SiguienteAsync("COT"), Fecha = DateTime.UtcNow } : await Obtener(id.Value);
         if (c.Estado != EstadoCotizacion.BORRADOR)
-            throw new ReglaException("TRANSICION_INVALIDA", "Crea una versión nueva para modificar una cotización presentada.");
+            throw new ReglaException("TRANSICION_INVALIDA", "Crea una versión nueva para modificar una cotización presentada.").ConDetalle("Id", null, "Cotización " + c.Codigo);
         await VerificarVersion(c.Id);
         c.ClienteId = p.ClienteId;
         c.Canal = p.Canal;
@@ -88,13 +88,13 @@ public class ServicioCotizaciones(SgcpContext db,
         foreach (var d in p.Detalles)
         {
             var producto = await db.Productos.SingleOrDefaultAsync(x => x.Id == d.ProductoId
-                && x.Activo) ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos no está habilitado.");
+                && x.Activo) ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos no está habilitado.").ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].ProductoId", d.ProductoId, "Cotización " + c.Codigo + " · fila " + (p.Detalles.IndexOf(d) + 1));
             if (producto.UnidadVenta != d.Unidad)
-                throw new ReglaException("UNIDAD_INCOMPATIBLE", "Usa la unidad de venta del producto.", 400);
+                throw new ReglaException("UNIDAD_INCOMPATIBLE", "Usa la unidad de venta del producto.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].Unidad", d.Unidad, "Producto " + producto.Codigo + " · " + producto.Nombre);
             if (d.Cantidad != decimal.Round(d.Cantidad, 3) || d.PrecioUnitario != Consultas.Dinero(d.PrecioUnitario))
-                throw new ReglaException("DECIMALES_INVALIDOS", "Cantidad: tres decimales. Precio: dos.", 400);
+                throw new ReglaException("DECIMALES_INVALIDOS", "Cantidad: tres decimales. Precio: dos.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].Cantidad", d.Cantidad, "Producto " + producto.Codigo + " · " + producto.Nombre);
             if (await precios.Vigente(d.ProductoId) is null)
-                throw new ReglaException("SIN_PRECIO_VIGENTE", "El producto requiere costo y precio vigentes.");
+                throw new ReglaException("SIN_PRECIO_VIGENTE", "El producto requiere costo y precio vigentes.").ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].ProductoId", d.ProductoId, "Producto " + producto.Codigo + " · " + producto.Nombre);
             c.Detalles.Add(new DetalleCotizacion
             {
                 ProductoId = d.ProductoId,
@@ -117,20 +117,20 @@ public class ServicioCotizaciones(SgcpContext db,
         Validar.NoEliminado(c, $"La cotización {c.Codigo}", "id");
         await VerificarVersion(id);
         if (c.VigenteHasta is null)
-            throw new ReglaException("SOLICITUD_PENDIENTE", "Ventas debe revisar los productos, precios y vigencia antes de presentar la cotización.");
+            throw new ReglaException("SOLICITUD_PENDIENTE", "Ventas debe revisar los productos, precios y vigencia antes de presentar la cotización.").ConDetalle("VigenteHasta", null, "Cotización " + c.Codigo);
         var esperado = estado == EstadoCotizacion.PRESENTADA ? EstadoCotizacion.BORRADOR : EstadoCotizacion.PRESENTADA;
         if (c.VigenteHasta <= DateTime.UtcNow)
-            throw new ReglaException("COTIZACION_NO_VIGENTE", "La cotización venció; prepara otra versión.");
+            throw new ReglaException("COTIZACION_NO_VIGENTE", "La cotización venció; prepara otra versión.").ConDetalle("VigenteHasta", null, "Cotización " + c.Codigo);
         if (c.Estado != esperado)
-            throw new ReglaException("TRANSICION_INVALIDA", "Esta acción no corresponde al estado actual.");
+            throw new ReglaException("TRANSICION_INVALIDA", "Esta acción no corresponde al estado actual.").ConDetalle("Id", null, "Cotización " + c.Codigo);
         if (c.Detalles.Any(x => !x.Producto.Activo))
-            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Revisa los productos de esta versión antes de continuar.");
+            throw new ReglaException("PRODUCTO_NO_ACTIVO", "Revisa los productos de esta versión antes de continuar.").ConDetalle("ProductoId", null, "Cotización " + c.Codigo);
         if (c.Detalles.Count == 0)
-            throw new ReglaException("COTIZACION_SIN_DETALLE", "Agrega al menos un producto.");
+            throw new ReglaException("COTIZACION_SIN_DETALLE", "Agrega al menos un producto.").ConDetalle("Detalles", null, "Cotización " + c.Codigo);
         if (estado == EstadoCotizacion.RECHAZADA && string.IsNullOrWhiteSpace(motivo))
-            throw new ReglaException("MOTIVO_REQUERIDO", "Registra el motivo de la respuesta.", 400);
+            throw new ReglaException("MOTIVO_REQUERIDO", "Registra el motivo de la respuesta.", 400).ConDetalle("Motivo", null, "Cotización " + c.Codigo);
         if (!c.Cliente.Activo)
-            throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente fue desactivado.");
+            throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente fue desactivado.").ConDetalle("ClienteId", null, "Cotización " + c.Codigo);
         c.Estado = estado;
         c.MotivoRespuesta = motivo.Trim();
         auditoria.Registrar(estado.ToString(), "Cotizacion", id);
@@ -142,10 +142,10 @@ public class ServicioCotizaciones(SgcpContext db,
         Validar.NoEliminado(anterior, $"La cotización {anterior.Codigo}", "id");
         await VerificarVersion(id);
         if (anterior.Pedido is not null || anterior.Estado == EstadoCotizacion.BORRADOR)
-            throw new ReglaException("VERSION_NO_PERMITIDA", "Edita el borrador o crea una cotización independiente para un pedido ya confirmado.");
+            throw new ReglaException("VERSION_NO_PERMITIDA", "Edita el borrador o crea una cotización independiente para un pedido ya confirmado.").ConDetalle("Id", null, "Cotización " + anterior.Codigo);
         hasta = Consultas.Utc(hasta);
         if (hasta <= DateTime.UtcNow)
-            throw new ReglaException("VIGENCIA_INVALIDA", "Indica una vigencia futura.", 400);
+            throw new ReglaException("VIGENCIA_INVALIDA", "Indica una vigencia futura.", 400).ConDetalle("VigenteHasta", null, "Cotización " + anterior.Codigo);
         var c = new Cotizacion
         {
             Codigo = await codigos.SiguienteAsync("COT"),
@@ -190,6 +190,6 @@ public class ServicioCotizaciones(SgcpContext db,
     public async Task VerificarVersion(Guid id)
     {
         if (await db.Cotizaciones.AnyAsync(x => x.CotizacionOrigenId == id))
-            throw new ReglaException("VERSION_SUPERADA", "Existe una versión más reciente; utiliza esa cotización.");
+            throw new ReglaException("VERSION_SUPERADA", "Existe una versión más reciente; utiliza esa cotización.").ConDetalle("Id", null, "Cotización seleccionada");
     }
 }

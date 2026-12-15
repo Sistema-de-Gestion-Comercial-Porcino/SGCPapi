@@ -66,7 +66,7 @@ public class ProduccionController(SgcpContext db, ServicioProduccion servicio) :
     public async Task<IActionResult> Orden(Guid id)
     {
         var orden = await db.OrdenesProduccion.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404).ConDetalle("Id", null, "Orden seleccionada");
         var resultados = await (from r in db.ResultadosProduccion.AsNoTracking()
                                 join p in db.Productos on r.ProductoId equals p.Id
                                 join c in db.ClasificacionesProducto on p.ClasificacionProductoId equals c.Id

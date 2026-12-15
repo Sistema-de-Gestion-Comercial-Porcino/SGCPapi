@@ -72,7 +72,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             .Include(x => x.Cotizacion)
             .Include(x => x.Detalles)
             .ThenInclude(x => x.Producto)
-            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", null, "Pedido seleccionado");
         actor.VerCliente(p.ClienteId);
         var costos = actor.Tiene("costos.consultar") && !actor.Comprador;
         var entrega = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == id)

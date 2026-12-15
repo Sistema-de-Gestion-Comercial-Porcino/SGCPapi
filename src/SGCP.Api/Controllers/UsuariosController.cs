@@ -35,7 +35,7 @@ public class UsuariosController(ServicioUsuarios servicio) : ControllerBase
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Ver(Guid id) => Ok(ServicioUsuarios.Vista(await servicio.Consulta().SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO",
             "Usuario no encontrado.",
-            404)));
+            404).ConDetalle("Id", null, "Usuario seleccionado")));
     [HttpPost,
             Authorize(Policy = "usuarios.administrar")]
     public async Task<IActionResult> Crear(UsuarioPeticion p) => StatusCode(201,
@@ -82,7 +82,7 @@ public class RolesController(SgcpContext db, ActorActual actor) : ControllerBase
         int pagina = 1, int tamanoPagina = 20)
     {
         if (desde is not null && hasta is not null && hasta <= desde)
-            throw new ReglaException("FILTRO_INVALIDO", "La fecha «hasta» tiene que ser posterior a «desde».", 400);
+            throw new ReglaException("FILTRO_INVALIDO", "La fecha «hasta» tiene que ser posterior a «desde».", 400).ConDetalle("Hasta", hasta, "Registro seleccionado");
         var q = db.RegistrosAuditoria.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(usuario))
             q = q.Where(x => x.Usuario.Login.Contains(usuario.Trim()) || x.Usuario.Nombre.Contains(usuario.Trim()));

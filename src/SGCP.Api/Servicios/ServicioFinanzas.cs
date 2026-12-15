@@ -23,7 +23,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         {
             if (clienteId is not null)
                 actor.VerCliente(clienteId.Value);
-            clienteId = actor.ClienteId ?? throw new ReglaException("SIN_CLIENTE", "Cuenta sin cliente asociado.", 403);
+            clienteId = actor.ClienteId ?? throw new ReglaException("SIN_CLIENTE", "Cuenta sin cliente asociado.", 403).ConDetalle("ClienteId", null, "Operación de cobranza seleccionada");
         }
         var filas = await (from c in db.Cargos.AsNoTracking()
                            join p in db.Pedidos on c.PedidoId equals p.Id
@@ -65,9 +65,9 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<bool> AnularCargo(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(motivo);
-        var cargo = await db.Cargos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cargo no encontrado.", 404);
+        var cargo = await db.Cargos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cargo no encontrado.", 404).ConDetalle("CargoId", null, "Cargo seleccionado");
         if (cargo.Anulado)
-            throw new ReglaException("CARGO_ANULADO", "El cargo ya está anulado.");
+            throw new ReglaException("CARGO_ANULADO", "El cargo ya está anulado.").ConDetalle("CargoId", null, cargo is null ? "Cargo seleccionado" : "Cargo " + cargo.Concepto);
         await Anular(cargo, motivo);
         return true;
     });
@@ -77,9 +77,12 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     {
         var id = cargo.Id;
         if (cargo.Tipo == TipoCargo.PRODUCTO && await db.Pedidos.AnyAsync(x => x.Id == cargo.PedidoId && x.EstadoComercial == EstadoComercial.CONFIRMADO))
-            throw new ReglaException("CARGO_HISTORICO", "No se anula el producto de un pedido confirmado; resuelve primero el pedido.");
-        if (await db.AplicacionesPago.AnyAsync(x => x.CargoId == id && db.Pagos.Any(p => p.Id == x.PagoId && !p.Anulado)))
-            throw new ReglaException("CARGO_CON_PAGOS", "El cargo tiene pagos aplicados; requiere resolución comercial.");
+            throw new ReglaException("CARGO_HISTORICO", "No se anula el producto de un pedido confirmado; resuelve primero el pedido.").ConDetalle("CargoId", null, cargo is null ? "Cargo seleccionado" : "Cargo " + cargo.Concepto);
+        var pagosAplicados = await (from a in db.AplicacionesPago join p in db.Pagos on a.PagoId equals p.Id
+            where a.CargoId == id && !p.Anulado select new { a.Importe, p.ReferenciaUnica }).ToListAsync();
+        if (pagosAplicados.Count > 0)
+            throw new ReglaException("CARGO_CON_PAGOS", $"El cargo tiene Bs {pagosAplicados.Sum(x => x.Importe).ToString("N2", Bolivia)} pagados. Anula primero los pagos {string.Join(", ", pagosAplicados.Select(x => x.ReferenciaUnica).Distinct())} o registra la resolución comercial.")
+                .ConDetalle("CargoId", null, "Cargo " + cargo.Concepto);
         cargo.Anulado = true;
         cargo.MotivoAnulacion = motivo.Trim();
         auditoria.Registrar("ANULAR_CARGO", "Cargo", id);
@@ -106,28 +109,28 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     {
         Validar.Motivo(p.Motivo);
         var motivo = p.Motivo.Trim();
-        var entrega = await db.Entregas.SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404);
+        var entrega = await db.Entregas.SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404).ConDetalle("EntregaId", null, "Entrega seleccionada");
         if (entrega.Estado is not (EstadoEntrega.OBSERVADA or EstadoEntrega.DESPACHADA))
-            throw new ReglaException("RESOLUCION_NO_APLICA", "Solo se resuelve una entrega observada o un pedido ya despachado.");
+            throw new ReglaException("RESOLUCION_NO_APLICA", "Solo se resuelve una entrega observada o un pedido ya despachado.").ConDetalle("Tipo", p.Tipo, "Operación de cobranza seleccionada");
         if (entrega.Version != p.VersionActual)
-            throw new ReglaException("VERSION_CONFLICTO", "La entrega cambió; vuelve a revisarla.");
+            throw new ReglaException("VERSION_CONFLICTO", "La entrega cambió; vuelve a revisarla.").ConDetalle("VersionActual", p.VersionActual, "Operación de cobranza seleccionada");
         var pedido = await PedidoVigente(entrega.PedidoId);
         string acuerdo;
         switch (p.Tipo)
         {
             case TipoResolucion.ACEPTAR:
                 if (p.Importe is not null || p.CargoId is not null)
-                    throw new ReglaException("RESOLUCION_INVALIDA", "Aceptar tal cual no lleva importe ni cargo.", 400);
+                    throw new ReglaException("RESOLUCION_INVALIDA", "Aceptar tal cual no lleva importe ni cargo.", 400).ConDetalle("Importe", p.Importe, "Pedido " + pedido.Codigo);
                 acuerdo = "Acepta lo entregado tal cual";
                 break;
             case TipoResolucion.DESCONTAR:
                 if (p.CargoId is not null || p.Importe is null)
-                    throw new ReglaException("RESOLUCION_INVALIDA", "Indica el importe a descontar.", 400);
+                    throw new ReglaException("RESOLUCION_INVALIDA", "Indica el importe a descontar.", 400).ConDetalle("Importe", p.Importe, "Pedido " + pedido.Codigo);
                 Validar.Dinero(p.Importe.Value);
                 var saldo = (await Saldos(pedidoId: pedido.Id)).Sum(x => x.Saldo);
                 if (p.Importe.Value > saldo)
                     throw new ReglaException("DESCUENTO_MAYOR_AL_SALDO",
-                        $"El descuento (Bs {p.Importe.Value.ToString("N2", Bolivia)}) no puede superar el saldo del pedido (Bs {saldo.ToString("N2", Bolivia)}).", 400);
+                        $"El descuento (Bs {p.Importe.Value.ToString("N2", Bolivia)}) no puede superar el saldo del pedido (Bs {saldo.ToString("N2", Bolivia)}).", 400).ConDetalle("Importe", p.Importe, "Pedido " + pedido.Codigo);
                 db.Cargos.Add(new Cargo
                 {
                     PedidoId = pedido.Id,
@@ -142,17 +145,17 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                 break;
             case TipoResolucion.ANULAR_CARGO:
                 if (p.Importe is not null || p.CargoId is null)
-                    throw new ReglaException("RESOLUCION_INVALIDA", "Elige el cargo del producto que se anula.", 400);
+                    throw new ReglaException("RESOLUCION_INVALIDA", "Elige el cargo del producto que se anula.", 400).ConDetalle("CargoId", p.CargoId, "Pedido " + pedido.Codigo);
                 var cargo = await db.Cargos.SingleOrDefaultAsync(x => x.Id == p.CargoId && x.PedidoId == pedido.Id && x.Tipo == TipoCargo.PRODUCTO && !x.Anulado)
-                    ?? throw new ReglaException("CARGO_INVALIDO", "El cargo no es un producto vigente de este pedido.", 400);
+                    ?? throw new ReglaException("CARGO_INVALIDO", "El cargo no es un producto vigente de este pedido.", 400).ConDetalle("CargoId", p.CargoId, "Pedido " + pedido.Codigo);
                 if (await db.AplicacionesPago.AnyAsync(x => x.CargoId == cargo.Id && db.Pagos.Any(pg => pg.Id == x.PagoId && !pg.Anulado)))
-                    throw new ReglaException("CARGO_CON_PAGOS", "El cargo tiene pagos o señas aplicados; anula esos pagos o descuenta un importe.");
+                    throw new ReglaException("CARGO_CON_PAGOS", "El cargo tiene pagos o señas aplicados; anula esos pagos o descuenta un importe.").ConDetalle("CargoId", p.CargoId, "Pedido " + pedido.Codigo);
                 cargo.Anulado = true;
                 cargo.MotivoAnulacion = "Resolución comercial: " + motivo;
                 acuerdo = $"Se anula el cargo «{cargo.Concepto}»";
                 break;
             default:
-                throw new ReglaException("RESOLUCION_INVALIDA", "Tipo de resolución desconocido.", 400);
+                throw new ReglaException("RESOLUCION_INVALIDA", "Tipo de resolución desconocido.", 400).ConDetalle("Tipo", p.Tipo, "Pedido " + pedido.Codigo);
         }
         entrega.Estado = EstadoEntrega.ENTREGADA;
         // Texto para el cliente y el equipo: qué se acordó en palabras, no el código del tipo (ACEPTAR, DESCONTAR...).
@@ -168,23 +171,23 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     {
         var pedido = await PedidoVigente(id);
         if (await db.Entregas.AnyAsync(x => x.PedidoId == id && x.Estado != EstadoEntrega.PREPARADA))
-            throw new ReglaException("CONDICION_HISTORICA", "No se sustituye el acuerdo de un pedido ya despachado.");
+            throw new ReglaException("CONDICION_HISTORICA", "No se sustituye el acuerdo de un pedido ya despachado.").ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
         if (p.Modalidad == FormaPago.CREDITO_ACORDADO)
         {
             Validar.Dinero(p.ImporteAutorizado);
             if (p.Vencimiento is null)
-                throw new ReglaException("VENCIMIENTO_REQUERIDO", "Acuerda el vencimiento, sin plazo por defecto.", 400);
+                throw new ReglaException("VENCIMIENTO_REQUERIDO", "Acuerda el vencimiento, sin plazo por defecto.", 400).ConDetalle("Vencimiento", p.Vencimiento, "Pedido " + pedido.Codigo);
             // M-02: mensaje de negocio en lugar del técnico de Validar.Previstas.
             if (p.Vencimiento.Value.Kind != DateTimeKind.Utc || p.Vencimiento.Value <= DateTime.UtcNow)
-                throw new ReglaException("VENCIMIENTO_INVALIDO", "El vencimiento tiene que ser posterior a hoy.", 400);
+                throw new ReglaException("VENCIMIENTO_INVALIDO", "El vencimiento tiene que ser posterior a hoy.", 400).ConDetalle("Vencimiento", p.Vencimiento, "Pedido " + pedido.Codigo);
             // H-06: el crédito autorizado no supera lo que el pedido debe.
             var saldo = (await Saldos(pedidoId: id)).Sum(x => x.Saldo);
             if (p.ImporteAutorizado > saldo)
                 throw new ReglaException("CREDITO_MAYOR_AL_SALDO",
-                    $"El crédito autorizado (Bs {p.ImporteAutorizado.ToString("N2", Bolivia)}) no puede superar el saldo del pedido (Bs {saldo.ToString("N2", Bolivia)}).", 400);
+                    $"El crédito autorizado (Bs {p.ImporteAutorizado.ToString("N2", Bolivia)}) no puede superar el saldo del pedido (Bs {saldo.ToString("N2", Bolivia)}).", 400).ConDetalle("ImporteAutorizado", p.ImporteAutorizado, "Pedido " + pedido.Codigo);
         }
         else if (p.ImporteAutorizado != 0 || p.Vencimiento is not null)
-            throw new ReglaException("CONDICION_INVALIDA", "Contado no lleva importe de crédito ni vencimiento.", 400);
+            throw new ReglaException("CONDICION_INVALIDA", "Contado no lleva importe de crédito ni vencimiento.", 400).ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
         var anterior = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == id && x.Activa);
         if (anterior is not null)
         {
@@ -210,7 +213,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public async Task AutorizarDespacho(Guid id)
     {
         var condicion = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == id && x.Activa)
-            ?? throw new ReglaException("CONDICION_PENDIENTE", "Registra primero la condición acordada de esta operación.");
+            ?? throw new ReglaException("CONDICION_PENDIENTE", "Registra primero la condición acordada de esta operación.").ConDetalle("CondicionPago", null, "Operación de cobranza seleccionada");
         var saldo = (await Saldos(pedidoId: id)).Sum(x => x.Saldo);
         estrategias.Para(condicion.Modalidad).Validar(condicion, saldo);
     }
@@ -220,9 +223,9 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         Validar.Dinero(p.Importe);
         Validar.FechaReal(p.Fecha);
         if (!await db.Clientes.AnyAsync(x => x.Id == p.ClienteId))
-            throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
+            throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", p.ClienteId, "Cliente seleccionado");
         if (p.Aplicaciones.Sum(x => x.Importe) != p.Importe || p.Aplicaciones.Select(x => x.CargoId).Distinct().Count() != p.Aplicaciones.Count)
-            throw new ReglaException("APLICACIONES_INVALIDAS", "Distribuye exactamente el pago entre cargos distintos.", 400);
+            throw new ReglaException("APLICACIONES_INVALIDAS", "Distribuye exactamente el pago entre cargos distintos.", 400).ConDetalle("Importe", p.Importe, "Operación de cobranza seleccionada");
         var saldos = await Saldos(p.ClienteId);
         var pago = new Pago
         {
@@ -236,10 +239,13 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         };
         foreach (var a in p.Aplicaciones)
         {
-            Validar.Dinero(a.Importe);
+            Validar.Dinero(a.Importe, $"Aplicaciones[{p.Aplicaciones.IndexOf(a)}].Importe");
             var cargo = saldos.SingleOrDefault(x => x.CargoId == a.CargoId);
             if (cargo is null || cargo.Saldo < a.Importe)
-                throw new ReglaException("APLICACION_NO_VALIDA", "El cargo debe ser del cliente y tener saldo suficiente.");
+                throw new ReglaException("APLICACION_NO_VALIDA", cargo is null
+                    ? "El cargo seleccionado no pertenece a este cliente o ya no está vigente. Selecciona un cargo de su cuenta."
+                    : $"El cargo “{cargo.Concepto}” tiene Bs {cargo.Saldo.ToString("N2", Bolivia)} de saldo; intentas aplicar Bs {a.Importe.ToString("N2", Bolivia)}. Reduce el importe o revisa el cargo.")
+                    .ConDetalle($"Aplicaciones[{p.Aplicaciones.IndexOf(a)}].Importe", a.Importe, "Pago " + p.ReferenciaUnica);
             db.AplicacionesPago.Add(new AplicacionPago { PagoId = pago.Id, CargoId = a.CargoId, Importe = a.Importe, Fecha = DateTime.UtcNow });
         }
         db.Pagos.Add(pago);
@@ -262,7 +268,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var disponible = saldo - senasPendientes.Sum();
         if (p.Importe > disponible)
             throw new ReglaException("SENA_MAYOR_AL_SALDO",
-                $"La seña (Bs {p.Importe.ToString("N2", Bolivia)}) no puede superar el saldo del pedido sin señas pendientes (Bs {Math.Max(disponible, 0).ToString("N2", Bolivia)}).", 400);
+                $"La seña (Bs {p.Importe.ToString("N2", Bolivia)}) no puede superar el saldo del pedido sin señas pendientes (Bs {Math.Max(disponible, 0).ToString("N2", Bolivia)}).", 400).ConDetalle("Importe", p.Importe, "Pedido " + pedido.Codigo);
         var pago = new Pago
         {
             ClienteId = pedido.ClienteId,
@@ -282,40 +288,71 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
 
     public Task<bool> AplicarSena(Guid id, Guid cargoId) => unidad.Ejecutar(async () =>
     {
-        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404);
+        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404).ConDetalle("Id", null, "Seña seleccionada");
         if (sena.ResueltaEn is not null || await db.AplicacionesPago.AnyAsync(x => x.SenaId == id))
-            throw new ReglaException("SENA_YA_RESUELTA", "La seña ya se aplicó o tiene un acuerdo de resolución.");
+            throw new ReglaException("SENA_YA_RESUELTA", "La seña ya se aplicó o tiene un acuerdo de resolución.").ConDetalle("Motivo", null, "Operación de cobranza seleccionada");
         var pago = (await db.Pagos.FindAsync(sena.PagoId))!;
         if (pago.Anulado)
-            throw new ReglaException("PAGO_ANULADO", "El pago está anulado.");
+            throw new ReglaException("PAGO_ANULADO", "El pago está anulado.").ConDetalle("Motivo", null, "Pago " + pago.ReferenciaUnica);
         var cargo = (await Saldos(pedidoId: sena.PedidoId)).SingleOrDefault(x => x.CargoId == cargoId);
         if (cargo is null || cargo.Saldo < pago.Importe)
-            throw new ReglaException("APLICACION_NO_VALIDA", "El cargo del pedido debe cubrir la seña completa.");
+            throw new ReglaException("APLICACION_NO_VALIDA", "El cargo del pedido debe cubrir la seña completa.").ConDetalle("Importe", null, cargo is null ? "Cargo seleccionado" : "Cargo " + cargo.Concepto);
         db.AplicacionesPago.Add(new AplicacionPago { SenaId = id, PagoId = pago.Id, CargoId = cargoId, Importe = pago.Importe, Fecha = DateTime.UtcNow });
         auditoria.Registrar("APLICAR_SENA", "Sena", id);
         return true;
     });
 
-    public Task<bool> ResolverSena(Guid id, string motivo) => unidad.Ejecutar(async () =>
+    public Task<bool> ResolverSena(Guid id, string motivo) => ResolverSena(id, new ResolucionSenaPeticion(motivo));
+
+    public Task<bool> ResolverSena(Guid id, ResolucionSenaPeticion p) => unidad.Ejecutar(async () =>
     {
-        Validar.Motivo(motivo);
-        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404);
+        Validar.Motivo(p.Motivo);
+        var sena = await db.Senas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Seña no encontrada.", 404).ConDetalle("Id", null, "Seña seleccionada");
         if (sena.ResueltaEn is not null)
-            throw new ReglaException("SENA_YA_RESUELTA", "La seña ya tiene un acuerdo de resolución.");
+            throw new ReglaException("SENA_YA_RESUELTA", "La seña ya tiene un acuerdo de resolución.").ConDetalle("Motivo", null, "Operación de cobranza seleccionada");
+        var pago = (await db.Pagos.FindAsync(sena.PagoId))!;
+        if (pago.Anulado)
+            throw new ReglaException("PAGO_ANULADO", "El pago está anulado.").ConDetalle("Motivo", null, "Pago " + pago.ReferenciaUnica);
+        var devolucion = p.ImporteDevuelto is not null || p.FechaDevolucion is not null
+            || !string.IsNullOrWhiteSpace(p.MedioDevolucion) || !string.IsNullOrWhiteSpace(p.ReferenciaDevolucion);
+        if (devolucion)
+        {
+            if (await db.AplicacionesPago.AnyAsync(x => x.SenaId == id))
+                throw ReglaException.EnCampo("SENA_APLICADA", "Esta seña ya se aplicó a un cargo. No se puede registrar su devolución sin resolver antes esa aplicación.", "ImporteDevuelto", estado: 409);
+            if (p.ImporteDevuelto is not { } importe)
+                throw ReglaException.EnCampo("IMPORTE_REQUERIDO", "Indica el importe que realmente se devolvió.", "ImporteDevuelto");
+            Validar.Dinero(importe, "ImporteDevuelto");
+            if (importe > pago.Importe)
+                throw ReglaException.EnCampo("DEVOLUCION_MAYOR_A_SENA", "La devolución no puede superar el importe recibido de la seña.", "ImporteDevuelto", importe);
+            if (p.FechaDevolucion is not { } fecha)
+                throw ReglaException.EnCampo("FECHA_REQUERIDA", "Indica cuándo se realizó la devolución.", "FechaDevolucion");
+            Validar.FechaReal(fecha, "FechaDevolucion");
+            if (fecha < pago.Fecha)
+                throw ReglaException.EnCampo("FECHA_INVALIDA", "La devolución no puede ser anterior a la recepción de la seña.", "FechaDevolucion", fecha);
+            if (string.IsNullOrWhiteSpace(p.MedioDevolucion) || p.MedioDevolucion.Length > 80)
+                throw ReglaException.EnCampo("MEDIO_REQUERIDO", "Indica el medio de la devolución (hasta 80 caracteres).", "MedioDevolucion");
+            if (string.IsNullOrWhiteSpace(p.ReferenciaDevolucion) || p.ReferenciaDevolucion.Length > 80)
+                throw ReglaException.EnCampo("REFERENCIA_REQUERIDA", "Indica el recibo o comprobante de la devolución (hasta 80 caracteres).", "ReferenciaDevolucion");
+            sena.ImporteDevuelto = importe;
+            sena.FechaDevolucion = fecha;
+            sena.MedioDevolucion = p.MedioDevolucion.Trim();
+            sena.ReferenciaDevolucion = p.ReferenciaDevolucion.Trim();
+            sena.ResponsableDevolucionId = actor.Id;
+        }
         sena.ResueltaEn = DateTime.UtcNow;
-        sena.AcuerdoResolucion = motivo.Trim();
-        auditoria.Registrar("ACUERDO_SENA_SIN_DEVOLUCION_AUTOMATICA", "Sena", id);
+        sena.AcuerdoResolucion = p.Motivo.Trim();
+        auditoria.Registrar(devolucion ? "REGISTRAR_DEVOLUCION_SENA" : "ACUERDO_SENA_SIN_DEVOLUCION_AUTOMATICA", "Sena", id);
         return true;
     });
 
     public Task<bool> AnularPago(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(motivo);
-        var pago = await db.Pagos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pago no encontrado.", 404);
+        var pago = await db.Pagos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pago no encontrado.", 404).ConDetalle("Id", null, "Pago seleccionado");
         if (pago.Tipo == TipoPago.SENA)
-            throw new ReglaException("SENA_REQUIERE_ACUERDO", "Una seña requiere acuerdo explícito; no se anula automáticamente.");
+            throw new ReglaException("SENA_REQUIERE_ACUERDO", "Una seña requiere acuerdo explícito; no se anula automáticamente.").ConDetalle("Motivo", null, "Pago " + pago.ReferenciaUnica);
         if (pago.Anulado)
-            throw new ReglaException("PAGO_ANULADO", "El pago ya está anulado.");
+            throw new ReglaException("PAGO_ANULADO", "El pago ya está anulado.").ConDetalle("Motivo", null, "Pago " + pago.ReferenciaUnica);
         Anular(pago, motivo);
         return true;
     });
@@ -367,12 +404,12 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<Guid> CrearSeguimiento(Guid condicionId, DateTime proximaFecha) => unidad.Ejecutar(async () =>
     {
         var condicion = await db.CondicionesPago.FindAsync(condicionId)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Condición de pago no encontrada.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Condición de pago no encontrada.", 404).ConDetalle("Id", null, "Condición de pago seleccionada");
         if (condicion.Modalidad != FormaPago.CREDITO_ACORDADO)
-            throw new ReglaException("CONDICION_DE_CONTADO", "El seguimiento solo nace si la condición de pago es a crédito.", 400);
+            throw new ReglaException("CONDICION_DE_CONTADO", "El seguimiento solo nace si la condición de pago es a crédito.", 400).ConDetalle("CondicionId", null, "Operación de cobranza seleccionada");
         var saldo = await SaldoPedido(condicion.PedidoId);
         if (saldo <= 0)
-            throw new ReglaException("SIN_SALDO", "No hay saldo pendiente para abrir el seguimiento.");
+            throw new ReglaException("SIN_SALDO", "No hay saldo pendiente para abrir el seguimiento.").ConDetalle("CondicionId", null, "Operación de cobranza seleccionada");
         var seguimiento = new SeguimientoCobro
         {
             CondicionPagoId = condicion.Id,
@@ -387,13 +424,13 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<EstadoSeguimiento> RegistrarGestion(Guid id, string resultado, DateTime? proximaFecha) => unidad.Ejecutar(async () =>
     {
         if (string.IsNullOrWhiteSpace(resultado))
-            throw new ReglaException("DATOS_INVALIDOS", "Indica el resultado de la gestión.", 400);
+            throw new ReglaException("DATOS_INVALIDOS", "Indica el resultado de la gestión.", 400).ConDetalle("Resultado", null, "Operación de cobranza seleccionada");
         var seguimiento = await db.SeguimientosCobro.FindAsync(id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404).ConDetalle("Id", null, "Seguimiento seleccionado");
         if (seguimiento.Estado == EstadoSeguimiento.CERRADO)
-            throw new ReglaException("SEGUIMIENTO_CERRADO", "Un seguimiento cerrado no admite modificaciones.", 400);
+            throw new ReglaException("SEGUIMIENTO_CERRADO", "Un seguimiento cerrado no admite modificaciones.", 400).ConDetalle("Resultado", null, "Operación de cobranza seleccionada");
         if (seguimiento.Estado != EstadoSeguimiento.PENDIENTE)
-            throw new ReglaException("TRANSICION_INVALIDA", "Solo un seguimiento pendiente admite una gestión.", 400);
+            throw new ReglaException("TRANSICION_INVALIDA", "Solo un seguimiento pendiente admite una gestión.", 400).ConDetalle("Id", null, "Operación de cobranza seleccionada");
         seguimiento.Estado = EstadoSeguimiento.REALIZADO;
         seguimiento.FechaGestion = DateTime.UtcNow;
         seguimiento.Resultado = resultado.Trim();
@@ -404,7 +441,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         else
         {
             if (proximaFecha is null)
-                throw new ReglaException("PROXIMA_FECHA_REQUERIDA", "Con saldo pendiente indica la próxima fecha de gestión.", 400);
+                throw new ReglaException("PROXIMA_FECHA_REQUERIDA", "Con saldo pendiente indica la próxima fecha de gestión.", 400).ConDetalle("ProximaFecha", null, "Operación de cobranza seleccionada");
             seguimiento.ProximaFecha = Consultas.Utc(proximaFecha.Value);
             seguimiento.Estado = EstadoSeguimiento.PENDIENTE;
         }
@@ -415,12 +452,12 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<bool> CerrarSeguimiento(Guid id) => unidad.Ejecutar(async () =>
     {
         var seguimiento = await db.SeguimientosCobro.FindAsync(id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Seguimiento no encontrado.", 404).ConDetalle("Id", null, "Seguimiento seleccionado");
         if (seguimiento.Estado == EstadoSeguimiento.CERRADO)
-            throw new ReglaException("SEGUIMIENTO_CERRADO", "Un seguimiento cerrado no admite modificaciones.", 400);
+            throw new ReglaException("SEGUIMIENTO_CERRADO", "Un seguimiento cerrado no admite modificaciones.", 400).ConDetalle("Resultado", null, "Operación de cobranza seleccionada");
         var condicion = (await db.CondicionesPago.FindAsync(seguimiento.CondicionPagoId))!;
         if (await SaldoPedido(condicion.PedidoId) > 0)
-            throw new ReglaException("SALDO_PENDIENTE", "No se cierra el seguimiento mientras el pedido conserva saldo.", 400);
+            throw new ReglaException("SALDO_PENDIENTE", "No se cierra el seguimiento mientras el pedido conserva saldo.", 400).ConDetalle("Resultado", null, "Operación de cobranza seleccionada");
         seguimiento.Estado = EstadoSeguimiento.CERRADO;
         auditoria.Registrar("CERRAR_SEGUIMIENTO_COBRO", "SeguimientoCobro", id);
         return true;
@@ -446,9 +483,9 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
 
     private async Task<Pedido> PedidoVigente(Guid id)
     {
-        var pedido = await db.Pedidos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+        var pedido = await db.Pedidos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", null, "Pedido seleccionado");
         if (pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.");
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.").ConDetalle("PedidoId", null, "Pedido " + pedido.Codigo);
         return pedido;
     }
 }

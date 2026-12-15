@@ -30,10 +30,10 @@ public class ServicioAutenticacion(SgcpContext db,
                 p.Clave);
             throw new ReglaException("CREDENCIALES_INVALIDAS",
                 "Usuario o contraseña incorrectos.",
-                401);
+                401).ConDetalle("Login", null, null);
         }
         if (u.Estado != EstadoUsuario.ACTIVO)
-            throw new ReglaException("CUENTA_NO_HABILITADA", "Tu cuenta requiere habilitación de administración.", 403);
+            throw new ReglaException("CUENTA_NO_HABILITADA", "Tu cuenta requiere habilitación de administración.", 403).ConDetalle("Login", p.Login, null);
         if (hasher.VerifyHashedPassword(u, u.HashClave, p.Clave) == PasswordVerificationResult.Failed)
         {
             u.IntentosFallidos++;
@@ -41,7 +41,7 @@ public class ServicioAutenticacion(SgcpContext db,
             { u.Estado = EstadoUsuario.BLOQUEADO; foreach (var s in await db.Sesiones.Where(x => x.UsuarioId == u.Id).ToListAsync()) s.Revocada = true; }
             auditoria.Registrar("ACCESO_FALLIDO", "Usuario", u.Id, u.Id);
             await db.SaveChangesAsync();
-            throw new ReglaException("CREDENCIALES_INVALIDAS", "Usuario o contraseña incorrectos.", 401);
+            throw new ReglaException("CREDENCIALES_INVALIDAS", "Usuario o contraseña incorrectos.", 401).ConDetalle("Login", null, null);
         }
         u.IntentosFallidos = 0;
         u.UltimoAcceso = DateTime.UtcNow;
@@ -58,7 +58,7 @@ public class ServicioAutenticacion(SgcpContext db,
         var login = p.Login.Trim().ToLowerInvariant();
         var correo = p.Correo.Trim().ToLowerInvariant();
         if (await db.Usuarios.AnyAsync(x => x.Login == login || x.Correo == correo))
-            throw new ReglaException("CUENTA_DUPLICADA", "El usuario o correo ya está registrado.");
+            throw new ReglaException("CUENTA_DUPLICADA", "El usuario o correo ya está registrado.").ConDetalle("Login", p.Login, null);
         var cliente = new Cliente
         {
             Nombre = p.Nombre.Trim(),
@@ -117,7 +117,7 @@ public class ServicioAutenticacion(SgcpContext db,
             || r.UtilizadoEn is not null
             || r.ExpiraEn <= DateTime.UtcNow
             || r.Usuario.Estado != EstadoUsuario.ACTIVO)
-            throw new ReglaException("TOKEN_NO_VALIDO", "El enlace venció o ya fue utilizado.", 400);
+            throw new ReglaException("TOKEN_NO_VALIDO", "El enlace venció o ya fue utilizado.", 400).ConDetalle("Token", null, null);
         r.UtilizadoEn = DateTime.UtcNow;
         r.Usuario.HashClave = hasher.HashPassword(r.Usuario, p.Clave);
         r.Usuario.IntentosFallidos = 0;

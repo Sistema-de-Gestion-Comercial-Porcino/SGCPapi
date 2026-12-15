@@ -67,7 +67,22 @@ Console.WriteLine("Cultura de verificación: " + System.Globalization.CultureInf
 Console.WriteLine(cadena is null ? "Motor de pruebas: SQLite aislado. No valida la ejecución de migraciones."
     : sqlServer is not null ? "Motor de pruebas: SQL Server, migración aplicada en una base aislada."
     : "Motor de pruebas: MySQL, migración aplicada en una base aislada.");
-if (servidor) { Console.WriteLine("Servidor de verificación disponible en http://127.0.0.1:5091"); await app.WaitForShutdownAsync(); return; }
+if (servidor)
+{
+    if (args.Contains("--vista-victor"))
+    {
+        using var demo = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:5091/api/v1/") };
+        await ErroresYTablero.Ejecutar(demo);
+    }
+    Console.WriteLine("Servidor de verificación disponible en http://127.0.0.1:5091");
+    try { await app.WaitForShutdownAsync(); }
+    finally
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SgcpContext>().Database.EnsureDeletedAsync();
+    }
+    return;
+}
 using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{puerto}/api/v1/") };
 var cuenta = 0;
 void Comprobar(bool condicion, string nombre) { if (!condicion) throw new Exception("FALLÓ: " + nombre); Console.WriteLine("OK " + (++cuenta) + " · " + nombre); }
@@ -309,6 +324,9 @@ try
         await Sprints234.Ejecutar(http, app);
         await ClientesRest.Ejecutar(http);
     }
+    // El módulo del tablero crea stock y entregas propios; va al final porque Sprints234 comprueba el inventario inicialmente vacío.
+    // Se ejecuta también cuando no se solicita --s234-sqlite.
+    await ErroresYTablero.Ejecutar(http);
 }
 finally
 {

@@ -18,9 +18,9 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         Validar.Cantidad(p.PesoIngreso);
         var x = id is null ? new Animal { Estado = EstadoAnimal.PENDIENTE, FechaIngreso = DateTime.UtcNow, Activo = true }
-            : await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+            : await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404).ConDetalle("Id", null, "Animal seleccionado");
         if (id is not null && await db.ControlesSanitarios.AnyAsync(c => c.AnimalId == id))
-            throw new ReglaException("ANIMAL_CON_HISTORIAL", "La identificación y procedencia se conservan tras el control sanitario.");
+            throw new ReglaException("ANIMAL_CON_HISTORIAL", "La identificación y procedencia se conservan tras el control sanitario.").ConDetalle("Identificacion", p.Identificacion, "Animal " + x.Identificacion);
         x.Identificacion = p.Identificacion.Trim();
         x.Procedencia = p.Procedencia.Trim();
         x.Proveedor = p.Proveedor.Trim();
@@ -33,10 +33,10 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
 
     public Task<bool> CambiarEstadoAnimal(Guid id, bool activo) => unidad.Ejecutar(async () =>
     {
-        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404).ConDetalle("Id", null, "Animal seleccionado");
         if (!activo && await db.OrdenesProduccion.AnyAsync(x => x.AnimalId == id &&
             (x.Estado == EstadoOrdenProduccion.PLANIFICADA || x.Estado == EstadoOrdenProduccion.EN_PROCESO)))
-            throw new ReglaException("ANIMAL_EN_PRODUCCION", "Anula o concluye primero la orden pendiente.");
+            throw new ReglaException("ANIMAL_EN_PRODUCCION", "Anula o concluye primero la orden pendiente.").ConDetalle("Activo", null, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         if (activo)
             Validar.NoEliminado(animal, $"El animal {animal.Identificacion}", "id");
         animal.Activo = activo;
@@ -47,22 +47,22 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     public Task<Guid> Sanidad(Guid id, SanidadPeticion p) => unidad.Ejecutar(async () =>
     {
         Validar.FechaReal(p.Fecha);
-        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404);
+        var animal = await db.Animales.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Animal no encontrado.", 404).ConDetalle("Id", null, "Animal seleccionado");
         // Un animal rechazado o faenado ya no admite controles: ni un «Aprobado» que lo rehabilite ni un segundo rechazo
         // que duplique la incidencia.
         if (animal.Estado == EstadoAnimal.BLOQUEADO)
             throw new ReglaException("ANIMAL_NO_REHABILITABLE", p.Resultado == ResultadoSanitario.APROBADO
                 ? "No se revierte un bloqueo ni un faeneo mediante otro control."
-                : "El animal ya está rechazado: su incidencia está registrada y no se rechaza otra vez.");
+                : "El animal ya está rechazado: su incidencia está registrada y no se rechaza otra vez.").ConDetalle("Resultado", p.Resultado, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         if (animal.Estado == EstadoAnimal.FAENADO)
-            throw new ReglaException("ANIMAL_NO_REHABILITABLE", "No se revierte un bloqueo ni un faeneo mediante otro control.");
+            throw new ReglaException("ANIMAL_NO_REHABILITABLE", "No se revierte un bloqueo ni un faeneo mediante otro control.").ConDetalle("Resultado", p.Resultado, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         if (await db.ControlesSanitarios.AnyAsync(x => x.AnimalId == id && x.Fecha >= p.Fecha))
-            throw new ReglaException("CONTROL_FUERA_DE_ORDEN", "La fecha debe ser posterior al último control.");
+            throw new ReglaException("CONTROL_FUERA_DE_ORDEN", "La fecha debe ser posterior al último control.").ConDetalle("Fecha", p.Fecha, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         var observacion = p.Observacion?.Trim() ?? "";
         if (p.Resultado == ResultadoSanitario.RECHAZADO && observacion.Length < 3)
             throw new ReglaException("MOTIVO_REQUERIDO", animal.Estado == EstadoAnimal.APTO
                 ? "El animal estaba apto: explica en la observación qué le pasó para rechazarlo ahora."
-                : "Explica en la observación el motivo del rechazo.", 400);
+                : "Explica en la observación el motivo del rechazo.", 400).ConDetalle("Observacion", p.Observacion, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
         var estadoAnterior = animal.Estado;
         var c = new ControlSanitario { AnimalId = id, Resultado = p.Resultado, Fecha = p.Fecha, Observacion = observacion, ResponsableId = actor.Id };
         db.ControlesSanitarios.Add(c);
@@ -88,7 +88,7 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         var animal = id is null ? null : await db.Animales.FindAsync(id);
         if (animal is null || !animal.Activo || animal.Estado != EstadoAnimal.APTO)
-            throw new ReglaException("ANIMAL_RECHAZADO", "Se requiere un animal activo con control sanitario aprobado.");
+            throw new ReglaException("ANIMAL_RECHAZADO", "Se requiere un animal activo con control sanitario aprobado.").ConDetalle("AnimalId", null, animal is null ? "Animal seleccionado" : "Animal " + animal.Identificacion);
     }
 
     public Task<Guid> Crear(OrdenPeticion p) => unidad.Ejecutar(async () =>
@@ -156,7 +156,7 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     {
         var orden = await Orden(id);
         if (orden.Estado != EstadoOrdenProduccion.PLANIFICADA)
-            throw new ReglaException("TRANSICION_INVALIDA", "La orden debe estar planificada.");
+            throw new ReglaException("TRANSICION_INVALIDA", "La orden debe estar planificada.").ConDetalle("Id", null, "Orden " + orden.Codigo);
         if (orden.Tipo == TipoOrdenProduccion.FAENEO)
             await AnimalApto(orden.AnimalId);
         orden.InicioReal = DateTime.UtcNow;
@@ -255,10 +255,10 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
         Validar.Motivo(motivo);
         var orden = await Orden(id);
         if (orden.Estado == EstadoOrdenProduccion.CONFIRMADA || orden.Estado == EstadoOrdenProduccion.ANULADA)
-            throw new ReglaException("TRANSICION_INVALIDA", "No se anulan órdenes confirmadas o ya anuladas.");
+            throw new ReglaException("TRANSICION_INVALIDA", "No se anulan órdenes confirmadas o ya anuladas.").ConDetalle("Id", null, "Orden " + orden.Codigo);
         // El consumo mezcla los insumos en el producto fabricado: no se separan ni se devuelven a su existencia.
         if (await db.InsumosProduccion.AnyAsync(x => x.OrdenProduccionId == id))
-            throw new ReglaException("ORDEN_CON_CONSUMOS", "La orden ya consumió insumos: el consumo es irreversible y la orden no se anula. Confirma el resultado con lo realmente obtenido y pésalo en almacén.");
+            throw new ReglaException("ORDEN_CON_CONSUMOS", "La orden ya consumió insumos: el consumo es irreversible y la orden no se anula. Confirma el resultado con lo realmente obtenido y pésalo en almacén.").ConDetalle("Motivo", null, "Orden " + orden.Codigo);
         orden.Estado = EstadoOrdenProduccion.ANULADA;
         orden.Observacion = motivo.Trim();
         auditoria.Registrar("ANULAR", "OrdenProduccion", id);
@@ -266,7 +266,7 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
     });
 
     private async Task<OrdenProduccion> Orden(Guid id) => await db.OrdenesProduccion.FindAsync(id)
-        ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404);
+        ?? throw new ReglaException("NO_ENCONTRADO", "Orden no encontrada.", 404).ConDetalle("Id", null, "Orden seleccionada");
 
     /// <summary>
     /// Orden de producción: una PLANIFICADA o ANULADA sin consumos ni resultados se borra junto con sus previsiones. Una

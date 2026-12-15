@@ -20,9 +20,9 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<Guid> Transporte(Guid? id, TransportePeticion p) => unidad.Ejecutar(async () =>
     {
         var t = id is null ? new Transporte { Activo = true } : await db.Transportes.FindAsync(id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404).ConDetalle("Id", null, "Transporte seleccionado");
         if (id is not null && await db.Rutas.AnyAsync(x => x.TransporteId == id && x.Estado == EstadoRuta.EN_REPARTO))
-            throw new ReglaException("TRANSPORTE_EN_USO", "No se cambia un transporte en reparto.");
+            throw new ReglaException("TRANSPORTE_EN_USO", "No se cambia un transporte en reparto.").ConDetalle("Activo", null, "Transporte " + t.Codigo);
         t.Codigo = p.Codigo.Trim();
         t.Modalidad = p.Modalidad;
         t.Transportista = p.Transportista.Trim();
@@ -38,9 +38,9 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
 
     public Task<bool> EstadoTransporte(Guid id, bool activo) => unidad.Ejecutar(async () =>
     {
-        var t = await db.Transportes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404);
+        var t = await db.Transportes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Transporte no encontrado.", 404).ConDetalle("Id", null, "Transporte seleccionado");
         if (!activo && await db.Rutas.AnyAsync(x => x.TransporteId == id && x.Estado != EstadoRuta.FINALIZADA))
-            throw new ReglaException("TRANSPORTE_EN_USO", "El transporte tiene rutas pendientes.");
+            throw new ReglaException("TRANSPORTE_EN_USO", "El transporte tiene rutas pendientes.").ConDetalle("Activo", null, "Transporte " + t.Codigo);
         if (activo)
             Validar.NoEliminado(t, $"El transporte {t.Codigo}", "id");
         t.Activo = activo;
@@ -90,16 +90,16 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                 x.Roles.Any(r => r.Nombre == "ENTREGA" || (local && r.Nombre == "VENTAS"))))
             throw new ReglaException("RESPONSABLE_INVALIDO", local
                 ? "En retiro en local responde un vendedor (Ventas) o un repartidor que esté en el local."
-                : "A domicilio responde un repartidor (Responsable de entrega).");
+                : "A domicilio responde un repartidor (Responsable de entrega).").ConDetalle("ResponsableId", null, "Entrega seleccionada");
     }
 
     public Task<Guid> CrearRuta(RutaPeticion p) => unidad.Ejecutar(async () =>
     {
         await Responsable(p.ResponsableId, ModalidadEntrega.DOMICILIO);
         if (!await db.Transportes.AnyAsync(x => x.Id == p.TransporteId && x.Activo && x.EliminadoEn == null))
-            throw new ReglaException("TRANSPORTE_INACTIVO", "Selecciona un transporte activo.");
+            throw new ReglaException("TRANSPORTE_INACTIVO", "Selecciona un transporte activo.").ConDetalle("TransporteId", p.TransporteId, "Entrega seleccionada");
         if (p.Fecha.Kind != DateTimeKind.Utc || p.Fecha.Year < 2020)
-            throw new ReglaException("FECHA_INVALIDA", "Indica fecha UTC.", 400);
+            throw new ReglaException("FECHA_INVALIDA", "Indica fecha UTC.", 400).ConDetalle("Fecha", p.Fecha, "Entrega seleccionada");
         var ruta = new Ruta
         {
             Codigo = await codigos.SiguienteAsync("RUT"),
@@ -145,19 +145,19 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<Guid> Preparar(EntregaPeticion p) => unidad.Ejecutar(async () =>
     {
         var pedido = await db.Pedidos.Include(x => x.Detalles).SingleOrDefaultAsync(x => x.Id == p.PedidoId)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+            ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", p.PedidoId, "Pedido seleccionado");
         if (pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.");
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.").ConDetalle("PedidoId", p.PedidoId, "Pedido " + pedido.Codigo);
         // H-05: un pedido tiene una sola entrega; antes se caía en el mensaje de reservas, que confundía.
         var existente = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == pedido.Id).Select(e => (EstadoEntrega?)e.Estado).FirstOrDefaultAsync();
         if (existente is not null)
-            throw new ReglaException("PEDIDO_CON_ENTREGA", "El pedido ya tiene su entrega (" + existente.ToString()!.ToLowerInvariant() + "); no se prepara otra.");
+            throw new ReglaException("PEDIDO_CON_ENTREGA", "El pedido ya tiene su entrega (" + existente.ToString()!.ToLowerInvariant() + "); no se prepara otra.").ConDetalle("PedidoId", p.PedidoId, "Pedido " + pedido.Codigo);
         if (p.Modalidad != ModalidadEntrega.RETIRO_LOCAL && !actor.Tiene("entregas.administrar"))
-            throw new ReglaException("SIN_PERMISO", "Ventas prepara solo retiros en el local; la entrega a domicilio la prepara Administración o Reparto.", 403);
+            throw new ReglaException("SIN_PERMISO", "Ventas prepara solo retiros en el local; la entrega a domicilio la prepara Administración o Reparto.", 403).ConDetalle("", null, "Pedido " + pedido.Codigo);
         await Responsable(p.ResponsableId, p.Modalidad);
         await ValidarRuta(p.RutaId, p.ResponsableId, p.Modalidad);
         if (p.FechaPrevista.Kind != DateTimeKind.Utc || p.FechaPrevista.Year < 2020 || p.OrdenEnRuta < 1)
-            throw new ReglaException("ENTREGA_INVALIDA", "Indica fecha UTC y posición positiva.", 400);
+            throw new ReglaException("ENTREGA_INVALIDA", "Indica fecha UTC y posición positiva.", 400).ConDetalle("FechaPrevista", p.FechaPrevista, "Pedido " + pedido.Codigo);
         await ReservasCompletas(pedido);
         var entrega = new Entrega
         {
@@ -181,13 +181,13 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     private async Task ValidarRuta(Guid? rutaId, Guid responsable, ModalidadEntrega modalidad)
     {
         if (modalidad == ModalidadEntrega.DOMICILIO && rutaId is null)
-            throw new ReglaException("RUTA_REQUERIDA", "La entrega a domicilio requiere ruta.");
+            throw new ReglaException("RUTA_REQUERIDA", "La entrega a domicilio requiere ruta.").ConDetalle("RutaId", null, "Entrega seleccionada");
         if (rutaId is not null)
         {
             var ruta = await db.Rutas.FindAsync(rutaId);
             Validar.NoEliminado(ruta, $"La ruta {ruta?.Codigo}", "rutaId");
             if (ruta is null || ruta.ResponsableId != responsable || ruta.Estado != EstadoRuta.PLANIFICADA)
-                throw new ReglaException("RUTA_INVALIDA", "La ruta debe estar planificada y corresponder al responsable.");
+                throw new ReglaException("RUTA_INVALIDA", "La ruta debe estar planificada y corresponder al responsable.").ConDetalle("RutaId", null, ruta is null ? "Ruta seleccionada" : "Ruta " + ruta.Codigo);
         }
     }
 
@@ -197,13 +197,13 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var reservas = await db.Reservas.Where(x => ids.Contains(x.DetallePedidoId) && x.Estado == EstadoReserva.ACTIVA).ToListAsync();
         foreach (var detalle in pedido.Detalles)
             if (reservas.Where(x => x.DetallePedidoId == detalle.Id).Sum(x => x.Cantidad) != detalle.CantidadConfirmada)
-                throw new ReglaException("PEDIDO_INCOMPLETO", "Reserva toda la cantidad confirmada de cada producto antes de preparar o despachar.");
+                throw new ReglaException("PEDIDO_INCOMPLETO", "Reserva toda la cantidad confirmada de cada producto antes de preparar o despachar.").ConDetalle("FechaComprometida", null, "Pedido " + pedido.Codigo);
         foreach (var r in reservas)
         {
             var existencia = (await db.Existencias.FindAsync(r.ExistenciaId))!;
             await inventario.LoteApto(existencia.LoteId);
             if (existencia.CantidadFisica < r.Cantidad)
-                throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Stock físico insuficiente.");
+                throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Stock físico insuficiente.").ConDetalle("Cantidad", null, "Pedido " + pedido.Codigo);
         }
         return reservas;
     }
@@ -213,10 +213,10 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var entrega = await Obtener(id);
         VerAsignacion(entrega);
         if (entrega.Estado != EstadoEntrega.PREPARADA)
-            throw new ReglaException("ENTREGA_NO_PREPARADA", "Solo se despacha una entrega preparada.");
+            throw new ReglaException("ENTREGA_NO_PREPARADA", "Solo se despacha una entrega preparada.").ConDetalle("Id", null, "Entrega seleccionada");
         var pedido = await db.Pedidos.Include(x => x.Detalles).SingleAsync(x => x.Id == entrega.PedidoId);
         if (pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido ya no está vigente.");
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido ya no está vigente.").ConDetalle("PedidoId", null, "Pedido " + pedido.Codigo);
         var reservas = await ReservasCompletas(pedido);
         await finanzas.AutorizarDespacho(pedido.Id);
         foreach (var r in reservas)
@@ -231,7 +231,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         {
             var ruta = (await db.Rutas.FindAsync(rutaId))!;
             if (!await db.Transportes.AnyAsync(x => x.Id == ruta.TransporteId && x.Activo))
-                throw new ReglaException("TRANSPORTE_INACTIVO", "El transporte fue desactivado.");
+                throw new ReglaException("TRANSPORTE_INACTIVO", "El transporte fue desactivado.").ConDetalle("TransporteId", null, "Pedido " + pedido.Codigo);
             ruta.Estado = EstadoRuta.EN_REPARTO;
             ruta.SalidaReal ??= DateTime.UtcNow;
         }
@@ -245,7 +245,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var entrega = await Obtener(id);
         await Responsable(p.ResponsableId, entrega.Modalidad);
         if (entrega.Version != p.VersionActual || entrega.Estado is EstadoEntrega.ENTREGADA or EstadoEntrega.OBSERVADA or EstadoEntrega.CANCELADA)
-            throw new ReglaException("VERSION_CONFLICTO", "Actualiza la entrega; no se reasigna una recepción finalizada.");
+            throw new ReglaException("VERSION_CONFLICTO", "Actualiza la entrega; no se reasigna una recepción finalizada.").ConDetalle("VersionActual", p.VersionActual, "Entrega seleccionada");
         await ValidarRuta(p.RutaId, p.ResponsableId, entrega.Modalidad);
         entrega.ResponsableId = p.ResponsableId;
         entrega.RutaId = p.RutaId;
@@ -260,28 +260,28 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         foreach (var p in peticion.Recepciones)
         {
             if (p.ClaveUnica == Guid.Empty || p.AutorId != actor.Id)
-                throw new ReglaException("AUTOR_INVALIDO", "La captura debe pertenecer al usuario autenticado y tener una clave única.", 403);
+                throw new ReglaException("AUTOR_INVALIDO", "La captura debe pertenecer al usuario autenticado y tener una clave única.", 403).ConDetalle("ResponsableId", null, "Entrega seleccionada");
             var huella = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(p)));
             var anterior = db.Recepciones.Local.FirstOrDefault(x => x.ClaveUnica == p.ClaveUnica)
                 ?? await db.Recepciones.SingleOrDefaultAsync(x => x.ClaveUnica == p.ClaveUnica);
             if (anterior is not null)
             {
                 if (anterior.AutorId != actor.Id)
-                    throw new ReglaException("SIN_PERMISO", "La captura pertenece a otra cuenta.", 403);
+                    throw new ReglaException("SIN_PERMISO", "La captura pertenece a otra cuenta.", 403).ConDetalle("", null, "Entrega seleccionada");
                 if (anterior.HuellaContenido != huella)
-                    throw new ReglaException("CLAVE_REUTILIZADA", "La clave ya corresponde a otro contenido; conserva la captura original.");
+                    throw new ReglaException("CLAVE_REUTILIZADA", "La clave ya corresponde a otro contenido; conserva la captura original.").ConDetalle("ClaveUnica", null, "Entrega seleccionada");
                 resultados.Add(new(p.ClaveUnica, anterior.Id, anterior.Estado, true, anterior.FechaSincronizacion));
                 continue;
             }
             Validar.FechaReal(p.FechaReal);
             Validar.Cantidad(p.PesoRecibido);
             if (p.Unidad is not "kg" and not "g")
-                throw new ReglaException("UNIDAD_PESO_INVALIDA", "El peso de recepción se registra en kg o g.", 400);
+                throw new ReglaException("UNIDAD_PESO_INVALIDA", "El peso de recepción se registra en kg o g.", 400).ConDetalle("UnidadPeso", null, "Entrega seleccionada");
             if (!p.Conforme)
                 Validar.Motivo(p.Observacion);
             // H-03: «conforme» significa sin observaciones; una observación obliga a registrarla como observada.
             else if (!string.IsNullOrWhiteSpace(p.Observacion))
-                throw new ReglaException("RECEPCION_CONTRADICTORIA", "Una recepción conforme no lleva observaciones. Si hay algo que observar, desmarca «conforme».", 400);
+                throw new ReglaException("RECEPCION_CONTRADICTORIA", "Una recepción conforme no lleva observaciones. Si hay algo que observar, desmarca «conforme».", 400).ConDetalle("Observacion", null, "Entrega seleccionada");
             var entrega = await Obtener(p.EntregaId);
             VerAsignacion(entrega, estricto: true);
             if (p.Conforme)
@@ -311,20 +311,20 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                 {
                     contenido = Convert.FromBase64String(e.ContenidoBase64);
                 }
-                catch (FormatException) { throw new ReglaException("EVIDENCIA_INVALIDA", "La imagen no está codificada en base64 válido.", 400); }
+                catch (FormatException) { throw new ReglaException("EVIDENCIA_INVALIDA", "La imagen no está codificada en base64 válido.", 400).ConDetalle("Evidencias", null, "Entrega seleccionada"); }
                 var png = contenido.Length > 8 && contenido.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
                 var jpg = contenido.Length > 4 && contenido[0] == 255 && contenido[1] == 216 && contenido[2] == 255;
                 if (contenido.Length > 524288 || !((e.Tipo == "image/png" && png) || (e.Tipo == "image/jpeg" && jpg)))
-                    throw new ReglaException("EVIDENCIA_INVALIDA", "Adjunta imágenes JPEG o PNG de hasta 512 KiB.", 400);
+                    throw new ReglaException("EVIDENCIA_INVALIDA", "Adjunta imágenes JPEG o PNG de hasta 512 KiB.", 400).ConDetalle("Evidencias", null, "Entrega seleccionada");
                 try
                 {
                     using var archivo = new MemoryStream(contenido);
                     using var imagen = PdfSharp.Drawing.XImage.FromStream(archivo);
                     if (imagen.PixelWidth > 8000 || imagen.PixelHeight > 8000)
-                        throw new ReglaException("EVIDENCIA_INVALIDA", "Reduce la imagen a un máximo de 8000 píxeles por lado.", 400);
+                        throw new ReglaException("EVIDENCIA_INVALIDA", "Reduce la imagen a un máximo de 8000 píxeles por lado.", 400).ConDetalle("Evidencias", null, "Entrega seleccionada");
                 }
                 catch (ReglaException) { throw; }
-                catch (Exception) { throw new ReglaException("EVIDENCIA_INVALIDA", "La imagen está dañada o no es compatible.", 400); }
+                catch (Exception) { throw new ReglaException("EVIDENCIA_INVALIDA", "La imagen está dañada o no es compatible.", 400).ConDetalle("Evidencias", null, "Entrega seleccionada"); }
                 db.EvidenciasRecepcion.Add(new EvidenciaRecepcion
                 {
                     RecepcionId = r.Id,
@@ -358,7 +358,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             var bo = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
             throw new ReglaException("PESO_DISTINTO",
                 $"El peso recibido ({recibido.ToString("0.000", bo)} kg) no coincide con el despachado ({despachado.ToString("0.000", bo)} kg). " +
-                "Registra la recepción como observada y anota la diferencia.", 400);
+                "Registra la recepción como observada y anota la diferencia.", 400).ConDetalle("PesoRecibido", null, "Entrega seleccionada");
         }
     }
 
@@ -376,16 +376,16 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     public Task<bool> Revisar(Guid id, RevisarRecepcionPeticion p) => unidad.Ejecutar(async () =>
     {
         Validar.Motivo(p.Motivo);
-        var r = await db.Recepciones.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Recepción no encontrada.", 404);
+        var r = await db.Recepciones.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Recepción no encontrada.", 404).ConDetalle("Id", null, "Recepción seleccionada");
         if (r.Estado != EstadoRecepcion.CONFLICTO)
-            throw new ReglaException("RECEPCION_NO_PENDIENTE", "Solo se revisan capturas en conflicto.");
+            throw new ReglaException("RECEPCION_NO_PENDIENTE", "Solo se revisan capturas en conflicto.").ConDetalle("Id", null, "Entrega seleccionada");
         var entrega = await Obtener(r.EntregaId);
         if (entrega.Version != p.VersionActual)
-            throw new ReglaException("VERSION_CONFLICTO", "La entrega cambió; vuelve a revisarla.");
+            throw new ReglaException("VERSION_CONFLICTO", "La entrega cambió; vuelve a revisarla.").ConDetalle("VersionActual", p.VersionActual, "Entrega seleccionada");
         if (p.Aplicar)
         {
             if (entrega.Estado != EstadoEntrega.DESPACHADA || await db.Recepciones.AnyAsync(x => x.EntregaId == entrega.Id && x.Estado == EstadoRecepcion.CONFIRMADA))
-                throw new ReglaException("RECEPCION_NO_APLICABLE", "La entrega ya tiene recepción o no está despachada.");
+                throw new ReglaException("RECEPCION_NO_APLICABLE", "La entrega ya tiene recepción o no está despachada.").ConDetalle("VersionActual", p.VersionActual, "Entrega seleccionada");
             await Aplicar(entrega, r);
             r.Estado = EstadoRecepcion.CONFIRMADA;
         }
@@ -400,13 +400,13 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
 
     public Task<bool> FinalizarRuta(Guid id) => unidad.Ejecutar(async () =>
     {
-        var ruta = await db.Rutas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Ruta no encontrada.", 404);
+        var ruta = await db.Rutas.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Ruta no encontrada.", 404).ConDetalle("Id", null, "Ruta seleccionada");
         if (ruta.ResponsableId != actor.Id && !actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))
-            throw new ReglaException("SIN_PERMISO", "Ruta de otro responsable.", 403);
+            throw new ReglaException("SIN_PERMISO", "Ruta de otro responsable.", 403).ConDetalle("", null, ruta is null ? "Ruta seleccionada" : "Ruta " + ruta.Codigo);
         if (ruta.Estado == EstadoRuta.FINALIZADA || !await db.Entregas.AnyAsync(x => x.RutaId == id)
             || await db.Entregas.AnyAsync(x => x.RutaId == id && x.Estado != EstadoEntrega.ENTREGADA && x.Estado != EstadoEntrega.OBSERVADA && x.Estado != EstadoEntrega.CANCELADA)
             || await (from r in db.Recepciones join e in db.Entregas on r.EntregaId equals e.Id where e.RutaId == id && r.Estado == EstadoRecepcion.CONFLICTO select r.Id).AnyAsync())
-            throw new ReglaException("RUTA_PENDIENTE", "La ruta requiere recepciones sincronizadas y conflictos resueltos.");
+            throw new ReglaException("RUTA_PENDIENTE", "La ruta requiere recepciones sincronizadas y conflictos resueltos.").ConDetalle("Id", null, ruta is null ? "Ruta seleccionada" : "Ruta " + ruta.Codigo);
         ruta.Estado = EstadoRuta.FINALIZADA;
         ruta.RetornoReal = DateTime.UtcNow;
         auditoria.Registrar("FINALIZAR_RUTA", "Ruta", id);
@@ -414,11 +414,11 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     });
 
     public async Task<Entrega> Obtener(Guid id) => await db.Entregas.FindAsync(id)
-        ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404);
+        ?? throw new ReglaException("NO_ENCONTRADO", "Entrega no encontrada.", 404).ConDetalle("EntregaId", null, "Entrega seleccionada");
 
     public void VerAsignacion(Entrega entrega, bool estricto = false)
     {
         if (entrega.ResponsableId != actor.Id && (estricto || (!actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))))
-            throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403);
+            throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403).ConDetalle("", null, "Entrega seleccionada");
     }
 }

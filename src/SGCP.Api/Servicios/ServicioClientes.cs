@@ -13,7 +13,7 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     {
         var c = id is null ? new Cliente { FechaAlta = DateTime.UtcNow } : await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
                 "Cliente no encontrado.",
-                404);
+                404).ConDetalle("ClienteId", null, "Registro " + p.Nombre);
         c.Nombre = p.Nombre.Trim();
         c.Tipo = p.Tipo.Trim();
         c.Telefono = p.Telefono.Trim();
@@ -27,7 +27,7 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         c.Observaciones = p.Observaciones ?? "";
         if (c.IdentificacionFiscal != ""
             && await db.Clientes.AnyAsync(x => x.Id != c.Id && x.IdentificacionFiscal == c.IdentificacionFiscal))
-            throw new ReglaException("CLIENTE_DUPLICADO", "Ya existe un cliente con ese documento; revisa también los desactivados.");
+            throw new ReglaException("CLIENTE_DUPLICADO", "Ya existe un cliente con ese documento; revisa también los desactivados.").ConDetalle("IdentificacionFiscal", p.IdentificacionFiscal, "Cliente " + c.Nombre);
         if (id is null)
             db.Clientes.Add(c);
         auditoria.Registrar(id is null ? "CREAR" : "EDITAR", "Cliente", c.Id);
@@ -35,13 +35,13 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     });
     public Task<bool> Estado(Guid id, bool activo) => unidad.Ejecutar(async () =>
     {
-        var c = await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
+        var c = await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", null, "Cliente seleccionado");
         if (!activo)
             await VerificarDependenciasAsync(id);
         if (activo
             && c.IdentificacionFiscal != ""
             && await db.Clientes.AnyAsync(x => x.Id != id && x.Activo && x.IdentificacionFiscal == c.IdentificacionFiscal))
-            throw new ReglaException("CLIENTE_DUPLICADO", "Otra ficha activa usa esa identificación.");
+            throw new ReglaException("CLIENTE_DUPLICADO", "Otra ficha activa usa esa identificación.").ConDetalle("IdentificacionFiscal", null, "Cliente " + c.Nombre);
         c.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "Cliente", id);
         return true;
@@ -53,7 +53,7 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     /// </summary>
     public Task<EliminacionRespuesta> Eliminar(Guid id, string? motivo) => unidad.Ejecutar(async () =>
     {
-        var c = await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
+        var c = await db.Clientes.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", null, "Cliente seleccionado");
         ServicioEliminacion.Motivo(motivo);
         if (c.EliminadoEn is null)
         {
@@ -90,8 +90,9 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     public async Task VerificarDependenciasAsync(Guid id)
     {
         await VerificarPendientesAsync(id, "el cliente", "desactivar");
+        var nombre = await db.Clientes.Where(x => x.Id == id).Select(x => x.Nombre).FirstOrDefaultAsync() ?? "seleccionado";
         if (await db.Usuarios.AnyAsync(x => x.ClienteId == id && x.Estado != EstadoUsuario.DESHABILITADO))
-            throw new ReglaException("CLIENTE_CON_CUENTA", "Deshabilita primero sus cuentas de acceso.");
+            throw new ReglaException("CLIENTE_CON_CUENTA", "Deshabilita primero sus cuentas de acceso.").ConDetalle("Activo", null, "Cliente " + nombre);
     }
     /// <summary>Pedidos abiertos o cotizaciones pendientes: impiden desactivar o eliminar un cliente.</summary>
     private async Task VerificarPendientesAsync(Guid id, string quien, string accion)
@@ -104,12 +105,12 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
             throw new ReglaException("CLIENTE_CON_PEDIDOS",
                 accion == "desactivar" ? "Resuelve los pedidos pendientes antes de desactivar."
                     : $"{quien} tiene pedidos abiertos ({string.Join(", ", pedidos.Take(5))}). Ciérralos o cancélalos antes de {accion}.",
-                409, new { campo = "id", valor = pedidos[0], motivo = "Pedido abierto" });
+                409, new { campo = "id", valor = pedidos[0], motivo = "Pedido abierto" }).ConDetalle("Activo", null, quien);
         if (await db.Cotizaciones.AnyAsync(x => x.ClienteId == id
             && x.Pedido == null
             && (x.Estado == EstadoCotizacion.BORRADOR || ((x.Estado == EstadoCotizacion.PRESENTADA || x.Estado == EstadoCotizacion.ACEPTADA) && x.VigenteHasta > ahora))))
             throw new ReglaException("CLIENTE_CON_COTIZACIONES",
                 accion == "desactivar" ? "Resuelve las cotizaciones pendientes antes de desactivar."
-                    : $"{quien} tiene cotizaciones pendientes. Recházalas o deja que venzan antes de {accion}.");
+                    : $"{quien} tiene cotizaciones pendientes. Recházalas o deja que venzan antes de {accion}.").ConDetalle("Activo", null, quien);
     }
 }

@@ -63,6 +63,7 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
             {
                 x.Id, x.ClienteId, x.ReferenciaUnica, x.Importe, x.Fecha, x.Medio, x.Tipo, x.ResponsableId, x.Anulado, x.MotivoAnulacion,
                 // H-09: una seña muestra en Cobranza el mismo estado que en su pantalla (RESUELTA, APLICADA o REGISTRADA, en ese orden).
+                ImporteDevuelto = db.Senas.Where(s => s.PagoId == x.Id).Select(s => s.ImporteDevuelto).FirstOrDefault(),
                 EstadoSena = x.Tipo != TipoPago.SENA ? null
                     : db.Senas.Any(s => s.PagoId == x.Id && s.ResueltaEn != null) ? "RESUELTA"
                     : db.Senas.Any(s => s.PagoId == x.Id && db.AplicacionesPago.Any(a => a.SenaId == s.Id)) ? "APLICADA" : "REGISTRADA"
@@ -84,6 +85,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
             .Select(x => new
             {
                 x.Id, x.PagoId, x.PedidoId, x.AcuerdoResolucion, x.ResueltaEn,
+                x.ImporteDevuelto, x.FechaDevolucion, x.MedioDevolucion, x.ReferenciaDevolucion,
+                ResponsableDevolucion = db.Usuarios.Where(u => u.Id == x.ResponsableDevolucionId).Select(u => u.Nombre).FirstOrDefault(),
                 // H-08: si ya se aplicó, a qué cargo; así la pantalla no ofrece «Aplicar» otra vez.
                 AplicadaA = (from a in db.AplicacionesPago join c in db.Cargos on a.CargoId equals c.Id where a.SenaId == x.Id select c.Concepto).FirstOrDefault(),
                 Estado = db.Pagos.Any(p => p.Id == x.PagoId && p.Anulado) ? "PAGO_ANULADO"
@@ -101,9 +104,9 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         return NoContent();
     }
     [HttpPost("senas/{id:guid}/resolver"), Authorize(Policy = "pagos.administrar")]
-    public async Task<IActionResult> Resolver(Guid id, MotivoPeticion p)
+    public async Task<IActionResult> Resolver(Guid id, ResolucionSenaPeticion p)
     {
-        await servicio.ResolverSena(id, p.Motivo);
+        await servicio.ResolverSena(id, p);
         return NoContent();
     }
 

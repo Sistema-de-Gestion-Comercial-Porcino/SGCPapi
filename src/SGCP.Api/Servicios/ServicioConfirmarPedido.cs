@@ -21,13 +21,13 @@ public class ServicioConfirmarPedido(SgcpContext db,
         Validar.NoEliminado(c, $"La cotización {c.Codigo}", "cotizacionId");
         await cotizaciones.VerificarVersion(c.Id);
         if (c.Pedido is not null)
-            throw new ReglaException("COTIZACION_YA_TIENE_PEDIDO", "La cotización ya generó un pedido.");
+            throw new ReglaException("COTIZACION_YA_TIENE_PEDIDO", "La cotización ya generó un pedido.").ConDetalle("CotizacionId", p.CotizacionId, "Cotización " + c.Codigo);
         if (c.Estado != EstadoCotizacion.ACEPTADA)
-            throw new ReglaException("COTIZACION_NO_ACEPTADA", "Solo una cotización aceptada permite confirmar.");
+            throw new ReglaException("COTIZACION_NO_ACEPTADA", "Solo una cotización aceptada permite confirmar.").ConDetalle("CotizacionId", p.CotizacionId, "Cotización " + c.Codigo);
         if (c.VigenteHasta is null || c.VigenteHasta <= DateTime.UtcNow)
-            throw new ReglaException("COTIZACION_NO_VIGENTE", "La aceptación ya no está vigente; renueva el acuerdo.");
+            throw new ReglaException("COTIZACION_NO_VIGENTE", "La aceptación ya no está vigente; renueva el acuerdo.").ConDetalle("VigenteHasta", null, "Cotización " + c.Codigo);
         if (!c.Cliente.Activo)
-            throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente está desactivado.");
+            throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente está desactivado.").ConDetalle("ClienteId", null, "Cotización " + c.Codigo);
         var builder = new PedidoBuilder()
             .ParaCliente(c.Cliente)
             .DesdeCotizacion(c)
@@ -37,11 +37,11 @@ public class ServicioConfirmarPedido(SgcpContext db,
         foreach (var d in c.Detalles)
         {
             if (!d.Producto.Activo)
-                throw new ReglaException("PRODUCTO_NO_ACTIVO", "La cotización contiene un producto desactivado.");
+                throw new ReglaException("PRODUCTO_NO_ACTIVO", "La cotización contiene un producto desactivado.").ConDetalle("ProductoId", null, "Cotización " + c.Codigo);
             var precio = await precios.Vigente(d.ProductoId) ?? throw new ReglaException("SIN_COSTO_VIGENTE",
                     "El producto no tiene costo vigente.",
                     409,
-                    d.Producto.Nombre);
+                    d.Producto.Nombre).ConDetalle("CotizacionId", p.CotizacionId, "Cotización " + c.Codigo);
             builder.AgregarDetalle(d.ProductoId, d.Cantidad, d.Unidad, d.PrecioUnitario, precio.CostoReferencia);
         }
         var pedido = builder.Construir();
@@ -68,15 +68,15 @@ public class ServicioConfirmarPedido(SgcpContext db,
     public Task<bool> Cancelar(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         var x = await db.Pedidos.Include(x => x.Detalles)
-            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404);
+            .SingleOrDefaultAsync(x => x.Id == id) ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", null, "Pedido seleccionado");
         if (x.EstadoComercial != EstadoComercial.CONFIRMADO)
-            throw new ReglaException("TRANSICION_INVALIDA", "Solo puedes cancelar un pedido confirmado.");
+            throw new ReglaException("TRANSICION_INVALIDA", "Solo puedes cancelar un pedido confirmado.").ConDetalle("Id", null, "Pedido " + x.Codigo);
         if (await db.Senas.AnyAsync(s => s.PedidoId == id && s.ResueltaEn == null))
-            throw new ReglaException("SENA_SIN_ACUERDO", "Registra el acuerdo de resolución de las señas antes de cancelar; no hay devolución ni retención automáticas.");
+            throw new ReglaException("SENA_SIN_ACUERDO", "Registra el acuerdo de resolución de las señas antes de cancelar; no hay devolución ni retención automáticas.").ConDetalle("Motivo", null, "Pedido " + x.Codigo);
         var detalleIds = x.Detalles.Select(d => d.Id).ToArray();
         var reservas = await db.Reservas.Where(r => detalleIds.Contains(r.DetallePedidoId) && r.Estado != EstadoReserva.LIBERADA).ToListAsync();
         if (reservas.Any(r => r.Estado == EstadoReserva.CONSUMIDA))
-            throw new ReglaException("PEDIDO_DESPACHADO", "El pedido ya fue despachado; requiere resolución comercial.");
+            throw new ReglaException("PEDIDO_DESPACHADO", "El pedido ya fue despachado; requiere resolución comercial.").ConDetalle("Motivo", null, "Pedido " + x.Codigo);
         foreach (var reserva in reservas)
         {
             reserva.Estado = EstadoReserva.LIBERADA;
@@ -86,7 +86,7 @@ public class ServicioConfirmarPedido(SgcpContext db,
         if (entrega is not null)
         {
             if (entrega.Estado != EstadoEntrega.PREPARADA && entrega.Estado != EstadoEntrega.CANCELADA)
-                throw new ReglaException("PEDIDO_DESPACHADO", "La entrega ya salió; requiere resolución comercial.");
+                throw new ReglaException("PEDIDO_DESPACHADO", "La entrega ya salió; requiere resolución comercial.").ConDetalle("Motivo", null, "Pedido " + x.Codigo);
             entrega.Estado = EstadoEntrega.CANCELADA;
             entrega.Version++;
             entrega.ObservacionRecepcion = motivo.Trim();
@@ -96,7 +96,7 @@ public class ServicioConfirmarPedido(SgcpContext db,
         var cargos = await db.Cargos.Where(c => c.PedidoId == id && !c.Anulado).ToListAsync();
         var cargoIds = cargos.Select(c => c.Id).ToArray();
         if (await db.AplicacionesPago.AnyAsync(a => cargoIds.Contains(a.CargoId) && a.SenaId == null && db.Pagos.Any(p => p.Id == a.PagoId && !p.Anulado)))
-            throw new ReglaException("PEDIDO_CON_PAGOS", "El pedido tiene pagos aplicados a sus cargos; anula esos pagos antes de cancelar.");
+            throw new ReglaException("PEDIDO_CON_PAGOS", "El pedido tiene pagos aplicados a sus cargos; anula esos pagos antes de cancelar.").ConDetalle("Motivo", null, "Pedido " + x.Codigo);
         foreach (var cargo in cargos)
         {
             cargo.Anulado = true;
