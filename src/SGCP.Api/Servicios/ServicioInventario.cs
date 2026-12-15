@@ -10,7 +10,7 @@ using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
 public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
-    ServicioEliminacion eliminacion)
+    ServicioEliminacion eliminacion, ServicioCamaras camaras)
 {
     public async Task<Lote> LoteApto(Guid id)
     {
@@ -109,7 +109,38 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         await LoteApto(peso.LoteId);
         if (await db.EntradasInventario.AnyAsync(x => x.LoteId == peso.LoteId && x.ProductoId == peso.ProductoId))
             throw new ReglaException("ENTRADA_YA_REGISTRADA", "Este lote y producto ya tienen una entrada física.");
-        var existencia = new Existencia { LoteId = peso.LoteId, ProductoId = peso.ProductoId, Ubicacion = p.Ubicacion.Trim() };
+        var camara = await db.Camaras.FindAsync(p.CamaraId) ?? throw new ReglaException("CAMARA_NO_ENCONTRADA",
+            "Elige una cámara de la lista para guardar el lote.", 404, new { campo = "camaraId", valor = p.CamaraId, motivo = "No existe" });
+        Validar.NoEliminado(camara, $"La cámara {camara.Nombre}", "camaraId");
+        if (!camara.Activa)
+            throw new ReglaException("CAMARA_INACTIVA",
+                $"«{camara.Nombre}» está desactivada y no recibe lotes. Elige otra cámara o actívala en Cámaras.", 409,
+                new { campo = "camaraId", valor = camara.Codigo, motivo = "Inactiva" });
+        // Los lotes por unidad no ocupan kg; los de g se pasan a kg.
+        var kgEntrada = ServicioCamaras.EnKg(peso.Neto, peso.Unidad);
+        if (kgEntrada > 0)
+        {
+            var libres = camara.CapacidadKg - await camaras.KgOcupados(camara.Id);
+            if (kgEntrada > libres)
+            {
+                var sugeridas = await camaras.ConEspacio(kgEntrada, camara.Id);
+                var sugerencia = sugeridas.Count == 0
+                    ? " Ninguna otra cámara activa tiene ese espacio: libera espacio o amplía la capacidad."
+                    : " Con espacio: " + string.Join(", ", sugeridas.Select(s => $"«{s.Nombre}» ({ServicioCamaras.Kg(s.KgLibres)} kg libres)")) + ".";
+                throw new ReglaException("CAMARA_SIN_ESPACIO",
+                    $"«{camara.Nombre}» tiene {ServicioCamaras.Kg(Math.Max(0, libres))} kg libres y la entrada es de {ServicioCamaras.Kg(kgEntrada)} kg. Elige otra cámara o libera espacio.{sugerencia}", 409,
+                    new { campo = "camaraId", valor = camara.Codigo, motivo = "Sin espacio" });
+            }
+        }
+        // El texto conserva el nombre de la cámara (y el estante, si se indicó) para el historial y las lecturas antiguas.
+        var detalle = p.Ubicacion?.Trim() ?? "";
+        var existencia = new Existencia
+        {
+            LoteId = peso.LoteId,
+            ProductoId = peso.ProductoId,
+            CamaraId = camara.Id,
+            Ubicacion = detalle.Length == 0 ? camara.Nombre : camara.Nombre + " · " + detalle
+        };
         var entrada = new EntradaInventario
         {
             PesajeId = peso.Id,
@@ -291,6 +322,16 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             if (entrega.ResponsableId != actor.Id && !actor.GestionGlobal && !actor.Principal.IsInRole("ADMINISTRADOR"))
                 throw new ReglaException("SIN_PERMISO", "La entrega no está asignada a tu cuenta.", 403);
         }
+        Camara? camaraElegida = null;
+        if (p.CamaraId is Guid camaraId)
+        {
+            camaraElegida = await db.Camaras.FindAsync(camaraId) ?? throw new ReglaException("CAMARA_NO_ENCONTRADA",
+                "Elige una cámara de la lista.", 404, new { campo = "camaraId", valor = camaraId, motivo = "No existe" });
+            Validar.NoEliminado(camaraElegida, $"La cámara {camaraElegida.Nombre}", "camaraId");
+        }
+        else if (string.IsNullOrWhiteSpace(p.Ubicacion))
+            throw new ReglaException("UBICACION_REQUERIDA", "Elige la cámara o el lugar donde se tomó la lectura.", 400,
+                new { campo = "camaraId", valor = (object?)null, motivo = "Obligatoria" });
         if (p.LoteId is not null)
         {
             var lote = await db.Lotes.FindAsync(p.LoteId) ?? throw new ReglaException("NO_ENCONTRADO", "Lote no encontrado.", 404);
@@ -302,7 +343,8 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             EntregaId = p.EntregaId,
             Temperatura = p.Temperatura,
             Evaluacion = p.Evaluacion,
-            Ubicacion = p.Ubicacion.Trim(),
+            Ubicacion = string.IsNullOrWhiteSpace(p.Ubicacion) ? camaraElegida!.Nombre : p.Ubicacion.Trim(),
+            CamaraId = camaraElegida?.Id,
             Observacion = (p.Observacion?.Trim() ?? ""),
             Fecha = p.Fecha,
             InicioFalla = p.InicioFalla,
@@ -312,7 +354,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         if (p.Evaluacion == EvaluacionFrio.RECHAZADO)
         {
             if (camara)
-                await BloquearCamara(control.Ubicacion, p.InicioFalla!.Value, p.Fecha, control.Observacion);
+                await BloquearCamara(control.Ubicacion, control.CamaraId, p.InicioFalla!.Value, p.Fecha, control.Observacion);
             else if (p.LoteId is Guid loteId)
                 await BloquearLote(loteId, (p.Observacion?.Trim() ?? ""), null, p.InicioFalla);
             else
@@ -447,9 +489,11 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
     /// <summary>Falla de una cámara: entra en revisión (bloqueado) todo lote que estuvo en ella desde el inicio de la falla hasta
     /// la lectura: el que seguía con stock y el que tuvo movimientos después del inicio. Lo que salió antes queda libre.
     /// Los derivados se bloquean solo si consumieron después del inicio. La incidencia deja anotado lo despachado en ese lapso.</summary>
-    private async Task BloquearCamara(string ubicacion, DateTime inicio, DateTime lectura, string observacion)
+    // Con cámara elegida se filtra por CamaraId: solo se bloquean los lotes de esa cámara. Las lecturas antiguas, sin
+    // cámara, conservan el filtro por el texto de la ubicación.
+    private async Task BloquearCamara(string ubicacion, Guid? camaraId, DateTime inicio, DateTime lectura, string observacion)
     {
-        var candidatas = await db.Existencias.Where(e => e.Ubicacion == ubicacion)
+        var candidatas = await db.Existencias.Where(e => camaraId != null ? e.CamaraId == camaraId : e.Ubicacion == ubicacion)
             .Select(e => new
             {
                 e.Id,

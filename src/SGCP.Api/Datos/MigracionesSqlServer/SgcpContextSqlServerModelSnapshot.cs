@@ -128,6 +128,61 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.ToTable("AplicacionesPago", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Camara", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal>("CapacidadKg")
+                        .HasPrecision(12, 3)
+                        .HasColumnType("decimal(12,3)");
+
+                    b.Property<string>("Codigo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("EliminadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("EliminadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MotivoEliminacion")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<decimal?>("TemperaturaMaxima")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("decimal(6,2)");
+
+                    b.Property<decimal?>("TemperaturaMinima")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("decimal(6,2)");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Codigo")
+                        .IsUnique();
+
+                    b.ToTable("Camaras", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Cargo", b =>
                 {
                     b.Property<Guid>("Id")
@@ -425,6 +480,9 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("CamaraId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime?>("EliminadoEn")
                         .HasColumnType("datetime2");
 
@@ -476,6 +534,8 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("nvarchar(8)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CamaraId");
 
                     b.HasIndex("EntregaId");
 
@@ -877,6 +937,9 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("CamaraId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<decimal>("CantidadFisica")
                         .HasPrecision(12, 3)
                         .HasColumnType("decimal(12,3)");
@@ -893,6 +956,8 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("nvarchar(180)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CamaraId");
 
                     b.HasIndex("ProductoId");
 
@@ -2265,6 +2330,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ControlFrio", b =>
                 {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Camara", null)
+                        .WithMany()
+                        .HasForeignKey("CamaraId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SGCP.Api.Dominio.Entidades.Entrega", null)
                         .WithMany()
                         .HasForeignKey("EntregaId")
@@ -2427,6 +2497,11 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Existencia", b =>
                 {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Camara", null)
+                        .WithMany()
+                        .HasForeignKey("CamaraId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SGCP.Api.Dominio.Entidades.Lote", null)
                         .WithMany()
                         .HasForeignKey("LoteId")
