@@ -7,8 +7,7 @@ using SGCP.Api.Servicios;
 
 namespace SGCP.Api.Controllers;
 
-[ApiController, Route("api/v1")]
-[Authorize(Policy = "saldos.consultar")]
+[ApiController, Route("api/v1"), Authorize]
 public class EstadoCuentaController(SgcpContext db, ServicioEstadoCuenta servicio, ActorActual actor) : ControllerBase
 {
     [HttpGet("clientes/{id:guid}/estado-cuenta")]
@@ -17,7 +16,7 @@ public class EstadoCuentaController(SgcpContext db, ServicioEstadoCuenta servici
         var cliente = await db.Clientes.FindAsync(id)
             ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
         if (cliente.EliminadoEn is not null) throw new ReglaException("REGISTRO_ELIMINADO", "El cliente está en la papelera.", 409);
-        actor.VerCliente(id);
+        actor.VerDocumentoComercial(id);
         var inicio = desde ?? new DateOnly(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
         var fin = hasta ?? HoraBolivia.Dia(DateTime.UtcNow);
         if (inicio > fin) throw new ReglaException("FILTRO_INVALIDO", "El rango de fechas no es válido.", 400).ConDetalle("Desde", desde, "Debe ser anterior o igual a Hasta.");

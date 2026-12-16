@@ -14,13 +14,12 @@ namespace SGCP.Api.Controllers;
 public class RecibosController(SgcpContext db, ActorActual actor) : ControllerBase
 {
     [HttpGet("pagos/{id:guid}/recibo")]
-    [Authorize(Policy = "saldos.consultar")]
     public async Task<IActionResult> Consultar(Guid id)
     {
         var pago = await db.Pagos.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id)
             ?? throw new ReglaException("NO_ENCONTRADO", "Pago no encontrado.", 404);
         if (pago.EliminadoEn is not null) throw new ReglaException("REGISTRO_ELIMINADO", "El pago está en la papelera.", 409);
-        actor.VerCliente(pago.ClienteId);
+        actor.VerDocumentoComercial(pago.ClienteId);
         var cliente = await db.Clientes.AsNoTracking().SingleAsync(x => x.Id == pago.ClienteId);
         var apps = await db.AplicacionesPago.AsNoTracking().Where(x => x.PagoId == id).ToListAsync();
         var aplicaciones = new List<AplicacionReciboRespuesta>();
@@ -43,7 +42,6 @@ public class RecibosController(SgcpContext db, ActorActual actor) : ControllerBa
     }
 
     [HttpGet("pagos/{id:guid}/recibo/pdf")]
-    [Authorize(Policy = "saldos.consultar")]
     public async Task<IActionResult> Pdf(Guid id)
     {
         var consulta = await Consultar(id);
