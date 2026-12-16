@@ -8,7 +8,7 @@ using SGCP.Api.Servicios;
 namespace SGCP.Api.Controllers;
 
 [ApiController, Route("api/v1"), Authorize]
-public class EstadoCuentaController(SgcpContext db, ServicioEstadoCuenta servicio, ActorActual actor) : ControllerBase
+public class EstadoCuentaController(SgcpContext db, ServicioEstadoCuenta servicio, ActorActual actor, IConfiguration config) : ControllerBase
 {
     [HttpGet("clientes/{id:guid}/estado-cuenta")]
     public async Task<IActionResult> Consultar(Guid id, DateOnly? desde, DateOnly? hasta)
@@ -31,6 +31,8 @@ public class EstadoCuentaController(SgcpContext db, ServicioEstadoCuenta servici
         var resultado = await Consultar(id, desde, hasta);
         if (resultado is not OkObjectResult ok) return resultado;
         Response.Headers["Cache-Control"] = "no-store";
-        return File(PdfEstadoCuenta.Crear(ok.Value!), "application/pdf", "EstadoCuenta.pdf");
+        var estado = (EstadoCuenta)ok.Value!;
+        var negocio = DatosNegocio.Desde(config);
+        return File(PdfEstadoCuenta.Crear(estado, negocio), "application/pdf", $"EstadoCuenta_{estado.Desde:yyyy-MM-dd}_{estado.Hasta:yyyy-MM-dd}.pdf");
     }
 }
