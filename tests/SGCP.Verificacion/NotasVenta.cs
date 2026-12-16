@@ -21,6 +21,7 @@ public static class NotasVenta
     public static async Task Ejecutar(HttpClient http)
     {
         ImporteEnLetrasCasos();
+        PdfNotaVentaLarga();
 
         var autorizacionOriginal = http.DefaultRequestHeaders.Authorization;
         try
@@ -209,6 +210,119 @@ public static class NotasVenta
             && (await Llamar("GET", $"clientes/{clienteAjeno}/estado-cuenta", token: tokenAjeno)).Estado == 200,
             "El comprador ve el estado de cuenta de su cliente y recibe 403 con el de otro");
         Check((await Llamar("GET", $"clientes/{cliente}/estado-cuenta", token: tokenRepartidor)).Estado == 403, "Un perfil sin saldos.consultar recibe 403 con el estado de cuenta");
+
+        // ── Casos límite del estado de cuenta ──────────────────────────────────────────────────────────
+        // Regla del enunciado: saldo final = saldos?clienteId= menos las señas vigentes sin aplicar ni devolver.
+        // Cliente sin movimientos: estado vacío, saldo cero y PDF igual.
+        var vacio = await Ok("GET", $"clientes/{clienteAjeno}/estado-cuenta");
+        Check(vacio["movimientos"]!.AsArray().Count == 0 && Dec(vacio["saldo"]) == 0 && vacio["saldoEnLetras"]!.ToString() == "CERO 00/100 BOLIVIANOS"
+            && vacio["pedidos"]!.AsArray().Count == 0 && EsPdf(await Llamar("GET", $"clientes/{clienteAjeno}/estado-cuenta/pdf")),
+            "Un cliente sin movimientos tiene estado vacío, saldo cero («CERO 00/100 BOLIVIANOS») y su PDF");
+        Check((await Llamar("GET", $"clientes/{Guid.NewGuid()}/estado-cuenta")).Estado == 404, "El estado de cuenta de un cliente que no existe responde 404");
+        var fechaMala = await Llamar("GET", $"clientes/{cliente}/estado-cuenta?desde=2026-13-45");
+        Check(fechaMala.Estado == 400, "Una fecha imposible en el filtro responde 400, no un error del servidor");
+        Check((await Llamar("GET", $"pagos/{Guid.NewGuid()}/recibo")).Estado == 404, "El recibo de un pago que no existe responde 404");
+
+        var (_, casos) = await Comprador("nv.casos");
+        async Task<(string Pedido, string Cargo)> PedidoDe200()
+        {
+            var cot = Id(await Ok("POST", "cotizaciones", new { clienteId = casos, canal = "LOCAL", vigenteHasta = DateTime.UtcNow.AddDays(2), detalles = new[] { new { productoId = producto, cantidad = 10, unidad = "kg", precioUnitario = 20 } } }));
+            await Ok("POST", $"cotizaciones/{cot}/presentar");
+            await Ok("POST", $"cotizaciones/{cot}/aceptar");
+            var ped = Id(await Ok("POST", "pedidos", new { cotizacionId = cot, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CONTADO" }));
+            return (ped, Id((await Ok("GET", $"cargos?pedidoId={ped}"))["elementos"]!.AsArray().Single()!));
+        }
+        async Task<string> Sena(string ped, string referencia, decimal importe) =>
+            Id(await Ok("POST", "senas", new { pedidoId = ped, referenciaUnica = referencia, importe, fecha = DateTime.UtcNow, medio = "Efectivo" }));
+        async Task<decimal> Cuadre(decimal senasPendientes)
+        {
+            var e = await Ok("GET", $"clientes/{casos}/estado-cuenta");
+            var cobranza = Dec((await Ok("GET", $"saldos?clienteId={casos}"))["total"]);
+            return Dec(e["saldo"]) - (cobranza - senasPendientes);
+        }
+        object Resolver(string motivo, decimal? devuelto = null, string? referencia = null) => devuelto is null
+            ? new { motivo }
+            : new { motivo, importeDevuelto = devuelto, fechaDevolucion = DateTime.UtcNow, medioDevolucion = "Efectivo", referenciaDevolucion = referencia };
+
+        var (p1, c1) = await PedidoDe200();
+        var s1 = await Sena(p1, "CASO-SENA-APLICADA", 50);
+        Check(await Cuadre(50) == 0, "Seña pendiente: el saldo es el de Cobranza menos la seña");
+        await Ok("POST", $"senas/{s1}/aplicar", new { cargoId = c1 });
+        Check(await Cuadre(0) == 0, "Seña aplicada a un cargo: el saldo coincide con Cobranza (no se descuenta dos veces)");
+
+        var (p2, _) = await PedidoDe200();
+        var s2 = await Sena(p2, "CASO-SENA-PARCIAL", 60);
+        await Ok("POST", $"senas/{s2}/resolver", Resolver("Se devuelve una parte y se retiene el resto", 20, "CASO-DEV-20"));
+        var parcial = await Ok("GET", $"clientes/{casos}/estado-cuenta");
+        Check(await Cuadre(0) == 0 && parcial["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() == "CASO-DEV-20" && Dec(x["debe"]) == 20)
+            && parcial["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() == "CASO-SENA-PARCIAL" && x["concepto"]!.ToString().StartsWith("Seña retenida") && Dec(x["debe"]) == 40),
+            "Seña devuelta en parte: la devolución y lo retenido van al debe y el saldo coincide con Cobranza");
+        var codigoP2 = (await Ok("GET", $"pedidos/{p2}"))["codigo"]!.ToString();
+        var lineasParcial = parcial["movimientos"]!.AsArray().Select(x => x!["concepto"]!.ToString()).ToList();
+        Check(lineasParcial.FindIndex(x => x.StartsWith("Seña del pedido " + codigoP2))
+              < lineasParcial.FindIndex(x => x.StartsWith("Devolución de la seña CASO-SENA-PARCIAL")),
+            "La devolución aparece después de la seña que devuelve, aunque tengan la misma hora");
+
+        var (p3, _) = await PedidoDe200();
+        var s3 = await Sena(p3, "CASO-SENA-RETENIDA", 30);
+        await Ok("POST", $"senas/{s3}/resolver", Resolver("El cliente desiste y se retiene la seña"));
+        await Ok("POST", $"pedidos/{p3}/cancelar", new { motivo = "Cliente desiste" });
+        Check(await Cuadre(0) == 0, "Seña retenida y pedido cancelado: el pedido sale de la cuenta y la seña retenida no queda a favor del cliente");
+
+        var (p4, c4) = await PedidoDe200();
+        var s4 = await Sena(p4, "CASO-SENA-APLICADA-CANCELADA", 40);
+        await Ok("POST", $"senas/{s4}/aplicar", new { cargoId = c4 });
+        await Ok("POST", $"senas/{s4}/resolver", Resolver("Se retiene la seña aplicada al cancelar"));
+        var cancelar4 = await Llamar("POST", $"pedidos/{p4}/cancelar", new { motivo = "Cancelación con seña aplicada" });
+        Check(cancelar4.Estado == 204 && await Cuadre(0) == 0, "Seña aplicada y luego pedido cancelado con acuerdo: el saldo coincide con Cobranza");
+
+        var s5 = await Sena(p1, "CASO-SENA-PAPELERA", 25);
+        await Ok("POST", $"senas/{s5}/resolver", Resolver("Se devuelve completa", 25, "CASO-DEV-25"));
+        await Ok("DELETE", $"senas/{s5}?motivo=Registro de prueba a la papelera");
+        var papelera = await Ok("GET", $"clientes/{casos}/estado-cuenta");
+        Check(await Cuadre(0) == 0 && !papelera["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() is "CASO-SENA-PAPELERA" or "CASO-DEV-25"),
+            "Una seña en la papelera no aparece en el estado de cuenta");
+
+        // Muchos movimientos: el PDF pasa a una segunda hoja y el saldo sigue cuadrando.
+        await Sena((await PedidoDe200()).Pedido, "CASO-SENA-PENDIENTE", 10);
+        for (var i = 1; i <= 70; i++)
+            await Ok("POST", "pagos", new { clienteId = casos, referenciaUnica = $"CASO-PAGO-{i:00}", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = c1, importe = 1 } } });
+        await Ok("POST", $"pagos/{(await Ok("GET", $"pagos?clienteId={casos}&tamanoPagina=100"))["elementos"]!.AsArray().First(x => x!["referenciaUnica"]!.ToString() == "CASO-PAGO-70")!["id"]}/anular", new { motivo = "Pago anulado de prueba" });
+        var largo = await Ok("GET", $"clientes/{casos}/estado-cuenta");
+        Check(await Cuadre(10) == 0 && !largo["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() == "CASO-PAGO-70"),
+            "Con 70 pagos (uno anulado, que no entra) y una seña pendiente, el saldo es el de Cobranza menos esa seña");
+        Check(Dec(largo["totalDebe"]) - Dec(largo["totalHaber"]) == Dec(largo["saldo"])
+            && largo["movimientos"]!.AsArray().Zip(largo["movimientos"]!.AsArray().Skip(1)).All(par => Dec(par.Second!["saldo"]) == Dec(par.First!["saldo"]) + Dec(par.Second["debe"]) - Dec(par.Second["haber"])),
+            "El saldo corrido de cada línea es el anterior más el debe menos el haber, y los totales cuadran con el saldo");
+        var pdfLargo = await Llamar("GET", $"clientes/{casos}/estado-cuenta/pdf");
+        var paginas = System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(pdfLargo.Bytes), @"/Type\s*/Page[^s]").Count;
+        Check(EsPdf(pdfLargo) && paginas >= 2, $"El PDF con muchos movimientos ocupa varias hojas ({paginas})");
+    }
+
+    /// <summary>
+    /// Una nota con más líneas de las que caben en una hoja: antes se cortaba sin avisar (se perdían productos).
+    /// Ahora sigue en otra hoja con el encabezado de la tabla repetido. Se llama por reflexión porque el PDF es interno.
+    /// </summary>
+    private static void PdfNotaVentaLarga()
+    {
+        var nota = new SGCP.Api.Dominio.Entidades.NotaVenta
+        {
+            Numero = 7, Codigo = "NV-000007", NombreCliente = "Cliente de prueba", DocumentoCliente = "", DireccionCliente = "",
+            Fecha = DateTime.UtcNow, Anulada = true, MotivoAnulacion = "Prueba de nota anulada larga"
+        };
+        for (var i = 1; i <= 60; i++)
+            nota.Lineas.Add(new SGCP.Api.Dominio.Entidades.NotaVentaLinea
+            {
+                Orden = i, Cantidad = 1.5m, Unidad = "kg", PrecioUnitario = 20, Subtotal = 30,
+                Concepto = i == 3 ? "Costilla de cerdo ahumada en trozos especiales para parrilla familiar con hueso y sin piel · pedido PED-000123" : $"Producto {i:00} · pedido PED-000123"
+            });
+        nota.Total = nota.Lineas.Sum(x => x.Subtotal);
+        var tipo = typeof(SGCP.Api.Comun.HoraBolivia).Assembly.GetType("SGCP.Api.Servicios.PdfNotaVenta")!;
+        var negocio = new SGCP.Api.Servicios.DatosNegocio("", "", "");
+        var bytes = (byte[])tipo.GetMethod("Crear")!.Invoke(null, [nota, "PED-000123", DateTime.UtcNow, 0m, nota.Total, negocio])!;
+        var paginas = System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(bytes), @"/Type\s*/Page[^s]").Count;
+        if (Environment.GetEnvironmentVariable("SGCP_PDF_NOTA_LARGA") is { Length: > 0 } salida) File.WriteAllBytes(salida, bytes);
+        Check(bytes.AsSpan(0, 5).SequenceEqual("%PDF-"u8) && paginas >= 2, $"Una nota de 60 líneas sigue en otra hoja en lugar de cortarse ({paginas} hojas)");
     }
 
     private static void ImporteEnLetrasCasos()
