@@ -314,6 +314,7 @@ Más reciente arriba.
 
 | Versión | Fecha | Sprint | Cambio | Autor |
 |---|---|---|---|---|
+| v5.1.33 | 2026-12-16 | 5 | Correcciones de los documentos comerciales: el COMPRADOR ve la nota, el recibo y el estado de cuenta de su cliente (`ActorActual.VerDocumentoComercial`); el saldo del recibo es solo el del cliente, igual a Cobranza; el recibo de seña dice «Anticipo del pedido PED-…», con recuadro de devolución y sello ANULADO en diagonal; el estado de cuenta tiene «Saldo anterior», señas al haber, devoluciones al debe, «PED-… · NV-…», totales, saldo en letras y pedidos con vencimiento y días de atraso; su PDF es la tabla Fecha \| Documento \| Concepto \| Debe \| Haber \| Saldo; anular una nota sin motivo responde `MOTIVO_REQUERIDO`. Verificador: 28 comprobaciones nuevas en `NotasVenta.cs`. | Dario Haziel Tambo Parra |
 | v5.3.7 | 2026-12-15 | 5 | Estado de cuenta del cliente sin valor fiscal: movimientos con saldo corrido, rango de fechas, permisos, vencidos y PDF. | Sofia Cuellar Roca |
 | v5.3.6 | 2026-12-15 | 5 | Recibo de pago y seña sin valor fiscal: consulta a partir de `Pago`, aplicaciones a cargos, saldo actual, PDF blanco y negro, devolución de seña y sello de pago anulado. | Sofia Cuellar Roca |
 | v5.3.5 | 2026-12-15 | 5 | Nota de venta sin valor fiscal: entidades y migraciones MySQL/SQL Server, numeración correlativa, emisión, consulta, listado, anulación, permisos y PDF blanco y negro con importe en letras. Verificador `NotasVenta.cs`. | Sofia Cuellar Roca |
