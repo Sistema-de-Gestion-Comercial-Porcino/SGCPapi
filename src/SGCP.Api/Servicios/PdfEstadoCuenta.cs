@@ -37,7 +37,7 @@ internal static class PdfEstadoCuenta
 
         // Fecha | Documento | Concepto | Debe | Haber | Saldo
         string[] titulos = ["Fecha", "Documento", "Concepto", "Debe", "Haber", "Saldo"];
-        double[] anchos = [62, 110, 175, 58, 58, 64];
+        double[] anchos = [58, 104, 165, 58, 58, 68]; // suma 511 = ancho útil de A4 con márgenes de 42
         bool[] numero = [false, false, false, true, true, true];
 
         PdfPage pagina = null!;

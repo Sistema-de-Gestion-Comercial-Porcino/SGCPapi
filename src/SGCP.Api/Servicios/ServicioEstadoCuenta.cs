@@ -56,22 +56,24 @@ public class ServicioEstadoCuenta(SgcpContext db, ServicioFinanzas finanzas)
                                s.ImporteDevuelto, s.FechaDevolucion, s.MedioDevolucion, s.ReferenciaDevolucion
                            }).ToListAsync();
 
-        var todos = new List<MovimientoEstadoCuenta>();
-        todos.AddRange(cargos.Select(x => new MovimientoEstadoCuenta(x.Fecha, Documento(x.PedidoId, x.Codigo), x.Concepto, x.Importe, 0m, 0m)));
+        // Orden con la misma fecha: cargo, luego abono y al final la devolución de una seña
+        // (una devolución nunca puede aparecer antes de la seña que devuelve).
+        var todos = new List<(MovimientoEstadoCuenta Mov, int Orden)>();
+        todos.AddRange(cargos.Select(x => (new MovimientoEstadoCuenta(x.Fecha, Documento(x.PedidoId, x.Codigo), x.Concepto, x.Importe, 0m, 0m), 0)));
         foreach (var p in pagos)
         {
             var sena = p.Tipo == TipoPago.SENA;
-            todos.Add(new(p.Fecha, p.ReferenciaUnica,
+            todos.Add((new(p.Fecha, p.ReferenciaUnica,
                 sena ? "Seña" + (p.Pedido is null ? "" : " del pedido " + p.Pedido) + " · " + p.Medio : "Pago · " + p.Medio,
-                0m, p.Importe, 0m));
+                0m, p.Importe, 0m), 1));
             // Devolución de una seña: vuelve al debe en la fecha en que se devolvió.
             if (sena && p.ImporteDevuelto is { } devuelto && devuelto > 0 && p.FechaDevolucion is { } fecha)
-                todos.Add(new(fecha, string.IsNullOrWhiteSpace(p.ReferenciaDevolucion) ? p.ReferenciaUnica : p.ReferenciaDevolucion!,
+                todos.Add((new(fecha, string.IsNullOrWhiteSpace(p.ReferenciaDevolucion) ? p.ReferenciaUnica : p.ReferenciaDevolucion!,
                     $"Devolución de la seña {p.ReferenciaUnica}" + (string.IsNullOrWhiteSpace(p.MedioDevolucion) ? "" : " · " + p.MedioDevolucion),
-                    devuelto, 0m, 0m));
+                    devuelto, 0m, 0m), 2));
         }
 
-        var ordenados = todos.OrderBy(x => x.Fecha).ThenByDescending(x => x.Debe).ThenBy(x => x.Documento).ToList();
+        var ordenados = todos.OrderBy(x => x.Mov.Fecha).ThenBy(x => x.Orden).ThenBy(x => x.Mov.Documento).Select(x => x.Mov).ToList();
         var anteriores = ordenados.Where(x => HoraBolivia.Dia(x.Fecha) < desde).ToList();
         var saldoAnterior = anteriores.Sum(x => x.Debe - x.Haber);
         var saldo = saldoAnterior;
