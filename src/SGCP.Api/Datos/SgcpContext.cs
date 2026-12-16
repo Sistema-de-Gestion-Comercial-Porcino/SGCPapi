@@ -49,6 +49,8 @@ public class SgcpContext : DbContext
     public DbSet<ComprobanteFiscal> ComprobantesFiscales => Set<ComprobanteFiscal>();
     public DbSet<PrevisionProducto> PrevisionesProducto => Set<PrevisionProducto>();
     public DbSet<Camara> Camaras => Set<Camara>();
+    public DbSet<NotaVenta> NotasVenta => Set<NotaVenta>();
+    public DbSet<NotaVentaLinea> NotasVentaLineas => Set<NotaVentaLinea>();
     private void ValidarHistoria()
     {
         foreach (var entrada in ChangeTracker.Entries())
