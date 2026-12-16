@@ -21,4 +21,5 @@ public record ReciboRespuesta(
     decimal? ImporteDevuelto = null,
     DateTime? FechaDevolucion = null,
     string? MedioDevolucion = null,
-    string? ReferenciaDevolucion = null);
+    string? ReferenciaDevolucion = null,
+    string? PedidoCodigo = null);

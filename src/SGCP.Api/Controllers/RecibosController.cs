@@ -11,15 +11,15 @@ using SGCP.Api.Servicios;
 namespace SGCP.Api.Controllers;
 
 [ApiController, Route("api/v1"), Authorize]
-public class RecibosController(SgcpContext db, ActorActual actor) : ControllerBase
+public class RecibosController(SgcpContext db, ActorActual actor, ServicioFinanzas finanzas) : ControllerBase
 {
     [HttpGet("pagos/{id:guid}/recibo")]
     public async Task<IActionResult> Consultar(Guid id)
     {
         var pago = await db.Pagos.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id)
             ?? throw new ReglaException("NO_ENCONTRADO", "Pago no encontrado.", 404);
-        if (pago.EliminadoEn is not null) throw new ReglaException("REGISTRO_ELIMINADO", "El pago está en la papelera.", 409);
         actor.VerDocumentoComercial(pago.ClienteId);
+        if (pago.EliminadoEn is not null) throw new ReglaException("REGISTRO_ELIMINADO", "El pago está en la papelera.", 409);
         var cliente = await db.Clientes.AsNoTracking().SingleAsync(x => x.Id == pago.ClienteId);
         var apps = await db.AplicacionesPago.AsNoTracking().Where(x => x.PagoId == id).ToListAsync();
         var aplicaciones = new List<AplicacionReciboRespuesta>();
@@ -31,13 +31,15 @@ public class RecibosController(SgcpContext db, ActorActual actor) : ControllerBa
             aplicaciones.Add(new(cargo.PedidoId, pedido.Codigo, cargo.Concepto, app.Importe));
         }
         var sena = await db.Senas.AsNoTracking().SingleOrDefaultAsync(x => x.PagoId == id);
-        var saldo = await db.Cargos.AsNoTracking().Where(x => x.PedidoId != Guid.Empty).SumAsync(x => (decimal?)x.Importe) ?? 0m;
-        var pagado = await db.AplicacionesPago.AsNoTracking().SumAsync(x => (decimal?)x.Importe) ?? 0m;
+        // Saldo de este cliente solamente, con la misma regla de Cobranza (saldos?clienteId=):
+        // cargos no anulados menos lo aplicado por pagos no anulados.
+        var saldo = (await finanzas.Saldos(pago.ClienteId)).Sum(x => x.Saldo);
+        var pedidoSena = sena is null ? null : await db.Pedidos.AsNoTracking().Where(x => x.Id == sena.PedidoId).Select(x => x.Codigo).SingleOrDefaultAsync();
         var r = new ReciboRespuesta(pago.Id, pago.ReferenciaUnica, pago.Fecha, pago.Medio, pago.Importe,
             ImporteEnLetras.Bolivianos(pago.Importe), pago.Tipo == TipoPago.SENA ? "SENA" : "PAGO",
             cliente.Nombre, cliente.IdentificacionFiscal, pago.ResponsableId, pago.Anulado, pago.MotivoAnulacion,
-            aplicaciones, saldo - pagado, sena?.PedidoId, sena?.ImporteDevuelto, sena?.FechaDevolucion,
-            sena?.MedioDevolucion, sena?.ReferenciaDevolucion);
+            aplicaciones, saldo, sena?.PedidoId, sena?.ImporteDevuelto, sena?.FechaDevolucion,
+            sena?.MedioDevolucion, sena?.ReferenciaDevolucion, pedidoSena);
         return Ok(r);
     }
 
