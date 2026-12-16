@@ -13,16 +13,16 @@ public class EstadoCuentaController(SgcpContext db, ServicioEstadoCuenta servici
     [HttpGet("clientes/{id:guid}/estado-cuenta")]
     public async Task<IActionResult> Consultar(Guid id, DateOnly? desde, DateOnly? hasta)
     {
+        actor.VerDocumentoComercial(id);
         var cliente = await db.Clientes.FindAsync(id)
             ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404);
         if (cliente.EliminadoEn is not null) throw new ReglaException("REGISTRO_ELIMINADO", "El cliente está en la papelera.", 409);
-        actor.VerDocumentoComercial(id);
-        var inicio = desde ?? new DateOnly(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
-        var fin = hasta ?? HoraBolivia.Dia(DateTime.UtcNow);
+        // Días de Bolivia; por defecto, el mes en curso.
+        var hoy = HoraBolivia.Dia(DateTime.UtcNow);
+        var inicio = desde ?? new DateOnly(hoy.Year, hoy.Month, 1);
+        var fin = hasta ?? hoy;
         if (inicio > fin) throw new ReglaException("FILTRO_INVALIDO", "El rango de fechas no es válido.", 400).ConDetalle("Desde", desde, "Debe ser anterior o igual a Hasta.");
-        var movimientos = await servicio.Movimientos(id, inicio, fin);
-        var saldo = movimientos.LastOrDefault()?.Saldo ?? 0m;
-        return Ok(new { Cliente = cliente.Nombre, Desde = inicio, Hasta = fin, Movimientos = movimientos, Saldo = saldo });
+        return Ok(await servicio.Consultar(id, inicio, fin));
     }
 
     [HttpGet("clientes/{id:guid}/estado-cuenta/pdf")]
