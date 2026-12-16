@@ -113,15 +113,14 @@ public class NotasVentaController(SgcpContext db, ActorActual actor) : Controlle
     }
 
     [HttpPost("notas-venta/{id:guid}/anular"), Authorize(Policy = "pagos.administrar")]
-    public async Task<IActionResult> Anular(Guid id, MotivoPeticion p)
+    public async Task<IActionResult> Anular(Guid id, AnularNotaVentaPeticion p)
     {
-        if (string.IsNullOrWhiteSpace(p.Motivo))
-            throw new ReglaException("MOTIVO_REQUERIDO", "Indica el motivo de la anulación.", 400).ConDetalle("Motivo", p.Motivo, "El motivo es obligatorio.");
+        Validar.Motivo(p.Motivo, "Motivo");
         var nota = await db.NotasVenta.SingleOrDefaultAsync(x => x.Id == id)
             ?? throw new ReglaException("NO_ENCONTRADO", "Nota de venta no encontrada.", 404);
         if (nota.Anulada) throw new ReglaException("NOTA_ANULADA", "La nota ya está anulada.", 409);
-        nota.Anulada = true; nota.MotivoAnulacion = p.Motivo.Trim(); nota.AnuladaEn = DateTime.UtcNow; nota.AnuladaPorId = actor.Id;
-        db.RegistrosAuditoria.Add(new RegistroAuditoria { Operacion = "ANULAR_NOTA_VENTA", Entidad = "NotaVenta", EntidadId = nota.Id, Fecha = DateTime.UtcNow, UsuarioId = actor.Id });
+        nota.Anulada = true; nota.MotivoAnulacion = p.Motivo!.Trim(); nota.AnuladaEn = DateTime.UtcNow; nota.AnuladaPorId = actor.Id;
+        db.RegistrosAuditoria.Add(new RegistroAuditoria { Operacion = $"ANULAR_NOTA_VENTA {nota.Codigo}: {nota.MotivoAnulacion}", Entidad = "NotaVenta", EntidadId = nota.Id, Fecha = DateTime.UtcNow, UsuarioId = actor.Id });
         await db.SaveChangesAsync();
         return NoContent();
     }

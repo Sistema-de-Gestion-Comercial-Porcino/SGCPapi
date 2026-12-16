@@ -66,5 +66,7 @@ public record CotizacionPeticion(Guid ClienteId,
         DateTime VigenteHasta,
         [Required, MinLength(1), MaxLength(100)] List<DetalleCotizacionPeticion> Detalles);
 public record MotivoPeticion([Required, MaxLength(500)] string Motivo);
+/// <summary>Anulación de una nota de venta: el motivo se valida con Validar.Motivo para responder MOTIVO_REQUERIDO.</summary>
+public record AnularNotaVentaPeticion([MaxLength(500)] string? Motivo);
 public record NuevaVersionPeticion(DateTime VigenteHasta);
 public record PedidoPeticion(Guid CotizacionId, DateTime FechaComprometida, FormaPago CondicionPago);
