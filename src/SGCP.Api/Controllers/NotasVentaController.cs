@@ -12,7 +12,7 @@ using SGCP.Api.Servicios;
 namespace SGCP.Api.Controllers;
 
 [ApiController, Route("api/v1"), Authorize]
-public class NotasVentaController(SgcpContext db, ActorActual actor) : ControllerBase
+public class NotasVentaController(SgcpContext db, ActorActual actor, IConfiguration config) : ControllerBase
 {
     [HttpPost("pedidos/{pedidoId:guid}/nota-venta"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Emitir(Guid pedidoId)
@@ -133,14 +133,14 @@ public class NotasVentaController(SgcpContext db, ActorActual actor) : Controlle
         actor.VerDocumentoComercial(nota.ClienteId);
         var pedido = await db.Pedidos.AsNoTracking().SingleAsync(x => x.Id == nota.PedidoId);
         var entrega = await db.Entregas.AsNoTracking().Where(x => x.PedidoId == nota.PedidoId && x.Estado == EstadoEntrega.ENTREGADA)
-            .OrderByDescending(x => x.FechaReal).FirstOrDefaultAsync();
+            .OrderByDescending(x => x.FechaReal ?? x.ResueltaEn).FirstOrDefaultAsync();
         var pagado = await (from a in db.AplicacionesPago join p in db.Pagos on a.PagoId equals p.Id
                             join c in db.Cargos on a.CargoId equals c.Id
                             where c.PedidoId == nota.PedidoId && !p.Anulado && p.EliminadoEn == null
                             select a.Importe).SumAsync();
         var saldo = nota.Total - pagado;
         Response.Headers["Cache-Control"] = "no-store";
-        return File(PdfNotaVenta.Crear(nota, pedido.Codigo, entrega?.FechaReal, pagado, saldo), "application/pdf", $"NotaVenta_{nota.Codigo}.pdf");
+        return File(PdfNotaVenta.Crear(nota, pedido.Codigo, entrega?.FechaReal ?? entrega?.ResueltaEn, pagado, saldo, DatosNegocio.Desde(config)), "application/pdf", $"NotaVenta_{nota.Codigo}.pdf");
     }
 
     private async Task<object> Respuesta(Guid id)
