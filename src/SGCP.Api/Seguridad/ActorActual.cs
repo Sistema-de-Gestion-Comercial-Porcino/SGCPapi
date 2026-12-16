@@ -24,4 +24,19 @@ public class ActorActual(IHttpContextAccessor acceso)
             "No tienes acceso a esta operación.",
             403);
     }
+
+    /// <summary>
+    /// Nota de venta, recibo y estado de cuenta: los ve quien tiene saldos.consultar,
+    /// y el COMPRADOR solo los de su propio cliente.
+    /// </summary>
+    public void VerDocumentoComercial(Guid cliente)
+    {
+        if (Comprador)
+        {
+            VerCliente(cliente);
+            return;
+        }
+        if (!Tiene("saldos.consultar"))
+            throw new ReglaException("SIN_PERMISO", "No tienes permiso para esta operación.", 403);
+    }
 }

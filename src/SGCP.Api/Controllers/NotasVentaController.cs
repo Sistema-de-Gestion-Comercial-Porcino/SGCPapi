@@ -12,7 +12,7 @@ using SGCP.Api.Servicios;
 namespace SGCP.Api.Controllers;
 
 [ApiController, Route("api/v1"), Authorize]
-public class NotasVentaController(SgcpContext db, ActorActual actor) : ControllerBase
+public class NotasVentaController(SgcpContext db, ActorActual actor, IConfiguration config) : ControllerBase
 {
     [HttpPost("pedidos/{pedidoId:guid}/nota-venta"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Emitir(Guid pedidoId)
@@ -76,32 +76,31 @@ public class NotasVentaController(SgcpContext db, ActorActual actor) : Controlle
     }
 
     [HttpGet("pedidos/{pedidoId:guid}/nota-venta")]
-    [Authorize(Policy = "saldos.consultar")]
     public async Task<IActionResult> PorPedido(Guid pedidoId)
     {
         var nota = await db.NotasVenta.AsNoTracking().Include(x => x.Lineas).Where(x => x.PedidoId == pedidoId && !x.Anulada)
             .OrderByDescending(x => x.Numero).FirstOrDefaultAsync();
         if (nota is null) throw new ReglaException("NOTA_NO_EMITIDA", "El pedido no tiene una nota de venta vigente.", 404);
-        actor.VerCliente(nota.ClienteId);
+        actor.VerDocumentoComercial(nota.ClienteId);
         return Ok(await Respuesta(nota.Id));
     }
 
     [HttpGet("notas-venta/{id:guid}")]
-    [Authorize(Policy = "saldos.consultar")]
     public async Task<IActionResult> Ver(Guid id)
     {
         var nota = await db.NotasVenta.AsNoTracking().Include(x => x.Lineas).SingleOrDefaultAsync(x => x.Id == id)
             ?? throw new ReglaException("NO_ENCONTRADO", "Nota de venta no encontrada.", 404);
-        actor.VerCliente(nota.ClienteId);
+        actor.VerDocumentoComercial(nota.ClienteId);
         return Ok(await Respuesta(id));
     }
 
     [HttpGet("notas-venta")]
-    [Authorize(Policy = "saldos.consultar")]
     public async Task<IActionResult> Listar(Guid? clienteId, DateOnly? desde, DateOnly? hasta, bool incluirAnuladas = false, int pagina = 1, int tamanoPagina = 20)
     {
         if (desde.HasValue && hasta.HasValue && desde > hasta)
             throw new ReglaException("FILTRO_INVALIDO", "El rango de fechas no es válido.", 400).ConDetalle("Desde", desde, "Debe ser anterior o igual a Hasta.");
+        if (!actor.Comprador && !actor.Tiene("saldos.consultar"))
+            throw new ReglaException("SIN_PERMISO", "No tienes permiso para esta operación.", 403);
         var q = db.NotasVenta.AsNoTracking().AsQueryable();
         if (actor.Comprador) q = q.Where(x => x.ClienteId == actor.ClienteId);
         if (clienteId.HasValue) q = q.Where(x => x.ClienteId == clienteId);
@@ -114,36 +113,34 @@ public class NotasVentaController(SgcpContext db, ActorActual actor) : Controlle
     }
 
     [HttpPost("notas-venta/{id:guid}/anular"), Authorize(Policy = "pagos.administrar")]
-    public async Task<IActionResult> Anular(Guid id, MotivoPeticion p)
+    public async Task<IActionResult> Anular(Guid id, AnularNotaVentaPeticion p)
     {
-        if (string.IsNullOrWhiteSpace(p.Motivo))
-            throw new ReglaException("MOTIVO_REQUERIDO", "Indica el motivo de la anulación.", 400).ConDetalle("Motivo", p.Motivo, "El motivo es obligatorio.");
+        Validar.Motivo(p.Motivo, "Motivo");
         var nota = await db.NotasVenta.SingleOrDefaultAsync(x => x.Id == id)
             ?? throw new ReglaException("NO_ENCONTRADO", "Nota de venta no encontrada.", 404);
         if (nota.Anulada) throw new ReglaException("NOTA_ANULADA", "La nota ya está anulada.", 409);
-        nota.Anulada = true; nota.MotivoAnulacion = p.Motivo.Trim(); nota.AnuladaEn = DateTime.UtcNow; nota.AnuladaPorId = actor.Id;
-        db.RegistrosAuditoria.Add(new RegistroAuditoria { Operacion = "ANULAR_NOTA_VENTA", Entidad = "NotaVenta", EntidadId = nota.Id, Fecha = DateTime.UtcNow, UsuarioId = actor.Id });
+        nota.Anulada = true; nota.MotivoAnulacion = p.Motivo!.Trim(); nota.AnuladaEn = DateTime.UtcNow; nota.AnuladaPorId = actor.Id;
+        db.RegistrosAuditoria.Add(new RegistroAuditoria { Operacion = $"ANULAR_NOTA_VENTA {nota.Codigo}: {nota.MotivoAnulacion}", Entidad = "NotaVenta", EntidadId = nota.Id, Fecha = DateTime.UtcNow, UsuarioId = actor.Id });
         await db.SaveChangesAsync();
         return NoContent();
     }
 
     [HttpGet("notas-venta/{id:guid}/pdf")]
-    [Authorize(Policy = "saldos.consultar")]
     public async Task<IActionResult> Pdf(Guid id)
     {
         var nota = await db.NotasVenta.AsNoTracking().Include(x => x.Lineas).SingleOrDefaultAsync(x => x.Id == id)
             ?? throw new ReglaException("NO_ENCONTRADO", "Nota de venta no encontrada.", 404);
-        actor.VerCliente(nota.ClienteId);
+        actor.VerDocumentoComercial(nota.ClienteId);
         var pedido = await db.Pedidos.AsNoTracking().SingleAsync(x => x.Id == nota.PedidoId);
         var entrega = await db.Entregas.AsNoTracking().Where(x => x.PedidoId == nota.PedidoId && x.Estado == EstadoEntrega.ENTREGADA)
-            .OrderByDescending(x => x.FechaReal).FirstOrDefaultAsync();
+            .OrderByDescending(x => x.FechaReal ?? x.ResueltaEn).FirstOrDefaultAsync();
         var pagado = await (from a in db.AplicacionesPago join p in db.Pagos on a.PagoId equals p.Id
                             join c in db.Cargos on a.CargoId equals c.Id
                             where c.PedidoId == nota.PedidoId && !p.Anulado && p.EliminadoEn == null
                             select a.Importe).SumAsync();
         var saldo = nota.Total - pagado;
         Response.Headers["Cache-Control"] = "no-store";
-        return File(PdfNotaVenta.Crear(nota, pedido.Codigo, entrega?.FechaReal, pagado, saldo), "application/pdf", $"NotaVenta_{nota.Codigo}.pdf");
+        return File(PdfNotaVenta.Crear(nota, pedido.Codigo, entrega?.FechaReal ?? entrega?.ResueltaEn, pagado, saldo, DatosNegocio.Desde(config)), "application/pdf", $"NotaVenta_{nota.Codigo}.pdf");
     }
 
     private async Task<object> Respuesta(Guid id)

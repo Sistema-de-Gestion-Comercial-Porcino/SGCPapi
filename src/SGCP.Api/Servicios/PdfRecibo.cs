@@ -35,21 +35,39 @@ internal static class PdfRecibo
         g.DrawString("Medio: " + r.Medio, normal, XBrushes.Black, x, y); y += 24;
         g.DrawString("Documento sin valor fiscal.", bold, XBrushes.Black, x, y); y += 18;
         g.DrawString("Saldo actual del cliente: Bs " + r.SaldoActualCliente.ToString("N2", Cultura), normal, XBrushes.Black, x, y);
-        if (r.Tipo == "SENA" && r.PedidoId is not null)
-            g.DrawString("Anticipo del pedido: " + r.Aplicaciones.FirstOrDefault()?.Pedido, normal, XBrushes.Black, x, y + 18);
+        if (r.Tipo == "SENA" && r.PedidoCodigo is not null)
+        {
+            y += 18;
+            g.DrawString("Anticipo del pedido " + r.PedidoCodigo, bold, XBrushes.Black, x, y);
+        }
         if (r.ImporteDevuelto is not null)
         {
-            y += 42;
-            g.DrawString($"Devolución: Bs {r.ImporteDevuelto.Value.ToString("N2", Cultura)} · {r.FechaDevolucion?.ToString("dd/MM/yyyy", Cultura)} · {r.MedioDevolucion} · {r.ReferenciaDevolucion}", normal, XBrushes.Black, x, y);
+            // Recuadro de la devolución de la seña (campos de devolución de Sena).
+            y += 16;
+            var caja = new XRect(x, y, page.Width.Point - 2 * x, 62);
+            g.DrawRectangle(XPens.Black, caja);
+            g.DrawString("DEVOLUCIÓN DE LA SEÑA", bold, XBrushes.Black, x + 8, y + 15);
+            g.DrawString($"Importe: Bs {r.ImporteDevuelto.Value.ToString("N2", Cultura)}", normal, XBrushes.Black, x + 8, y + 30);
+            g.DrawString("Fecha: " + (r.FechaDevolucion is { } f ? HoraBolivia.Local(f).ToString("dd/MM/yyyy HH:mm", Cultura) : "—"), normal, XBrushes.Black, x + 150, y + 30);
+            g.DrawString("Medio: " + (string.IsNullOrWhiteSpace(r.MedioDevolucion) ? "—" : r.MedioDevolucion), normal, XBrushes.Black, x + 8, y + 45);
+            g.DrawString("Referencia: " + (string.IsNullOrWhiteSpace(r.ReferenciaDevolucion) ? "—" : r.ReferenciaDevolucion), normal, XBrushes.Black, x + 150, y + 45);
+            y += 62;
         }
         if (r.Anulado)
         {
-            g.DrawString("ANULADO", new XFont("SGCP-Reporte", 34, XFontStyleEx.Bold),
-                new XSolidBrush(XColor.FromArgb(130, 170, 0, 0)), 110, 260);
-            g.DrawString("Motivo: " + r.MotivoAnulacion, normal, XBrushes.Black, x, 280);
+            // Sello en diagonal, en negro con transparencia: el documento es blanco y negro.
+            var centro = new XPoint(page.Width.Point / 2, page.Height.Point / 2);
+            var estado = g.Save();
+            g.RotateAtTransform(-30, centro);
+            g.DrawString("ANULADO", new XFont("SGCP-Reporte", 54, XFontStyleEx.Bold),
+                new XSolidBrush(XColor.FromArgb(70, 0, 0, 0)), new XRect(centro.X - 200, centro.Y - 40, 400, 80), XStringFormats.Center);
+            g.Restore(estado);
+            y += 24;
+            g.DrawString("Motivo de la anulación: " + r.MotivoAnulacion, bold, XBrushes.Black, x, y);
         }
-        g.DrawLine(XPens.Black, x, 350, x + 220, 350);
-        g.DrawString("Firma", normal, XBrushes.Black, x + 95, 365);
+        var firma = Math.Max(y + 60, 470);
+        g.DrawLine(XPens.Black, x, firma, x + 220, firma);
+        g.DrawString("Firma", normal, XBrushes.Black, x + 95, firma + 15);
         using var ms = new MemoryStream(); doc.Save(ms); return ms.ToArray();
     }
 }
