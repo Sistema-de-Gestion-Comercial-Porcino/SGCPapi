@@ -57,6 +57,7 @@ public static class Arranque
         b.Services.AddScoped<ServicioConfirmarPedido>();
         b.Services.AddScoped<ServicioProduccion>();
         b.Services.AddScoped<ServicioFinanzas>();
+        b.Services.AddScoped<ServicioEstadoCuenta>();
         b.Services.AddScoped<ServicioTablero>();
         b.Services.AddScoped<IAlertasCamarasTablero, AlertasCamarasTablero>();
         b.Services.AddSingleton(TimeProvider.System);

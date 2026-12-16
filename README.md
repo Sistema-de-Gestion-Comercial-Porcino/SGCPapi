@@ -314,6 +314,7 @@ Más reciente arriba.
 
 | Versión | Fecha | Sprint | Cambio | Autor |
 |---|---|---|---|---|
+| v5.3.7 | 2026-12-15 | 5 | Estado de cuenta del cliente sin valor fiscal: movimientos con saldo corrido, rango de fechas, permisos, vencidos y PDF. | Sofia Cuellar Roca |
 | v5.3.6 | 2026-12-15 | 5 | Recibo de pago y seña sin valor fiscal: consulta a partir de `Pago`, aplicaciones a cargos, saldo actual, PDF blanco y negro, devolución de seña y sello de pago anulado. | Sofia Cuellar Roca |
 | v5.3.5 | 2026-12-15 | 5 | Nota de venta sin valor fiscal: entidades y migraciones MySQL/SQL Server, numeración correlativa, emisión, consulta, listado, anulación, permisos y PDF blanco y negro con importe en letras. Verificador `NotasVenta.cs`. | Sofia Cuellar Roca |
 | v5.2.0 | 2026-12-14 | 5 | Pesaje de lotes por unidad: `PesajePeticion` acepta `Cantidad` y deja `PesoBruto`/`Tara` opcionales. Un lote por unidad exige una cantidad entera mayor que cero (`PESAJE_CANTIDAD_INVALIDA`), rechaza bruto y tara (`PESAJE_UNIDAD_SIN_PESO`, con el lote y el producto) y guarda bruto = neto = cantidad con tara 0, así la entrada física suma 5 unidades y no 5 kg. Un lote en kg o g sigue exigiendo bruto y tara, con el lote en el mensaje y el campo en `detalles`, y rechaza `Cantidad` (`PESAJE_CANTIDAD_NO_CORRESPONDE`). Verificador: 7 comprobaciones nuevas en `PendientesSebastian.cs`. | Angel Sebastian Eguez Mur |
