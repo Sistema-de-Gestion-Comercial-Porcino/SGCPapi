@@ -36,7 +36,7 @@ public class ServicioEstadoCuenta(SgcpContext db, ServicioFinanzas finanzas)
         var notaPorPedido = notas.GroupBy(x => x.PedidoId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Numero).First().Codigo);
         string Documento(Guid pedidoId, string codigo) => notaPorPedido.TryGetValue(pedidoId, out var nv) ? $"{codigo} · {nv}" : codigo;
 
-        // Debe: cargos no anulados ni en la papelera (el ajuste resta, porque su importe es negativo).
+        // Debe: cargos no anulados ni en la papelera. Un ajuste (descuento acordado) tiene importe negativo: va al haber.
         var cargos = await (from c in db.Cargos.AsNoTracking()
                             join p in db.Pedidos.AsNoTracking() on c.PedidoId equals p.Id
                             where p.ClienteId == clienteId && !c.Anulado && c.EliminadoEn == null
@@ -48,29 +48,62 @@ public class ServicioEstadoCuenta(SgcpContext db, ServicioFinanzas finanzas)
                            from s in senas.DefaultIfEmpty()
                            join pe in db.Pedidos.AsNoTracking() on s.PedidoId equals pe.Id into pedidos
                            from pe in pedidos.DefaultIfEmpty()
-                           where p.ClienteId == clienteId && !p.Anulado && p.EliminadoEn == null && (s == null || s.EliminadoEn == null)
+                           where p.ClienteId == clienteId && !p.Anulado && p.EliminadoEn == null
                            select new
                            {
                                p.Fecha, p.ReferenciaUnica, p.Medio, p.Importe, p.Tipo,
                                Pedido = pe == null ? null : pe.Codigo,
-                               s.ImporteDevuelto, s.FechaDevolucion, s.MedioDevolucion, s.ReferenciaDevolucion
+                               SenaId = s == null ? (Guid?)null : s.Id,
+                               SenaEliminada = s != null && s.EliminadoEn != null,
+                               ResueltaEn = s == null ? null : s.ResueltaEn,
+                               Acuerdo = s == null ? null : s.AcuerdoResolucion,
+                               ImporteDevuelto = s == null ? null : s.ImporteDevuelto,
+                               FechaDevolucion = s == null ? null : s.FechaDevolucion,
+                               MedioDevolucion = s == null ? null : s.MedioDevolucion,
+                               ReferenciaDevolucion = s == null ? null : s.ReferenciaDevolucion
                            }).ToListAsync();
 
-        // Orden con la misma fecha: cargo, luego abono y al final la devolución de una seña
-        // (una devolución nunca puede aparecer antes de la seña que devuelve).
+        // Lo que cada seña tiene aplicado a cargos vigentes: esa parte ya pagó un cargo (Cobranza también la descuenta).
+        var senaIds = pagos.Where(x => x.SenaId is not null).Select(x => x.SenaId!.Value).ToArray();
+        var aplicadoPorSena = senaIds.Length == 0 ? [] : (await (from a in db.AplicacionesPago.AsNoTracking()
+                                                                  join c in db.Cargos.AsNoTracking() on a.CargoId equals c.Id
+                                                                  where a.SenaId != null && senaIds.Contains(a.SenaId.Value) && !c.Anulado
+                                                                  select new { SenaId = a.SenaId!.Value, a.Importe }).ToListAsync())
+            .GroupBy(x => x.SenaId).ToDictionary(g => g.Key, g => g.Sum(x => x.Importe));
+
+        // Orden con la misma fecha: cargo, luego abono y al final la devolución o retención de una seña
+        // (nunca aparecen antes de la seña de la que salen).
         var todos = new List<(MovimientoEstadoCuenta Mov, int Orden)>();
-        todos.AddRange(cargos.Select(x => (new MovimientoEstadoCuenta(x.Fecha, Documento(x.PedidoId, x.Codigo), x.Concepto, x.Importe, 0m, 0m), 0)));
+        todos.AddRange(cargos.Select(x => (new MovimientoEstadoCuenta(x.Fecha, Documento(x.PedidoId, x.Codigo), x.Concepto,
+            x.Importe >= 0 ? x.Importe : 0m, x.Importe < 0 ? -x.Importe : 0m, 0m), 0)));
         foreach (var p in pagos)
         {
-            var sena = p.Tipo == TipoPago.SENA;
-            todos.Add((new(p.Fecha, p.ReferenciaUnica,
-                sena ? "Seña" + (p.Pedido is null ? "" : " del pedido " + p.Pedido) + " · " + p.Medio : "Pago · " + p.Medio,
-                0m, p.Importe, 0m), 1));
+            if (p.Tipo != TipoPago.SENA || p.SenaId is null)
+            {
+                todos.Add((new(p.Fecha, p.ReferenciaUnica, "Pago · " + p.Medio, 0m, p.Importe, 0m), 1));
+                continue;
+            }
+            var concepto = "Seña" + (p.Pedido is null ? "" : " del pedido " + p.Pedido) + " · " + p.Medio;
+            var aplicado = aplicadoPorSena.GetValueOrDefault(p.SenaId.Value);
+            if (p.SenaEliminada)
+            {
+                // Seña en la papelera: no entra, salvo la parte que pagó un cargo vigente (sin ella el cargo no cuadraría).
+                if (aplicado > 0) todos.Add((new(p.Fecha, p.ReferenciaUnica, concepto, 0m, aplicado, 0m), 1));
+                continue;
+            }
+            todos.Add((new(p.Fecha, p.ReferenciaUnica, concepto, 0m, p.Importe, 0m), 1));
             // Devolución de una seña: vuelve al debe en la fecha en que se devolvió.
-            if (sena && p.ImporteDevuelto is { } devuelto && devuelto > 0 && p.FechaDevolucion is { } fecha)
-                todos.Add((new(fecha, string.IsNullOrWhiteSpace(p.ReferenciaDevolucion) ? p.ReferenciaUnica : p.ReferenciaDevolucion!,
+            var devuelto = p.ImporteDevuelto is { } d && d > 0 && p.FechaDevolucion is not null ? d : 0m;
+            if (devuelto > 0)
+                todos.Add((new(p.FechaDevolucion!.Value, string.IsNullOrWhiteSpace(p.ReferenciaDevolucion) ? p.ReferenciaUnica : p.ReferenciaDevolucion!,
                     $"Devolución de la seña {p.ReferenciaUnica}" + (string.IsNullOrWhiteSpace(p.MedioDevolucion) ? "" : " · " + p.MedioDevolucion),
                     devuelto, 0m, 0m), 2));
+            // Seña resuelta por acuerdo: lo que no se devolvió ni pagó un cargo se lo quedó la chanchería.
+            // Ya no es un anticipo del cliente, así que sale del haber en la fecha del acuerdo.
+            var retenido = p.ResueltaEn is null ? 0m : p.Importe - devuelto - aplicado;
+            if (retenido > 0)
+                todos.Add((new(p.ResueltaEn!.Value, p.ReferenciaUnica,
+                    $"Seña retenida por acuerdo{(string.IsNullOrWhiteSpace(p.Acuerdo) ? "" : ": " + p.Acuerdo)}", retenido, 0m, 0m), 3));
         }
 
         var ordenados = todos.OrderBy(x => x.Mov.Fecha).ThenBy(x => x.Orden).ThenBy(x => x.Mov.Documento).Select(x => x.Mov).ToList();
