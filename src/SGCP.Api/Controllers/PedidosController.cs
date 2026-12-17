@@ -142,6 +142,24 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
         var r = await servicio.Confirmar(p);
         return StatusCode(201, new { r.Id, r.Codigo, Lineas = r.Lineas });
     }
+    /// <summary>Sprint 6 · Ajusta un pedido confirmado antes de prepararlo, con acuerdo del cliente: cada línea baja a su nueva
+    /// cantidad o sale del pedido (0). Libera y vuelve a reservar, y el cargo pasa a lo que se entrega.</summary>
+    /// <response code="400">Cantidades inválidas, sin cambios, o el ajuste quitaría todo el pedido.</response>
+    /// <response code="409">El pedido no está confirmado, ya tiene entrega o la línea tiene pagos por más de lo que quedaría.</response>
+    [HttpPost("{id:guid}/ajustar"), Authorize(Policy = "pedidos.administrar")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Ajustar(Guid id, AjustePedidoPeticion p) => Ok(await servicio.Ajustar(id, p));
+
+    /// <summary>Sprint 6 · Con acuerdo del cliente, cada línea incompleta baja a lo ya reservado (las que no tienen nada salen),
+    /// para entregar lo que hay sin esperar la producción.</summary>
+    [HttpPost("{id:guid}/entregar-lo-reservado"), Authorize(Policy = "pedidos.administrar")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> EntregarLoReservado(Guid id, MotivoPeticion p) => Ok(await servicio.EntregarLoReservado(id, p.Motivo));
+
     /// <summary>Cancela un pedido confirmado y registra el motivo.</summary>
     /// <param name="id">Identificador del pedido.</param>
     /// <param name="p">Motivo de la cancelación.</param>

@@ -13,7 +13,7 @@ namespace SGCP.Api.Controllers;
 [ApiController, Route("api/v1")]
 [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status401Unauthorized)]
 [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status403Forbidden)]
-public class DisponibilidadController(SgcpContext db) : ControllerBase
+public class DisponibilidadController(SgcpContext db, SGCP.Api.Servicios.ServicioInventario inventario) : ControllerBase
 {
     /// <summary>Por producto activo: stock físico apto, reservado, disponible, lo que falta para pedidos confirmados y lo
     /// previsto en órdenes de producción abiertas. Lo previsto no es stock: se reserva cuando entra a la cámara.</summary>
@@ -51,6 +51,11 @@ public class DisponibilidadController(SgcpContext db) : ControllerBase
             })
         }).OrderBy(x => x.Pedidos.Min(p => p.FechaComprometida)).ThenBy(x => x.Producto));
     }
+
+    /// <summary>Reparte el stock libre entre los pedidos que esperan, del más urgente al menos urgente. Devuelve lo reservado.</summary>
+    [HttpPost("por-producir/reservar"), Authorize(Policy = "inventario.administrar")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReservarDisponible() => Ok(await inventario.ReservarDisponible());
 
     public record DisponibilidadProducto(Guid ProductoId, string Codigo, string Producto, string Unidad, decimal Fisico,
         decimal Reservado, decimal Disponible, decimal PorProducir, decimal EnProduccion);

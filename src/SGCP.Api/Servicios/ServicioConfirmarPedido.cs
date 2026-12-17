@@ -8,6 +8,7 @@ using SGCP.Api.Patrones.Comercial;
 namespace SGCP.Api.Servicios;
 
 public record PedidoConfirmado(Guid Id, string Codigo, List<LineaReservada> Lineas);
+public record AjusteRealizado(Guid Id, string Codigo, int LineasAjustadas, decimal TotalProductos);
 
 public class ServicioConfirmarPedido(SgcpContext db,
         UnidadTrabajo unidad,
@@ -74,6 +75,99 @@ public class ServicioConfirmarPedido(SgcpContext db,
         var lineas = await inventario.ReservarPedido(pedido.Id);
         return new PedidoConfirmado(pedido.Id, pedido.Codigo, lineas);
     });
+    /// <summary>Sprint 6 · Ajuste de un pedido confirmado, acordado con el cliente y antes de prepararlo: cada línea baja a su
+    /// nueva cantidad o sale del pedido (0). Se liberan y se vuelven a reservar sus kilos, y el cargo pasa a lo que se entrega.
+    /// No baja un cargo por debajo de lo ya pagado.</summary>
+    public Task<AjusteRealizado> Ajustar(Guid id, AjustePedidoPeticion p) => unidad.Ejecutar(async () =>
+    {
+        Validar.Motivo(p.Motivo);
+        var motivo = p.Motivo.Trim();
+        var pedido = await db.Pedidos.Include(x => x.Detalles).ThenInclude(x => x.Producto).SingleOrDefaultAsync(x => x.Id == id)
+            ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", null, "Pedido seleccionado");
+        if (pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
+            throw new ReglaException("PEDIDO_NO_VIGENTE", "Solo se ajusta un pedido confirmado.").ConDetalle("PedidoId", null, "Pedido " + pedido.Codigo);
+        if (await db.Entregas.AnyAsync(e => e.PedidoId == id && e.Estado != EstadoEntrega.CANCELADA))
+            throw new ReglaException("ENTREGA_EN_CURSO", "El pedido ya tiene una entrega. Elimina la entrega preparada para ajustarlo; si ya salió, registra una resolución comercial.")
+                .ConDetalle("PedidoId", null, "Pedido " + pedido.Codigo);
+        if (p.Lineas.Select(x => x.DetallePedidoId).Distinct().Count() != p.Lineas.Count)
+            throw ReglaException.EnCampo("AJUSTE_INVALIDO", "Cada línea va una sola vez en el ajuste.", "Lineas");
+        var cambios = new List<(SGCP.Api.Dominio.Entidades.DetallePedido Detalle, decimal Cantidad)>();
+        for (var i = 0; i < p.Lineas.Count; i++)
+        {
+            var l = p.Lineas[i];
+            var detalle = pedido.Detalles.SingleOrDefault(x => x.Id == l.DetallePedidoId)
+                ?? throw ReglaException.EnCampo("AJUSTE_INVALIDO", "La línea no es de este pedido.", $"Lineas[{i}].DetallePedidoId", l.DetallePedidoId);
+            if (detalle.Estado == EstadoDetalle.CANCELADO)
+                throw ReglaException.EnCampo("AJUSTE_INVALIDO", $"{detalle.Producto.Nombre} ya salió del pedido.", $"Lineas[{i}].Cantidad", l.Cantidad);
+            if (l.Cantidad < 0 || l.Cantidad > detalle.CantidadAcordada || decimal.Round(l.Cantidad, 3) != l.Cantidad
+                || (detalle.Unidad == "unidad" && decimal.Truncate(l.Cantidad) != l.Cantidad))
+                throw ReglaException.EnCampo("AJUSTE_INVALIDO",
+                    $"{detalle.Producto.Nombre}: el ajuste solo reduce. Indica entre 0 y {detalle.CantidadAcordada:0.###} {detalle.Unidad}" +
+                    (detalle.Unidad == "unidad" ? ", en unidades enteras." : "; para agregar, cotiza de nuevo."), $"Lineas[{i}].Cantidad", l.Cantidad);
+            if (l.Cantidad != detalle.CantidadAcordada)
+                cambios.Add((detalle, l.Cantidad));
+        }
+        if (cambios.Count == 0)
+            throw ReglaException.EnCampo("AJUSTE_SIN_CAMBIOS", "Ninguna cantidad cambia.", "Lineas");
+        var quedan = pedido.Detalles.Where(x => x.Estado != EstadoDetalle.CANCELADO)
+            .Count(x => (cambios.Any(c => c.Detalle.Id == x.Id) ? cambios.Single(c => c.Detalle.Id == x.Id).Cantidad : x.CantidadAcordada) > 0);
+        if (quedan == 0)
+            throw ReglaException.EnCampo("AJUSTE_VACIO", "El ajuste quitaría todo el pedido: para eso, cancélalo con su motivo.", "Lineas");
+        foreach (var (detalle, cantidad) in cambios)
+        {
+            var cargo = await db.Cargos.SingleOrDefaultAsync(x => x.DetallePedidoId == detalle.Id && !x.Anulado && x.Tipo == TipoCargo.PRODUCTO);
+            if (cargo is not null)
+            {
+                var aplicado = (await (from a in db.AplicacionesPago
+                                       join pago in db.Pagos on a.PagoId equals pago.Id
+                                       where a.CargoId == cargo.Id && !pago.Anulado
+                                       select a.Importe).ToListAsync()).Sum();
+                var nuevo = Consultas.Dinero(cantidad * detalle.PrecioAcordado);
+                if (aplicado > nuevo)
+                    throw ReglaException.EnCampo("PAGO_MAYOR_AL_AJUSTE",
+                        $"{detalle.Producto.Nombre} ya tiene pagos por Bs {aplicado:0.00}; con {cantidad:0.###} {detalle.Unidad} quedaría en Bs {nuevo:0.00}. Anula ese pago antes de ajustar.",
+                        "Lineas", cantidad, 409);
+            }
+            var anterior = detalle.CantidadAcordada;
+            await inventario.AjustarLinea(detalle, cantidad, motivo);
+            if (cargo is not null)
+            {
+                if (cantidad == 0)
+                {
+                    cargo.Anulado = true;
+                    cargo.MotivoAnulacion = "Línea quitada del pedido: " + motivo;
+                }
+                else
+                    cargo.Importe = Consultas.Dinero(detalle.CantidadConfirmada * detalle.PrecioAcordado);
+            }
+            auditoria.Registrar($"AJUSTAR_LINEA {anterior:0.###} -> {cantidad:0.###} {detalle.Unidad}: {motivo}", "DetallePedido", detalle.Id);
+        }
+        pedido.CostoEstimadoConfirmado = Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * d.CostoReferenciaAcordado));
+        pedido.MargenEstimadoConfirmado = Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * (d.PrecioAcordado - d.CostoReferenciaAcordado)));
+        auditoria.Registrar("AJUSTAR_PEDIDO: " + motivo, "Pedido", pedido.Id);
+        await db.SaveChangesAsync();
+        return new AjusteRealizado(pedido.Id, pedido.Codigo, cambios.Count,
+            Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * d.PrecioAcordado)));
+    });
+
+    /// <summary>Sprint 6 · «Entregar solo lo reservado»: con acuerdo del cliente, cada línea incompleta baja a lo que ya está
+    /// reservado (las que no tienen nada salen del pedido), para preparar y entregar lo que hay sin esperar la producción.</summary>
+    public Task<AjusteRealizado> EntregarLoReservado(Guid id, string motivo) => unidad.Ejecutar(async () =>
+    {
+        var pedido = await db.Pedidos.Include(x => x.Detalles).SingleOrDefaultAsync(x => x.Id == id)
+            ?? throw new ReglaException("NO_ENCONTRADO", "Pedido no encontrado.", 404).ConDetalle("PedidoId", null, "Pedido seleccionado");
+        var ids = pedido.Detalles.Select(x => x.Id).ToArray();
+        var reservas = await db.Reservas.Where(r => ids.Contains(r.DetallePedidoId) && r.Estado == EstadoReserva.ACTIVA)
+            .Select(r => new { r.DetallePedidoId, r.Cantidad }).ToListAsync();
+        var lineas = pedido.Detalles.Where(d => d.Estado != EstadoDetalle.CANCELADO)
+            .Select(d => new { d, Reservado = reservas.Where(r => r.DetallePedidoId == d.Id).Sum(r => r.Cantidad) })
+            .Where(x => x.Reservado < x.d.CantidadConfirmada)
+            .Select(x => new AjusteLineaPeticion(x.d.Id, Math.Min(x.Reservado, x.d.CantidadAcordada))).ToList();
+        if (lineas.Count == 0)
+            throw ReglaException.EnCampo("AJUSTE_SIN_CAMBIOS", "Todo el pedido ya está reservado: se puede preparar tal cual.", "Motivo");
+        return await Ajustar(id, new AjustePedidoPeticion(lineas, motivo));
+    });
+
     public Task<bool> Cancelar(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {
         var x = await db.Pedidos.Include(x => x.Detalles)

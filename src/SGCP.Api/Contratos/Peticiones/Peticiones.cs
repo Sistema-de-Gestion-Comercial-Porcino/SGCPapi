@@ -70,3 +70,7 @@ public record MotivoPeticion([Required, MaxLength(500)] string Motivo);
 public record AnularNotaVentaPeticion([MaxLength(500)] string? Motivo);
 public record NuevaVersionPeticion(DateTime VigenteHasta);
 public record PedidoPeticion(Guid CotizacionId, DateTime FechaComprometida, FormaPago CondicionPago);
+/// <summary>Sprint 6 · Ajuste de un pedido confirmado, acordado con el cliente: cada línea a su nueva cantidad (0 la quita).
+/// Solo se reduce; para agregar se cotiza de nuevo.</summary>
+public record AjusteLineaPeticion(Guid DetallePedidoId, decimal Cantidad);
+public record AjustePedidoPeticion([Required, MinLength(1), MaxLength(100)] List<AjusteLineaPeticion> Lineas, [Required, MaxLength(500)] string Motivo);

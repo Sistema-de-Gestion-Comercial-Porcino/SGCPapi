@@ -30,6 +30,7 @@ public static class ObservacionesDefensa
         clasificacion = Id(await Ok("POST", "clasificaciones", new { codigo = "S6CLS", nombre = "Clasificación Sprint 6", familia = "CARNE_FRESCA", descripcion = "Prueba aislada" }));
         camara = await CamaraPrueba();
         await ReservaAutomatica();
+        await AjustePedido();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -231,5 +232,74 @@ public static class ObservacionesDefensa
         Check((await Llamar("GET", "disponibilidad", null, ventas)).Estado == 200 && (await Llamar("GET", "por-producir", null, ventas)).Estado == 403
             && (await Llamar("GET", "por-producir", null, produccion)).Estado == 200,
             "Ventas consulta la disponibilidad; «Por producir» es de Producción (Ventas recibe 403)");
+    }
+
+    // ---------- B · Ajuste del pedido confirmado y «entregar solo lo reservado» ----------
+
+    private static async Task AjustePedido()
+    {
+        var cliente = await Cliente("Cliente S6 ajuste");
+        var lomo = await Producto("Lomo S6", "kg", 40);
+        var pierna = await Producto("Pierna S6", "kg", 30);
+        await Stock(lomo, 3, "kg", 8);
+        var pedido = Id(await Pedido(cliente, [(lomo, 5, "kg", 40), (pierna, 2, "kg", 30)]));
+        var repartidor = Id(await Ok("POST", "usuarios", new { nombre = "Repartidor S6", login = "s6.entrega", correo = "s6.entrega@prueba.local", telefono = "70000062",
+            clave = "Prueba-S6-2026!", roles = new[] { Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "ENTREGA")!) } }));
+        object Entrega() => new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) };
+        Check(await Codigo("POST", "entregas", Entrega()) == "PEDIDO_INCOMPLETO", "Sin la pierna reservada, el pedido no se puede preparar");
+
+        var lineaLomo = Id(await Linea(pedido, lomo));
+        var lineaPierna = Id(await Linea(pedido, pierna));
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Más lomo", lineas = new[] { new { detallePedidoId = lineaLomo, cantidad = 6m } } }) == "AJUSTE_INVALIDO",
+            "El ajuste solo reduce: subir el lomo a 6 kg se rechaza");
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Igual", lineas = new[] { new { detallePedidoId = lineaLomo, cantidad = 5m } } }) == "AJUSTE_SIN_CAMBIOS",
+            "Un ajuste sin cambios se rechaza");
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Todo", lineas = new[] { new { detallePedidoId = lineaLomo, cantidad = 0m }, new { detallePedidoId = lineaPierna, cantidad = 0m } } }) == "AJUSTE_VACIO",
+            "Quitar todas las líneas se rechaza: para eso se cancela el pedido");
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "", lineas = new[] { new { detallePedidoId = lineaPierna, cantidad = 0m } } }) is not null,
+            "El ajuste exige el motivo");
+
+        var ajuste = await Ok("POST", $"pedidos/{pedido}/entregar-lo-reservado", new { motivo = "El cliente se lleva lo que hay" });
+        var ficha = await Ok("GET", $"pedidos/{pedido}");
+        var fLomo = ficha["detalles"]!.AsArray().Single(x => Id(x!) == lineaLomo)!;
+        var fPierna = ficha["detalles"]!.AsArray().Single(x => Id(x!) == lineaPierna)!;
+        var cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
+        Check(Dec(ajuste["totalProductos"]) == 120 && fLomo["estado"]!.ToString() == "RESERVADO" && Dec(fLomo["cantidadConfirmada"]) == 3
+            && fPierna["estado"]!.ToString() == "CANCELADO" && Dec(fPierna["cantidadConfirmada"]) == 0 && Dec(ficha["total"]) == 120,
+            "«Entregar solo lo reservado»: el lomo baja a 3 kg y la pierna sale del pedido; total Bs 120");
+        Check(cargos.Single(x => x!["detallePedidoId"]!.ToString() == lineaPierna)!["anulado"]!.GetValue<bool>()
+            && Dec(cargos.Single(x => x!["detallePedidoId"]!.ToString() == lineaLomo)!["importe"]) == 120,
+            "El cargo de la pierna queda anulado y el del lomo pasa a Bs 120");
+        Check(!(await Ok("GET", "por-producir")).AsArray().Any(x => x!["pedidos"]!.AsArray().Any(p => p!["pedidoId"]!.ToString() == pedido)),
+            "El pedido ajustado ya no figura en «Por producir»");
+        Check(await Codigo("POST", $"pedidos/{pedido}/entregar-lo-reservado", new { motivo = "Otra vez" }) == "AJUSTE_SIN_CAMBIOS",
+            "Con todo reservado, «entregar lo reservado» no tiene nada que cambiar");
+        await Ok("POST", "entregas", Entrega());
+        var preparada = (await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray();
+        Check(preparada.Single(x => Id(x!) == lineaLomo)!["estado"]!.ToString() == "PREPARADO" && preparada.Single(x => Id(x!) == lineaPierna)!["estado"]!.ToString() == "CANCELADO",
+            "Ahora se prepara: el lomo queda preparado y la pierna quitada sigue cancelada");
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Tarde", lineas = new[] { new { detallePedidoId = lineaLomo, cantidad = 1m } } }) == "ENTREGA_EN_CURSO",
+            "Con la entrega preparada ya no se ajusta el pedido");
+
+        // Ajuste parcial con stock: el lomo baja de 4 a 2,5 kg y se liberan 1,5 kg; un pedido que esperaba los toma con «Reservar lo disponible».
+        await Stock(lomo, 4, "kg", 8);
+        var grande = Id(await Pedido(cliente, [(lomo, 4, "kg", 40)]));
+        var espera = Id(await Pedido(cliente, [(lomo, 1.5m, "kg", 40)], diasEntrega: 2));
+        Check(Dec((await Linea(grande, lomo))["reservado"]) == 4 && Dec((await Linea(espera, lomo))["reservado"]) == 0, "El pedido grande reserva los 4 kg; el otro espera");
+        await Ok("POST", $"pedidos/{grande}/ajustar", new { motivo = "El cliente pide menos", lineas = new[] { new { detallePedidoId = Id(await Linea(grande, lomo)), cantidad = 2.5m } } });
+        var lineaGrande = await Linea(grande, lomo);
+        Check(Dec(lineaGrande["reservado"]) == 2.5m && Dec(lineaGrande["cantidadAcordada"]) == 2.5m && Dec(lineaGrande["subtotal"]) == 100,
+            "El ajuste deja 2,5 kg reservados y la línea en Bs 100");
+        var repartido = (await Ok("POST", "por-producir/reservar")).AsArray();
+        Check(repartido.Any(x => x!["pedidoId"]!.ToString() == espera && Dec(x["reservadoAhora"]) == 1.5m) && Dec((await Linea(espera, lomo))["reservado"]) == 1.5m,
+            "«Reservar lo disponible» le da los 1,5 kg liberados al pedido que esperaba");
+
+        // No baja un cargo por debajo de lo pagado.
+        var pagado = Id(await Pedido(cliente, [(lomo, 2, "kg", 40)]));
+        var cargo = (await Ok("GET", $"cargos?pedidoId={pagado}"))["elementos"]!.AsArray().Single()!;
+        await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "S6-AJ-" + secuencia, medio = "QR", fecha = DateTime.UtcNow.AddMinutes(-1),
+            importe = 80m, aplicaciones = new[] { new { cargoId = Id(cargo), importe = 80m } } });
+        Check(await Codigo("POST", $"pedidos/{pagado}/ajustar", new { motivo = "Menos", lineas = new[] { new { detallePedidoId = Id(await Linea(pagado, lomo)), cantidad = 1m } } }) == "PAGO_MAYOR_AL_AJUSTE",
+            "Una línea pagada (Bs 80) no baja a 1 kg (Bs 40): primero se anula el pago");
     }
 }

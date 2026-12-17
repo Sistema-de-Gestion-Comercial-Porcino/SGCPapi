@@ -171,7 +171,8 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             OrdenEnRuta = p.OrdenEnRuta
         };
         pedido.EstadoPreparacion = EstadoPreparacion.PREPARADO;
-        foreach (var detalle in pedido.Detalles)
+        // Sprint 6: una línea quitada del pedido con un ajuste queda cancelada.
+        foreach (var detalle in pedido.Detalles.Where(d => d.Estado != EstadoDetalle.CANCELADO))
             detalle.Estado = EstadoDetalle.PREPARADO;
         db.Entregas.Add(entrega);
         auditoria.Registrar("PREPARAR_ENTREGA", "Entrega", entrega.Id);
@@ -348,7 +349,9 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     {
         static decimal Kilos(decimal cantidad, string unidad) => unidad == "g" ? cantidad / 1000m : cantidad;
         var detalles = await db.DetallesPedido.AsNoTracking().Where(x => x.PedidoId == pedidoId)
-            .Select(x => new { x.CantidadConfirmada, x.Unidad }).ToListAsync();
+            .Select(x => new { x.CantidadConfirmada, x.Unidad, x.Estado }).ToListAsync();
+        // Sprint 6: las líneas quitadas con un ajuste no se entregan.
+        detalles = detalles.Where(x => x.Estado != EstadoDetalle.CANCELADO).ToList();
         if (detalles.Count == 0 || detalles.Any(x => x.Unidad is not "kg" and not "g"))
             return;
         var despachado = detalles.Sum(x => Kilos(x.CantidadConfirmada, x.Unidad));

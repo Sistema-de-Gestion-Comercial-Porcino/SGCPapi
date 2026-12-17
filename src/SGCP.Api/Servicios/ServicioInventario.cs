@@ -293,6 +293,21 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         return lineas;
     }
 
+    /// <summary>Sprint 6 · «Reservar lo disponible»: reparte el stock libre (por ejemplo, el que soltó un pedido cancelado o
+    /// ajustado) entre los pedidos que esperan, del más urgente al menos urgente.</summary>
+    public Task<List<LineaReservada>> ReservarDisponible() => unidad.Ejecutar(async () =>
+    {
+        var productos = await db.DetallesPedido.Where(x => x.Estado == EstadoDetalle.PENDIENTE && x.Pedido.EstadoComercial == EstadoComercial.CONFIRMADO
+                && x.Pedido.EliminadoEn == null && !db.Entregas.Any(e => e.PedidoId == x.PedidoId && e.Estado != EstadoEntrega.CANCELADA))
+            .Select(x => x.ProductoId).Distinct().ToListAsync();
+        var lineas = new List<LineaReservada>();
+        foreach (var producto in productos)
+            lineas.AddRange(await ReservarPendientes(producto));
+        if (lineas.Count > 0)
+            auditoria.Registrar("RESERVAR_DISPONIBLE", "Reserva", Guid.Empty);
+        return lineas;
+    });
+
     private async Task<LineaReservada> ReservarLinea(DetallePedido detalle)
     {
         var reservado = await Reservado(detalle.Id);
@@ -325,6 +340,28 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var ajustado = await CerrarLinea(detalle, reservado, lanzar: false);
         return new LineaReservada(detalle.Id, detalle.PedidoId, detalle.Pedido.Codigo, detalle.ProductoId, detalle.Producto.Nombre,
             detalle.Unidad, detalle.CantidadConfirmada, reservado, Math.Max(0, detalle.CantidadConfirmada - reservado), ahora, ajustado);
+    }
+
+    /// <summary>Sprint 6 · Ajuste acordado con el cliente: libera lo reservado de la línea, la deja en su nueva cantidad (0 la
+    /// cancela) y vuelve a reservar lo que haga falta, desde el lote que vence primero.</summary>
+    public async Task<LineaReservada?> AjustarLinea(DetallePedido detalle, decimal cantidad, string motivo)
+    {
+        foreach (var r in await db.Reservas.Where(x => x.DetallePedidoId == detalle.Id && x.Estado == EstadoReserva.ACTIVA).ToListAsync())
+        {
+            r.Estado = EstadoReserva.LIBERADA;
+            r.MotivoLiberacion = "Ajuste del pedido: " + motivo;
+            auditoria.Registrar("LIBERAR", "Reserva", r.Id);
+        }
+        await db.SaveChangesAsync();
+        detalle.CantidadAcordada = cantidad;
+        detalle.CantidadConfirmada = cantidad;
+        if (cantidad == 0)
+        {
+            detalle.Estado = EstadoDetalle.CANCELADO;
+            return null;
+        }
+        detalle.Estado = EstadoDetalle.PENDIENTE;
+        return await ReservarLinea(detalle);
     }
 
     /// <summary>Suma a la reserva activa de la línea en esa existencia, o crea una (solo puede haber una activa por par).</summary>
