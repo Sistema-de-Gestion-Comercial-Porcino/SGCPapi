@@ -121,7 +121,8 @@ public static class NotasVenta
         await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = await CamarasDePrueba.Id(http, "Cámara de verificación notas de venta") });
         var existencia = (await Ok("GET", $"existencias?productoId={producto}"))["elementos"]!.AsArray().Single(x => x!["loteId"]!.ToString() == lote)!["id"]!.ToString();
         var detalle = (await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray().Single()!["id"]!.ToString();
-        await Ok("POST", "reservas", new { detallePedidoId = detalle, existenciaId = existencia, cantidad = 10 });
+        // Sprint 6: el pedido se confirmó sin stock; la entrada física le reservó solo los 10 kg.
+        Check((await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray().Single()!["reservado"]!.GetValue<decimal>() == 10, "La entrada física reserva sola el pedido que la esperaba");
         var transporte = Id(await Ok("POST", "transportes", new { codigo = "NV-TRANSP", modalidad = "PROPIO", transportista = "Transporte NV", contacto = "70000000", placa = "PRUEBA", descripcionVehiculo = "Datos sintéticos", conservacion = "Condiciones de prueba" }));
         var rolEntrega = Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "ENTREGA")!);
         var repartidor = Id(await Ok("POST", "usuarios", new { nombre = "Repartidor NV", login = "nv.entrega", correo = "nv.entrega@prueba.local", telefono = "70000000", clave = "Prueba-NV-2026!", roles = new[] { rolEntrega } }));

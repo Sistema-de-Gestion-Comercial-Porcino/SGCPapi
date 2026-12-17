@@ -442,6 +442,9 @@ public static class Sprints234
         async Task Reservar(string ped)
         {
             var detalle = Id((await Ok("GET", "pedidos/" + ped))["detalles"]![0]!);
+            // Sprint 6: la confirmación ya reservó sola los 2 kg; aquí se prueba la reserva a mano de la entrada 1.
+            foreach (var r in (await Ok("GET", "reservas?detallePedidoId=" + detalle))["elementos"]!.AsArray().Where(x => x!["estado"]!.ToString() == "ACTIVA"))
+                await Ok("POST", "reservas/" + Id(r!) + "/liberar", new { motivo = "Prueba: reserva a mano de la entrada 1" });
             await Ok("POST", "reservas", new
             {
                 detallePedidoId = detalle,

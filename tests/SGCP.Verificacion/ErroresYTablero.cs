@@ -134,7 +134,9 @@ public static class ErroresYTablero
             var productoUnidades = await ProductoUnidad("VIC-UNIDADES", "unidad");
             await Entrada(productoUnidades, "VIC-LOTE-UN", "unidad", 5);
             var detalle = (await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray().Single()!["id"]!.ToString();
-            await Ok("POST", "reservas", new { detallePedidoId = detalle, existenciaId = principal.Existencia, cantidad = 10 });
+            // Sprint 6: el pedido se confirmó sin stock; al entrar el lote, el sistema le reservó solo los 10 kg.
+            Check((await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray().Single()!["reservado"]!.GetValue<decimal>() == 10,
+                "Al entrar el stock, el pedido que lo esperaba queda reservado solo");
             var inventarioActual = await Ok("GET", "tablero");
             Check(Valor(inventarioActual, "inventario", "kgDisponibles") - Valor(inventarioAntes, "inventario", "kgDisponibles") == 10.5m
                 && Valor(inventarioActual, "inventario", "unidadesDisponibles") - Valor(inventarioAntes, "inventario", "unidadesDisponibles") == 5,

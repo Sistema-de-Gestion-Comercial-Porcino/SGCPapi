@@ -416,8 +416,17 @@ public static class Eliminacion
         await Ok("POST", $"cotizaciones/{cotizacion}/aceptar");
         ultimaCotizacion = cotizacion;
         var pedido = Id(await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CREDITO_ACORDADO" }));
-        return (pedido, Id((await Ok("GET", $"pedidos/{pedido}"))["detalles"]![0]!));
+        var detalle = Id((await Ok("GET", $"pedidos/{pedido}"))["detalles"]![0]!);
+        // Sprint 6: la confirmación reserva sola. Estas pruebas reservan a mano un lote elegido, así que se libera la automática.
+        await LiberarAutomaticas(detalle);
+        return (pedido, detalle);
     }
+    private static async Task LiberarAutomaticas(string detalle)
+    {
+        foreach (var r in (await Ok("GET", $"reservas?detallePedidoId={detalle}"))["elementos"]!.AsArray().Where(x => x!["estado"]!.ToString() == "ACTIVA"))
+            await Ok("POST", $"reservas/{Id(r!)}/liberar", new { motivo = "Prueba: se reserva a mano el lote elegido" });
+    }
+
     private static async Task<string> Reservar(string detalle, string existencia, decimal cantidad) =>
         Id(await Ok("POST", "reservas", new { detallePedidoId = detalle, existenciaId = existencia, cantidad }));
 

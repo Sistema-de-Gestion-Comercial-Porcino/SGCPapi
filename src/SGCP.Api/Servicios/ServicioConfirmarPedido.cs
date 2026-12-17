@@ -7,15 +7,22 @@ using SGCP.Api.Dominio.Enumeraciones;
 using SGCP.Api.Patrones.Comercial;
 namespace SGCP.Api.Servicios;
 
+public record PedidoConfirmado(Guid Id, string Codigo, List<LineaReservada> Lineas);
+
 public class ServicioConfirmarPedido(SgcpContext db,
         UnidadTrabajo unidad,
         ServicioCotizaciones cotizaciones,
         ServicioPrecios precios,
         GeneradorCodigo codigos,
         ServicioAuditoria auditoria,
-        ServicioEliminacion eliminacion)
+        ServicioEliminacion eliminacion,
+        ServicioInventario inventario)
 {
-    public Task<Guid> ConfirmarAsync(PedidoPeticion p) => unidad.Ejecutar(async () =>
+    public async Task<Guid> ConfirmarAsync(PedidoPeticion p) => (await Confirmar(p)).Id;
+
+    /// <summary>Confirma el pedido y, en la misma operación, reserva solo el stock físico que haya (Sprint 6). Devuelve qué se
+    /// reservó y qué falta producir de cada línea.</summary>
+    public Task<PedidoConfirmado> Confirmar(PedidoPeticion p) => unidad.Ejecutar(async () =>
     {
         var c = await cotizaciones.Obtener(p.CotizacionId);
         Validar.NoEliminado(c, $"La cotización {c.Codigo}", "cotizacionId");
@@ -63,7 +70,9 @@ public class ServicioConfirmarPedido(SgcpContext db,
             });
         }
         auditoria.Registrar("CONFIRMAR", "Pedido", pedido.Id);
-        return pedido.Id;
+        await db.SaveChangesAsync();
+        var lineas = await inventario.ReservarPedido(pedido.Id);
+        return new PedidoConfirmado(pedido.Id, pedido.Codigo, lineas);
     });
     public Task<bool> Cancelar(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {

@@ -9,6 +9,10 @@ using SGCP.Api.Seguridad;
 
 namespace SGCP.Api.Servicios;
 
+/// <summary>Resultado de la reserva automática de una línea de pedido.</summary>
+public record LineaReservada(Guid DetallePedidoId, Guid PedidoId, string Pedido, Guid ProductoId, string Producto, string Unidad,
+    decimal Cantidad, decimal Reservado, decimal Falta, decimal ReservadoAhora, bool PesoAjustado);
+
 public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
     ServicioEliminacion eliminacion, ServicioCamaras camaras)
 {
@@ -203,6 +207,9 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         db.EntradasInventario.Add(entrada);
         Movimiento(existencia, peso.Neto, "ENTRADA", entrada.Id);
         auditoria.Registrar("ENTRADA_FISICA", "EntradaInventario", entrada.Id);
+        await db.SaveChangesAsync();
+        // Sprint 6: lo que entra se reserva solo para los pedidos que esperaban este producto.
+        await ReservarPendientes(peso.ProductoId);
         return entrada.Id;
     });
 
@@ -235,30 +242,162 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         Validar.Cantidad(p.Cantidad);
         var detalle = await db.DetallesPedido.Include(x => x.Pedido).SingleOrDefaultAsync(x => x.Id == p.DetallePedidoId)
             ?? throw new ReglaException("NO_ENCONTRADO", "Detalle no encontrado.", 404).ConDetalle("Id", null, "Detalle seleccionado");
-        if (detalle.Pedido.EstadoComercial != EstadoComercial.CONFIRMADO)
+        if (detalle.Pedido.EstadoComercial != EstadoComercial.CONFIRMADO || detalle.Estado == EstadoDetalle.CANCELADO)
             throw new ReglaException("PEDIDO_NO_VIGENTE", "El pedido no está confirmado.").ConDetalle("PedidoId", null, "Lote seleccionado");
         var existencia = await db.Existencias.FindAsync(p.ExistenciaId)
             ?? throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "No hay existencia física para reservar.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
-        var reservadas = await db.Reservas.Where(x => x.DetallePedidoId == detalle.Id && x.Estado != EstadoReserva.LIBERADA)
-            .Select(x => x.Cantidad).ToListAsync();
-        if (existencia.ProductoId != detalle.ProductoId || reservadas.Sum() + p.Cantidad > detalle.CantidadConfirmada)
-            throw new ReglaException("RESERVA_INVALIDA", "El producto o la cantidad no corresponden al pedido.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
+        var reservado = await Reservado(detalle.Id);
+        // Sprint 6: en productos por peso se admite hasta 5 % más de lo acordado (el peso real nunca es exacto).
+        var maximo = ReglasNegocio.MaximoReservable(detalle.CantidadAcordada, detalle.Unidad);
+        if (existencia.ProductoId != detalle.ProductoId || reservado + p.Cantidad > maximo)
+            throw new ReglaException("RESERVA_INVALIDA", ReglasNegocio.PorPeso(detalle.Unidad)
+                    ? $"El producto o la cantidad no corresponden al pedido: se puede reservar hasta {maximo:0.###} {detalle.Unidad} (lo acordado más 5 %)."
+                    : "El producto o la cantidad no corresponden al pedido.")
+                .ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
         if (await Disponible(existencia) < p.Cantidad)
             throw new ReglaException("SIN_EXISTENCIA_DISPONIBLE", "Solo se reserva stock físico apto, descontando las reservas.").ConDetalle("Cantidad", p.Cantidad, "Lote seleccionado");
-        var reserva = new Reserva
-        {
-            DetallePedidoId = detalle.Id,
-            ExistenciaId = existencia.Id,
-            Cantidad = p.Cantidad,
-            Estado = EstadoReserva.ACTIVA,
-            Fecha = DateTime.UtcNow,
-            ResponsableId = actor.Id
-        };
-        db.Reservas.Add(reserva);
-        detalle.Estado = reservadas.Sum() + p.Cantidad == detalle.CantidadConfirmada ? EstadoDetalle.RESERVADO : EstadoDetalle.PENDIENTE;
+        var reserva = await AgregarReserva(detalle, existencia.Id, p.Cantidad);
         auditoria.Registrar("RESERVAR", "Reserva", reserva.Id);
+        await CerrarLinea(detalle, reservado + p.Cantidad, lanzar: true);
         return reserva.Id;
     });
+
+    /// <summary>Sprint 6 · Reserva automática: aparta para cada línea pendiente del pedido el stock físico apto que haya,
+    /// empezando por el lote que vence primero. Lo que falta queda «por producir» y se reserva solo cuando entra stock.</summary>
+    public async Task<List<LineaReservada>> ReservarPedido(Guid pedidoId)
+    {
+        var detalles = await db.DetallesPedido.Include(x => x.Pedido).Include(x => x.Producto)
+            .Where(x => x.PedidoId == pedidoId && x.Estado != EstadoDetalle.CANCELADO).ToListAsync();
+        var lineas = new List<LineaReservada>();
+        foreach (var detalle in detalles.OrderBy(x => x.Producto.Nombre).ThenBy(x => x.Id))
+            lineas.Add(await ReservarLinea(detalle));
+        return lineas;
+    }
+
+    /// <summary>Sprint 6 · Cuando entra stock de un producto, se reserva solo para los pedidos que lo esperan, del que se
+    /// comprometió primero al último. Solo alcanza pedidos confirmados que todavía no salieron.</summary>
+    public async Task<List<LineaReservada>> ReservarPendientes(Guid productoId)
+    {
+        var detalles = await db.DetallesPedido.Include(x => x.Pedido).Include(x => x.Producto)
+            .Where(x => x.ProductoId == productoId && x.Estado == EstadoDetalle.PENDIENTE
+                && x.Pedido.EstadoComercial == EstadoComercial.CONFIRMADO && x.Pedido.EliminadoEn == null
+                && !db.Entregas.Any(e => e.PedidoId == x.PedidoId && e.Estado != EstadoEntrega.CANCELADA))
+            .ToListAsync();
+        var lineas = new List<LineaReservada>();
+        foreach (var detalle in detalles.OrderBy(x => x.Pedido.FechaComprometida).ThenBy(x => x.Pedido.Fecha).ThenBy(x => x.Id))
+        {
+            var linea = await ReservarLinea(detalle);
+            if (linea.ReservadoAhora > 0)
+                lineas.Add(linea);
+        }
+        return lineas;
+    }
+
+    private async Task<LineaReservada> ReservarLinea(DetallePedido detalle)
+    {
+        var reservado = await Reservado(detalle.Id);
+        var falta = detalle.CantidadConfirmada - reservado;
+        decimal ahora = 0;
+        if (falta > 0)
+        {
+            var momento = DateTime.UtcNow;
+            var candidatas = await (from e in db.Existencias
+                                    join l in db.Lotes on e.LoteId equals l.Id
+                                    where e.ProductoId == detalle.ProductoId && l.EliminadoEn == null && l.Estado == EstadoLote.APTO && l.Vencimiento > momento
+                                    orderby l.Vencimiento, l.FechaProduccion, l.Codigo
+                                    select e).ToListAsync();
+            foreach (var existencia in candidatas.Where(x => x.CantidadFisica > 0))
+            {
+                if (falta <= 0)
+                    break;
+                var reservadas = await db.Reservas.Where(x => x.ExistenciaId == existencia.Id && x.Estado == EstadoReserva.ACTIVA)
+                    .Select(x => x.Cantidad).ToListAsync();
+                var cantidad = Math.Min(existencia.CantidadFisica - reservadas.Sum(), falta);
+                if (cantidad <= 0)
+                    continue;
+                var reserva = await AgregarReserva(detalle, existencia.Id, cantidad);
+                auditoria.Registrar("RESERVA_AUTOMATICA", "Reserva", reserva.Id);
+                falta -= cantidad;
+                ahora += cantidad;
+                reservado += cantidad;
+            }
+        }
+        var ajustado = await CerrarLinea(detalle, reservado, lanzar: false);
+        return new LineaReservada(detalle.Id, detalle.PedidoId, detalle.Pedido.Codigo, detalle.ProductoId, detalle.Producto.Nombre,
+            detalle.Unidad, detalle.CantidadConfirmada, reservado, Math.Max(0, detalle.CantidadConfirmada - reservado), ahora, ajustado);
+    }
+
+    /// <summary>Suma a la reserva activa de la línea en esa existencia, o crea una (solo puede haber una activa por par).</summary>
+    private async Task<Reserva> AgregarReserva(DetallePedido detalle, Guid existenciaId, decimal cantidad)
+    {
+        var reserva = await db.Reservas.SingleOrDefaultAsync(x => x.DetallePedidoId == detalle.Id && x.ExistenciaId == existenciaId && x.Estado == EstadoReserva.ACTIVA);
+        if (reserva is null)
+        {
+            reserva = new Reserva
+            {
+                DetallePedidoId = detalle.Id,
+                ExistenciaId = existenciaId,
+                Cantidad = cantidad,
+                Estado = EstadoReserva.ACTIVA,
+                Fecha = DateTime.UtcNow,
+                ResponsableId = actor.Id
+            };
+            db.Reservas.Add(reserva);
+        }
+        else
+            reserva.Cantidad += cantidad;
+        await db.SaveChangesAsync();
+        return reserva;
+    }
+
+    private async Task<decimal> Reservado(Guid detalleId) =>
+        (await db.Reservas.Where(x => x.DetallePedidoId == detalleId && x.Estado == EstadoReserva.ACTIVA).Select(x => x.Cantidad).ToListAsync()).Sum();
+
+    /// <summary>Marca la línea como reservada cuando lo reservado la cubre. En productos por peso, si lo reservado está dentro del
+    /// ±5 % de lo acordado y no coincide con lo que se cobra, la línea pasa al peso real: cambia la cantidad y el cargo.
+    /// Devuelve si se ajustó el peso.</summary>
+    private async Task<bool> CerrarLinea(DetallePedido detalle, decimal reservado, bool lanzar)
+    {
+        var ajustado = false;
+        if (ReglasNegocio.PorPeso(detalle.Unidad) && reservado > 0 && reservado != detalle.CantidadConfirmada
+            && reservado >= ReglasNegocio.MinimoCompleto(detalle.CantidadAcordada, detalle.Unidad)
+            && reservado <= ReglasNegocio.MaximoReservable(detalle.CantidadAcordada, detalle.Unidad))
+            ajustado = await AjustarPesoReal(detalle, reservado, lanzar);
+        if (detalle.Estado is EstadoDetalle.PENDIENTE or EstadoDetalle.RESERVADO)
+            detalle.Estado = reservado >= detalle.CantidadConfirmada ? EstadoDetalle.RESERVADO : EstadoDetalle.PENDIENTE;
+        return ajustado;
+    }
+
+    /// <summary>Sprint 6 · Tolerancia de peso: la línea se cobra por el peso real reservado. Si el cargo ya tiene pagos por más
+    /// de lo que quedaría, no se ajusta (con <paramref name="lanzar"/> se avisa).</summary>
+    private async Task<bool> AjustarPesoReal(DetallePedido detalle, decimal real, bool lanzar)
+    {
+        var importe = Consultas.Dinero(real * detalle.PrecioAcordado);
+        var cargo = await db.Cargos.SingleOrDefaultAsync(x => x.DetallePedidoId == detalle.Id && !x.Anulado && x.Tipo == TipoCargo.PRODUCTO);
+        if (cargo is not null)
+        {
+            var aplicado = (await (from a in db.AplicacionesPago
+                                   join pago in db.Pagos on a.PagoId equals pago.Id
+                                   where a.CargoId == cargo.Id && !pago.Anulado
+                                   select a.Importe).ToListAsync()).Sum();
+            if (aplicado > importe)
+            {
+                if (lanzar)
+                    throw new ReglaException("PESO_MENOR_QUE_LO_PAGADO",
+                        $"Con el peso real ({real:0.###} {detalle.Unidad}) la línea cuesta Bs {importe:0.00}, pero ya tiene pagos por Bs {aplicado:0.00}. Reserva más o anula ese pago.")
+                        .ConDetalle("Cantidad", real, "Pedido " + detalle.Pedido.Codigo);
+                return false;
+            }
+            cargo.Importe = importe;
+        }
+        var anterior = detalle.CantidadConfirmada;
+        detalle.CantidadConfirmada = real;
+        var pedido = await db.Pedidos.Include(x => x.Detalles).SingleAsync(x => x.Id == detalle.PedidoId);
+        pedido.CostoEstimadoConfirmado = Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * d.CostoReferenciaAcordado));
+        pedido.MargenEstimadoConfirmado = Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * (d.PrecioAcordado - d.CostoReferenciaAcordado)));
+        auditoria.Registrar($"AJUSTE_PESO_REAL {anterior:0.###} -> {real:0.###} {detalle.Unidad}", "DetallePedido", detalle.Id);
+        return true;
+    }
 
     public Task<bool> Liberar(Guid id, string motivo) => unidad.Ejecutar(async () =>
     {

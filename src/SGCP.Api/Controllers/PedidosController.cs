@@ -77,6 +77,11 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
         var costos = actor.Tiene("costos.consultar") && !actor.Comprador;
         var entrega = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == id)
             .Select(e => new { e.Id, e.Estado, e.Version, e.ObservacionRecepcion, e.ResolucionComercial, e.ResueltaEn }).FirstOrDefaultAsync();
+        // Sprint 6: cuánto de cada línea ya está reservado y cuánto falta producir.
+        var detalleIds = p.Detalles.Select(x => x.Id).ToArray();
+        var reservas = await db.Reservas.AsNoTracking()
+            .Where(r => detalleIds.Contains(r.DetallePedidoId) && (r.Estado == EstadoReserva.ACTIVA || r.Estado == EstadoReserva.CONSUMIDA))
+            .Select(r => new { r.DetallePedidoId, r.Cantidad }).ToListAsync();
         return Ok(new
         {
             p.Id,
@@ -108,6 +113,9 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
                 Producto = x.Producto.Nombre,
                 x.CantidadSolicitada,
                 x.CantidadConfirmada,
+                x.CantidadAcordada,
+                Reservado = reservas.Where(r => r.DetallePedidoId == x.Id).Sum(r => r.Cantidad),
+                Falta = x.Estado == EstadoDetalle.CANCELADO ? 0 : Math.Max(0, x.CantidadConfirmada - reservas.Where(r => r.DetallePedidoId == x.Id).Sum(r => r.Cantidad)),
                 x.Unidad,
                 x.PrecioAcordado,
                 CostoReferenciaAcordado = costos ? (decimal?)x.CostoReferenciaAcordado : null,
@@ -128,11 +136,12 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> Confirmar(PedidoPeticion p) => StatusCode(201,
-            new
-            {
-                Id = await servicio.ConfirmarAsync(p)
-            });
+    public async Task<IActionResult> Confirmar(PedidoPeticion p)
+    {
+        // Sprint 6: además del Id, qué se reservó solo y qué falta producir de cada línea.
+        var r = await servicio.Confirmar(p);
+        return StatusCode(201, new { r.Id, r.Codigo, Lineas = r.Lineas });
+    }
     /// <summary>Cancela un pedido confirmado y registra el motivo.</summary>
     /// <param name="id">Identificador del pedido.</param>
     /// <param name="p">Motivo de la cancelación.</param>
