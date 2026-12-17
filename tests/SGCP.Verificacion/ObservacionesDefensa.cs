@@ -356,6 +356,18 @@ public static class ObservacionesDefensa
         Check(await Codigo("POST", $"garantias/{deposito}/ejecutar", new { motivo = "Otra vez" }) == "GARANTIA_CERRADA",
             "Una garantía ejecutada no se ejecuta dos veces");
 
+        // Con un crédito vencido sin pagar, no hay otro crédito; el recordatorio de WhatsApp queda listo.
+        var otro = Id(await Pedido(cliente, [(chuleta, 1, "kg", 100)], condicion: "CREDITO_ACORDADO"));
+        await Ok("POST", $"pedidos/{otro}/garantias", new { tipo = "CHEQUE", importe = 100m, descripcion = "Cheque" });
+        var (estadoDeuda, deuda) = await Llamar("POST", $"pedidos/{otro}/condiciones-pago", Credito(100, DateTime.UtcNow.AddDays(7)));
+        Check(estadoDeuda == 409 && deuda!["codigo"]!.ToString() == "CLIENTE_CON_DEUDA_VENCIDA" && deuda.ToJsonString().Contains("180,00"),
+            "Con Bs 180 de crédito vencido, el cliente no recibe otro crédito");
+        var recordatorio = (await Ok("GET", "recordatorios-cobro")).AsArray().Single(x => x!["pedidoId"]!.ToString() == vencido)!;
+        Check(recordatorio["estado"]!.ToString() == "VENCIDO" && Dec(recordatorio["saldo"]) == 180
+            && recordatorio["enlaceWhatsApp"]!.ToString().StartsWith("https://wa.me/59170000060?text=") && recordatorio["mensaje"]!.ToString().Contains("venció"),
+            "El recordatorio del crédito vencido trae el mensaje y el enlace de WhatsApp (+591)");
+        Check(!(await Ok("GET", "recordatorios-cobro")).AsArray().Any(x => x!["pedidoId"]!.ToString() == pedido), "Un crédito pagado no sale en los recordatorios");
+
         // Contado no pide garantía.
         var contado = Id(await Pedido(cliente, [(chuleta, 1, "kg", 100)]));
         Check((await Llamar("POST", $"pedidos/{contado}/condiciones-pago", new { modalidad = "CONTADO", importeAutorizado = 0 })).Estado == 201,

@@ -680,6 +680,12 @@ public static class Sprints234
         var recepcion = sincronizada["resultados"]![0]!["recepcionId"]!.ToString();
         var recepcionConsultada = await Ok("GET", "recepciones/" + recepcion);
         Check(recepcionConsultada["recepcion"]!["pesoRecibido"]!.GetValue<decimal>() == 2.000m && recepcionConsultada["recepcion"]!["unidad"]!.ToString() == "kg", "Recepción conserva peso real y unidad");
+        await using (var alcance = app.Services.CreateAsyncScope())
+        {
+            var contexto = alcance.ServiceProvider.GetRequiredService<SgcpContext>();
+            var pedidoEntregado = (await contexto.Entregas.SingleAsync(x => x.Id == Guid.Parse(entrega))).PedidoId;
+            Check(await contexto.NotasVenta.CountAsync(x => x.PedidoId == pedidoEntregado && !x.Anulada) == 1, "Sprint 6 · La recepción conforme emite sola la nota de venta, una sola vez aunque se reintente");
+        }
         Check(!recepcionConsultada.ToJsonString().Contains("saldo", StringComparison.OrdinalIgnoreCase), "Repartidor consulta la evidencia sin saldo comercial");
         using (var suya = await http.GetAsync("entregas/" + entrega + "/constancia"))
             Check(suya.IsSuccessStatusCode && (await suya.Content.ReadAsByteArrayAsync()).AsSpan(0, 4).SequenceEqual("%PDF"u8), "H-14 · El repartidor abre la constancia de su propia entrega");

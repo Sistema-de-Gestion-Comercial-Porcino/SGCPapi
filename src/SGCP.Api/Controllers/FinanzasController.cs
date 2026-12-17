@@ -136,6 +136,9 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
     /// <param name="estado">PENDIENTE, REALIZADO o CERRADO.</param>
     /// <param name="pagina">Página desde 1.</param>
     /// <param name="tamanoPagina">10, 20, 50 o 100.</param>
+    /// <summary>Sprint 6 · Créditos vencidos o por vencer (en <paramref name="dias"/> días) con el recordatorio de WhatsApp listo.</summary>
+    [HttpGet("recordatorios-cobro"), Authorize(Policy = "saldos.consultar")]
+    public async Task<IActionResult> Recordatorios(int dias = 3) => Ok(await servicio.Recordatorios(dias));
     [HttpGet("seguimientos-cobro"), Authorize(Policy = "saldos.consultar")]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Seguimientos(Guid? clienteId, EstadoSeguimiento? estado, int pagina = 1, int tamanoPagina = 20)

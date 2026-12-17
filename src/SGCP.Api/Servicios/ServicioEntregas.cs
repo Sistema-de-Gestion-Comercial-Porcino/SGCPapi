@@ -15,7 +15,7 @@ public record ResultadoSincronizacion(Guid ClaveUnica, Guid RecepcionId, EstadoR
 
 public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
     ServicioAuditoria auditoria, ServicioFinanzas finanzas, ServicioInventario inventario, GeneradorCodigo codigos,
-    ServicioEliminacion eliminacion)
+    ServicioEliminacion eliminacion, ServicioNotasVenta notas)
 {
     public Task<Guid> Transporte(Guid? id, TransportePeticion p) => unidad.Ejecutar(async () =>
     {
@@ -374,6 +374,9 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         entrega.Receptor = recepcion.Receptor;
         entrega.ObservacionRecepcion = recepcion.Observacion;
         entrega.Version++;
+        // Sprint 6: la nota de venta sale sola al entregar conforme.
+        if (entrega.Estado == EstadoEntrega.ENTREGADA)
+            await notas.EmitirAutomatica(entrega.PedidoId);
     }
 
     public Task<bool> Revisar(Guid id, RevisarRecepcionPeticion p) => unidad.Ejecutar(async () =>

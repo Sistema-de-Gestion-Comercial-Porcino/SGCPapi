@@ -10,11 +10,13 @@ using SGCP.Api.Seguridad;
 
 namespace SGCP.Api.Servicios;
 
+public record RecordatorioCobro(Guid CondicionPagoId, Guid PedidoId, string Pedido, Guid ClienteId, string Cliente, string Telefono,
+    DateTime Vencimiento, decimal Saldo, string Estado, int DiasVencido, string Mensaje, string? EnlaceWhatsApp);
 public record SaldoCargo(Guid CargoId, Guid PedidoId, Guid ClienteId, TipoCargo Tipo, string Concepto,
     decimal Importe, decimal Aplicado, decimal Saldo, string Condicion, DateTime? Vencimiento);
 
 public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
-    ServicioAuditoria auditoria, SelectorCondicion estrategias, ServicioEliminacion eliminacion)
+    ServicioAuditoria auditoria, SelectorCondicion estrategias, ServicioEliminacion eliminacion, ServicioNotasVenta notas)
 {
     private static readonly System.Globalization.CultureInfo Bolivia = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
     public async Task<List<SaldoCargo>> Saldos(Guid? clienteId = null, Guid? pedidoId = null)
@@ -164,6 +166,8 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         entrega.ResueltaPorId = actor.Id;
         entrega.Version++;
         auditoria.Registrar("RESOLVER_ENTREGA " + p.Tipo + ": " + motivo, "Entrega", entrega.Id);
+        // Sprint 6: resuelta la entrega, la nota de venta sale sola.
+        await notas.EmitirAutomatica(entrega.PedidoId);
         return true;
     });
 
@@ -190,6 +194,12 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             throw new ReglaException("CONDICION_INVALIDA", "Contado no lleva importe de crédito ni vencimiento.", 400).ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
         if (p.Modalidad == FormaPago.CREDITO_ACORDADO)
         {
+            // Sprint 6: quien tiene un crédito vencido sin pagar no recibe otro; puede comprar al contado.
+            var vencida = await DeudaVencida(pedido.ClienteId, id);
+            if (vencida.Saldo > 0)
+                throw new ReglaException("CLIENTE_CON_DEUDA_VENCIDA",
+                    $"El cliente tiene Bs {vencida.Saldo.ToString("N2", Bolivia)} de crédito vencido ({string.Join(", ", vencida.Pedidos)}). Cobra esa deuda antes de darle otro crédito; puede comprar al contado.", 409)
+                    .ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
             // Sprint 6 (observación de la defensa): para cobrar a crédito, el cliente deja una garantía de al menos el 30 %.
             var minima = Consultas.Dinero(p.ImporteAutorizado * ReglasNegocio.GarantiaMinimaCredito);
             var garantias = (await db.Garantias.Where(x => x.PedidoId == id && x.Estado == EstadoGarantia.VIGENTE).Select(x => x.Importe).ToListAsync()).Sum();
@@ -574,6 +584,60 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                 409, new { campo = "id", valor = id, motivo = "Abierto con gestiones" });
         return eliminacion.Eliminar(seguimiento, "SeguimientoCobro", id, motivo, ServicioEliminacion.Vinculos((gestiones, "gestiones de cobro")));
     });
+
+    /// <summary>Sprint 6 · Saldo de los créditos vencidos del cliente (sin contar el pedido indicado) y sus códigos de pedido.</summary>
+    public async Task<(decimal Saldo, List<string> Pedidos)> DeudaVencida(Guid clienteId, Guid? excepto = null)
+    {
+        var ahora = DateTime.UtcNow;
+        var vencidos = await (from c in db.CondicionesPago
+                              join pe in db.Pedidos on c.PedidoId equals pe.Id
+                              where c.Activa && c.Modalidad == FormaPago.CREDITO_ACORDADO && c.Vencimiento < ahora
+                                    && pe.ClienteId == clienteId && pe.Id != excepto && pe.EstadoComercial != EstadoComercial.CANCELADO
+                              select new { pe.Id, pe.Codigo }).ToListAsync();
+        if (vencidos.Count == 0)
+            return (0, []);
+        var saldos = (await Saldos(clienteId: clienteId)).Where(s => vencidos.Any(v => v.Id == s.PedidoId)).ToList();
+        var conDeuda = vencidos.Where(v => saldos.Where(s => s.PedidoId == v.Id).Sum(s => s.Saldo) > 0).Select(v => v.Codigo).ToList();
+        return (conDeuda.Count == 0 ? 0 : saldos.Where(s => vencidos.Any(v => v.Id == s.PedidoId && conDeuda.Contains(v.Codigo))).Sum(s => s.Saldo), conDeuda);
+    }
+
+    /// <summary>Sprint 6 · Recordatorios de cobro: créditos con saldo vencidos o que vencen en los próximos días, con el mensaje
+    /// y el enlace de WhatsApp listos para enviar.</summary>
+    public async Task<List<RecordatorioCobro>> Recordatorios(int dias)
+    {
+        var ahora = DateTime.UtcNow;
+        var limite = ahora.AddDays(Math.Clamp(dias, 0, 60));
+        var creditos = await (from c in db.CondicionesPago
+                              join pe in db.Pedidos on c.PedidoId equals pe.Id
+                              join cl in db.Clientes on pe.ClienteId equals cl.Id
+                              where c.Activa && c.Modalidad == FormaPago.CREDITO_ACORDADO && c.Vencimiento != null && c.Vencimiento <= limite
+                                    && pe.EstadoComercial != EstadoComercial.CANCELADO && pe.EliminadoEn == null
+                              select new { CondicionId = c.Id, PedidoId = pe.Id, pe.Codigo, ClienteId = cl.Id, cl.Nombre, cl.Telefono, Vencimiento = c.Vencimiento!.Value }).ToListAsync();
+        var ids = creditos.Select(x => x.PedidoId).ToList();
+        var saldos = (await Saldos()).Where(s => ids.Contains(s.PedidoId)).GroupBy(s => s.PedidoId).ToDictionary(g => g.Key, g => g.Sum(s => s.Saldo));
+        return creditos.Where(c => saldos.GetValueOrDefault(c.PedidoId) > 0).Select(c =>
+        {
+            var saldo = saldos[c.PedidoId];
+            var vencido = c.Vencimiento < ahora;
+            var fecha = HoraBolivia.Local(c.Vencimiento).ToString("dd/MM/yyyy");
+            var mensaje = vencido
+                ? $"Hola {c.Nombre}, le recordamos que el pedido {c.Codigo} venció el {fecha} y tiene un saldo de Bs {saldo.ToString("N2", Bolivia)}. Por favor, regularice su pago. Gracias."
+                : $"Hola {c.Nombre}, le recordamos que el pedido {c.Codigo} vence el {fecha} con un saldo de Bs {saldo.ToString("N2", Bolivia)}. Gracias por su preferencia.";
+            var telefono = TelefonoWhatsApp(c.Telefono);
+            return new RecordatorioCobro(c.CondicionId, c.PedidoId, c.Codigo, c.ClienteId, c.Nombre, c.Telefono, c.Vencimiento, saldo,
+                vencido ? "VENCIDO" : "POR_VENCER", vencido ? (int)(ahora - c.Vencimiento).TotalDays : 0, mensaje,
+                telefono is null ? null : $"https://wa.me/{telefono}?text={Uri.EscapeDataString(mensaje)}");
+        }).OrderByDescending(x => x.Estado == "VENCIDO").ThenBy(x => x.Vencimiento).ToList();
+    }
+
+    /// <summary>Número para wa.me: solo dígitos y con el código de Bolivia (591) si el teléfono es local de 8 dígitos.</summary>
+    public static string? TelefonoWhatsApp(string telefono)
+    {
+        var digitos = new string((telefono ?? "").Where(char.IsDigit).ToArray());
+        if (digitos.Length == 8)
+            return "591" + digitos;
+        return digitos.Length >= 10 && digitos.Length <= 15 ? digitos : null;
+    }
 
     private async Task<decimal> SaldoPedido(Guid pedidoId) => (await Saldos(pedidoId: pedidoId)).Sum(x => x.Saldo);
 

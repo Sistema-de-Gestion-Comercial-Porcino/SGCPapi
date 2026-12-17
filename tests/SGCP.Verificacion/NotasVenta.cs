@@ -135,10 +135,11 @@ public static class NotasVenta
         await Ok("POST", $"entregas/{entrega}/resolucion", new { tipo = "ACEPTAR", importe = (decimal?)null, cargoId = (string?)null, motivo = "Entrega conforme de prueba", versionActual = version });
 
         // Nota de venta: emitir, numerar, anular y volver a emitir.
-        var primera = await Ok("POST", $"pedidos/{pedido}/nota-venta");
+        // Sprint 6: la nota sale sola al resolver la entrega; no hace falta emitirla.
+        var primera = await Ok("GET", $"pedidos/{pedido}/nota-venta");
         var numero = primera["numero"]!.GetValue<int>();
         Check(Dec(primera["total"]) == 200 && primera["lineas"]!.AsArray().Count == 1 && primera["codigo"]!.ToString() == $"NV-{numero:000000}",
-            "Al entregar, la nota se emite con total igual a la suma de los cargos y número NV-000000");
+            "Al entregar, la nota se emite sola con total igual a la suma de los cargos y número NV-000000");
         var repetida = await Llamar("POST", $"pedidos/{pedido}/nota-venta");
         Check(repetida.Estado == 409 && repetida.Json?["codigo"]?.ToString() == "NOTA_YA_EMITIDA", "Una segunda nota para el mismo pedido se rechaza con NOTA_YA_EMITIDA");
         var sinMotivo = await Llamar("POST", $"notas-venta/{Id(primera)}/anular", new { motivo = "" });
