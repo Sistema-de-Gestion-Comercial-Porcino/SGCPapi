@@ -33,6 +33,7 @@ public static class ObservacionesDefensa
         await AjustePedido();
         await GarantiaCredito();
         await Fidelidad();
+        await VentaRapida();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -424,5 +425,55 @@ public static class ObservacionesDefensa
         {
             await Ok("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 6, pedidosMinimos = 5, porcentaje = 5m });
         }
+    }
+
+    // ---------- E · Venta rápida ----------
+    private static async Task VentaRapida()
+    {
+        var cliente = await Cliente("Cliente S6 venta rápida");
+        var costilla = await Producto("Costilla VR S6", "kg", 60);
+        var chorizo = await Producto("Chorizo VR S6", "unidad", 5);
+        await Stock(costilla, 5, "kg", 9);
+        await Stock(chorizo, 20, "unidad", 9);
+        object Venta(object[] lineas, string modalidad = "CONTADO", object? pago = null, object? garantia = null, DateTime? vence = null) =>
+            new { clienteId = cliente, lineas, modalidad, pago, garantia, vencimiento = vence };
+        async Task<decimal> Deuda() => Dec((await Ok("GET", $"saldos?clienteId={cliente}"))["total"]);
+
+        var simple = await Ok("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 3m }, new { productoId = chorizo, cantidad = 10m }]));
+        var pedido = simple["pedidoId"]!.ToString();
+        var condiciones = (await Ok("GET", $"pedidos/{pedido}/condiciones-pago")).AsArray();
+        Check(Dec(simple["total"]) == 230 && simple["completo"]!.GetValue<bool>() && simple["modalidad"]!.ToString() == "CONTADO"
+            && (await Ok("GET", $"pedidos/{pedido}"))["estadoComercial"]!.ToString() == "CONFIRMADO" && condiciones.Single()!["modalidad"]!.ToString() == "CONTADO",
+            "Venta rápida al contado: un paso deja el pedido confirmado, reservado (Bs 230) y con su condición");
+        var parcial = await Ok("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 4m }], pago: new { importe = 100m, medio = "QR" }));
+        var linea = parcial["lineas"]!.AsArray().Single()!;
+        Check(!parcial["completo"]!.GetValue<bool>() && Dec(linea["reservado"]) == 2 && Dec(linea["falta"]) == 2 && Dec(parcial["pagado"]) == 100 && Dec(parcial["saldo"]) == 140,
+            "Con 2 kg en cámara reserva 2, deja 2 por producir y registra el pago inicial de Bs 100");
+        var deuda = await Deuda();
+        Check(await Codigo("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 2m }], "CREDITO_ACORDADO",
+                new { importe = 20m, medio = "EFECTIVO" }, new { tipo = "PAGARE", importe = 20m, descripcion = "Pagaré" }, DateTime.UtcNow.AddDays(7))) == "GARANTIA_REQUERIDA"
+            && await Deuda() == deuda,
+            "Crédito de Bs 100 con garantía de Bs 20 se rechaza y no queda nada registrado");
+        var credito = await Ok("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 2m }], "CREDITO_ACORDADO",
+            new { importe = 20m, medio = "EFECTIVO" }, new { tipo = "PAGARE", importe = 30m, descripcion = "Pagaré" }, DateTime.UtcNow.AddDays(7)));
+        var condicion = (await Ok("GET", $"pedidos/{credito["pedidoId"]}/condiciones-pago")).AsArray().Single()!;
+        Check(credito["modalidad"]!.ToString() == "CREDITO_ACORDADO" && Dec(credito["saldo"]) == 100 && Dec(condicion["importeAutorizado"]) == 100
+            && (await Ok("GET", $"garantias?pedidoId={credito["pedidoId"]}")).AsArray().Count == 1,
+            "A crédito: paga Bs 20, deja un pagaré de Bs 30 y el crédito queda por los Bs 100 restantes");
+        var pagaTodo = await Ok("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 4m }], "CREDITO_ACORDADO", new { importe = 20m, medio = "QR" }, null, DateTime.UtcNow.AddDays(7)));
+        Check(pagaTodo["modalidad"]!.ToString() == "CONTADO" && Dec(pagaTodo["saldo"]) == 0, "Si paga todo al momento, queda al contado aunque pidiera crédito");
+        deuda = await Deuda();
+        Check(await Codigo("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }], pago: new { importe = 10m, medio = "QR" })) == "PAGO_MAYOR_AL_SALDO"
+            && await Deuda() == deuda, "Un pago mayor que la venta se rechaza sin dejar el pedido creado");
+        Check(await Codigo("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }, new { productoId = chorizo, cantidad = 2m }])) == "VENTA_INVALIDA"
+            && await Codigo("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }], garantia: new { tipo = "CHEQUE", importe = 5m, descripcion = "Cheque" })) == "VENTA_INVALIDA",
+            "Producto repetido o garantía en una venta al contado se rechazan");
+        var sinPrecio = Id(await Ok("POST", "productos", new { codigo = "S6P" + ++secuencia, nombre = "Sin precio S6", presentacion = "Prueba", unidadVenta = "kg", descripcion = "", clasificacionProductoId = clasificacion }));
+        Check(await Codigo("POST", "ventas-rapidas", Venta([new { productoId = sinPrecio, cantidad = 1m }])) == "SIN_PRECIO_VIGENTE", "Un producto sin precio vigente no se vende");
+        var almacen = await Sesion("ALMACEN", "s6.almacen.vr");
+        var ventas = await Sesion("VENTAS", "s6.ventas.vr");
+        Check((await Llamar("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }]), almacen)).Estado == 403
+            && (await Llamar("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }], pago: new { importe = 5m, medio = "QR" }), ventas)).Estado == 201,
+            "Almacén no vende; Ventas sí, con su cobro");
     }
 }

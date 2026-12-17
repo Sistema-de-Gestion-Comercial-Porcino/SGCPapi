@@ -72,6 +72,7 @@ public static class Arranque
         b.Services.AddScoped<ServicioInventario>();
         b.Services.AddScoped<ServicioFidelidad>();
         b.Services.AddScoped<ServicioNotasVenta>();
+        b.Services.AddScoped<ServicioVentaRapida>();
         b.Services.AddScoped<ServicioCamaras>();
         b.Services.AddScoped<SGCP.Api.Patrones.Produccion.SelectorFabrica>();
         b.Services.AddScoped<SGCP.Api.Patrones.Produccion.FabricaResultado, SGCP.Api.Patrones.Produccion.FabricaFaeneo>();

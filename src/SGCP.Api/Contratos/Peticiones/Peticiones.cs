@@ -76,3 +76,14 @@ public record AjusteLineaPeticion(Guid DetallePedidoId, decimal Cantidad);
 public record AjustePedidoPeticion([Required, MinLength(1), MaxLength(100)] List<AjusteLineaPeticion> Lineas, [Required, MaxLength(500)] string Motivo);
 /// <summary>Sprint 6 · Regla del descuento por fidelidad.</summary>
 public record FidelidadPeticion(bool Activa, int MesesAntiguedad, int PedidosMinimos, decimal Porcentaje);
+/// <summary>Sprint 6 · Venta rápida: cliente, productos y cómo paga, en un solo paso (precio vigente de cada producto).</summary>
+public record LineaVentaRapida(Guid ProductoId, decimal Cantidad);
+public record PagoVentaRapida(decimal Importe, [Required, StringLength(80)] string Medio, [StringLength(80)] string? Referencia);
+public record VentaRapidaPeticion(Guid ClienteId,
+    [Required, MinLength(1), MaxLength(100)] List<LineaVentaRapida> Lineas,
+    FormaPago Modalidad,
+    DateTime? FechaEntrega,
+    DateTime? Vencimiento,
+    PagoVentaRapida? Pago,
+    GarantiaPeticion? Garantia,
+    CanalSolicitud Canal = CanalSolicitud.LOCAL);
