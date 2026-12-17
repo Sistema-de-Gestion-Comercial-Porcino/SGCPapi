@@ -134,7 +134,7 @@ def main():
     paso("Restaurante Don Cerdo: tres ventas rápidas pagadas (su cuarto pedido lleva 5 % de fidelidad)")
     for costilla, chorizo in [(3, 10), (2, 12), (4, 8)]:
         v = venta("Restaurante Don Cerdo", [("DEMO-COS", costilla), ("DEMO-CHO", chorizo)])
-        llamar("POST", "pagos", {"clienteId": clientes["Restaurante Don Cerdo"], "referenciaUnica": "DEMO-" + v["pedido"], "importe": v["total"],
+        llamar("POST", "pagos", {"clienteId": clientes["Restaurante Don Cerdo"], "comprobante": "DEMO-" + v["pedido"], "importe": v["total"],
                                  "fecha": utc(timedelta(minutes=-1)), "medio": "QR", "aplicaciones": aplicaciones(v["pedidoId"])})
 
     paso("Pensión La Casera: 6 kg de lomo a crédito (7 días), paga Bs 60 y deja un cheque de garantía")

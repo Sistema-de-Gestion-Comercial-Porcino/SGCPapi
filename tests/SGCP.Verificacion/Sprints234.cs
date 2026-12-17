@@ -488,7 +488,7 @@ public static class Sprints234
         var sena = Id(await Ok("POST", "senas", new
         {
             pedidoId = pedido,
-            referenciaUnica = "SENA234",
+            comprobante = "SENA234",
             importe = 20.25m,
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
@@ -496,7 +496,7 @@ public static class Sprints234
         Check(await Error("SENA_MAYOR_AL_SALDO", "POST", "senas", new
         {
             pedidoId = pedido,
-            referenciaUnica = "SENA-EXCESO",
+            comprobante = "SENA-EXCESO",
             importe = 5000,
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
@@ -504,7 +504,7 @@ public static class Sprints234
         Check(await Error("SENA_MAYOR_AL_SALDO", "POST", "senas", new
         {
             pedidoId = pedido,
-            referenciaUnica = "SENA-EXCESO2",
+            comprobante = "SENA-EXCESO2",
             importe = 80.50m,
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
@@ -517,16 +517,16 @@ public static class Sprints234
         {
             cargoId = Id(cargo)
         }), "Seña se aplica una sola vez");
-        var referenciaRepetida = await Call("POST", "senas", new { pedidoId = pedido, referenciaUnica = "SENA234", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo" });
-        Check(referenciaRepetida.Json?["codigo"]?.ToString() == "REGISTRO_DUPLICADO" && referenciaRepetida.Json?["mensaje"]?.ToString()?.Contains("referencia") == true,
-            "M-04 · Una referencia de seña repetida dice que la referencia está repetida");
+        var referenciaRepetida = await Call("POST", "senas", new { pedidoId = pedido, comprobante = "SENA234", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo" });
+        Check(referenciaRepetida.Json?["codigo"]?.ToString() == "COMPROBANTE_REPETIDO" && referenciaRepetida.Json?["mensaje"]?.ToString()?.Contains("REC-") == true,
+            "M-04 · Un comprobante de seña repetido dice en qué recibo ya está registrado");
         var senaListada = (await Ok("GET", "senas?pedidoId=" + pedido))["elementos"]!.AsArray().Single(x => Id(x!) == sena)!;
         Check(senaListada["estado"]!.ToString() == "APLICADA" && senaListada["aplicadaA"]!.ToString() == cargo["concepto"]!.ToString(),
             "H-08 · La lista de señas dice que la seña ya se aplicó y a qué cargo");
         await Ok("POST", "pagos", new
         {
             clienteId = cliente,
-            referenciaUnica = "PAGO234",
+            comprobante = "PAGO234",
             importe = 10.25m,
             fecha = DateTime.UtcNow,
             medio = "Transferencia",
@@ -955,7 +955,7 @@ public static class Sprints234
         var senaCancelacion = Id(await Ok("POST", "senas", new
         {
             pedidoId = pedidoCancelacion,
-            referenciaUnica = "SENA-CANCELAR",
+            comprobante = "SENA-CANCELAR",
             importe = 5.25m,
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
@@ -1098,7 +1098,7 @@ public static class Sprints234
         await Ok("POST", "pagos", new
         {
             clienteId = cliente,
-            referenciaUnica = "PAGO-COBRO-" + Guid.NewGuid().ToString("N")[..12],
+            comprobante = "PAGO-COBRO-" + Guid.NewGuid().ToString("N")[..12],
             importe = saldoCobro,
             fecha = DateTime.UtcNow,
             medio = "Transferencia",

@@ -30,10 +30,17 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             EstadoComercial? estadoComercial,
             Guid? clienteId,
             EstadoEntrega? estadoEntrega,
+            string? ids = null,
+            bool? sinEntrega = null,
             int pagina = 1,
             int tamanoPagina = 20)
     {
         var q = db.Pedidos.AsNoTracking().Vigentes();
+        // Para que una pantalla pida solo los pedidos que muestra (ids) o los que esperan entrega, sin traer el historial completo.
+        if (Consultas.Ids(ids) is { } lista)
+            q = q.Where(x => lista.Contains(x.Id));
+        if (sinEntrega == true)
+            q = q.Where(x => !db.Entregas.Any(e => e.PedidoId == x.Id && e.Estado != EstadoEntrega.CANCELADA && e.EliminadoEn == null));
         if (actor.Comprador)
             q = q.Where(x => x.ClienteId == actor.ClienteId);
         if (clienteId is not null)

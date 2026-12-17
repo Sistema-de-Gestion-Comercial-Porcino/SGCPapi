@@ -22,4 +22,5 @@ public record ReciboRespuesta(
     DateTime? FechaDevolucion = null,
     string? MedioDevolucion = null,
     string? ReferenciaDevolucion = null,
-    string? PedidoCodigo = null);
+    string? PedidoCodigo = null,
+    string? Comprobante = null);

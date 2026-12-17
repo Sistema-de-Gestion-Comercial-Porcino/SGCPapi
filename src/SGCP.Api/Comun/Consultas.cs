@@ -5,6 +5,12 @@ namespace SGCP.Api.Comun;
 
 public static class Consultas
 {
+    /// <summary>Lista de identificadores separados por coma (<c>?ids=a,b,c</c>), para pedir solo los registros que una pantalla
+    /// muestra en lugar de toda la tabla. Hasta 200; null si no se envió.</summary>
+    public static Guid[]? Ids(string? ids) => string.IsNullOrWhiteSpace(ids) ? null
+        : ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(x => Guid.TryParse(x, out var g) ? g : Guid.Empty).Where(x => x != Guid.Empty).Distinct().Take(200).ToArray();
+
     public static async Task<ResultadoPaginado<T>> Paginar<T>(this IQueryable<T> consulta, int pagina, int tamano)
     {
         if (pagina < 1 || pagina > 100000 || !new[] { 10, 20, 50, 100 }.Contains(tamano))

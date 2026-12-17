@@ -14,7 +14,7 @@ public record LineaReservada(Guid DetallePedidoId, Guid PedidoId, string Pedido,
     decimal Cantidad, decimal Reservado, decimal Falta, decimal ReservadoAhora, bool PesoAjustado);
 
 public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
-    ServicioEliminacion eliminacion, ServicioCamaras camaras, ServicioFidelidad fidelidad)
+    ServicioEliminacion eliminacion, ServicioCamaras camaras, ServicioFidelidad fidelidad, GeneradorCodigo codigos)
 {
     public async Task<Lote> LoteApto(Guid id)
     {
@@ -59,7 +59,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
             throw new ReglaException("LOTE_VENCIDO", "No se puede recibir un lote vencido.").ConDetalle("Vencimiento", p.Vencimiento, producto is null ? "Producto seleccionado" : "Producto " + producto.Codigo + " · " + producto.Nombre);
         var lote = new Lote
         {
-            Codigo = p.Codigo.Trim(),
+            Codigo = string.IsNullOrWhiteSpace(p.Codigo) ? await codigos.SiguienteAsync("LOT") : p.Codigo.Trim(),
             ProductoId = p.ProductoId,
             Procedencia = p.Procedencia.Trim(),
             ReferenciaExterna = p.Referencia.Trim(),

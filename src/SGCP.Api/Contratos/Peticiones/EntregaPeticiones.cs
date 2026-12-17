@@ -5,11 +5,16 @@ namespace SGCP.Api.Contratos.Peticiones;
 
 public record CondicionPeticion(FormaPago Modalidad, decimal ImporteAutorizado, DateTime? Vencimiento);
 public record AplicacionPeticion(Guid CargoId, decimal Importe);
-public record PagoPeticion(Guid ClienteId, [Required, StringLength(80)] string ReferenciaUnica,
-    decimal Importe, DateTime Fecha, [Required, StringLength(80)] string Medio,
-    [Required, MinLength(1), MaxLength(100)] List<AplicacionPeticion> Aplicaciones);
-public record SenaPeticion(Guid PedidoId, [Required, StringLength(80)] string ReferenciaUnica,
-    decimal Importe, DateTime Fecha, [Required, StringLength(80)] string Medio);
+/// <summary>Pago de un cliente. El número del pago (REC-…) lo pone el sistema. <paramref name="Comprobante"/> es el número de la
+/// transferencia, del QR o del cheque, si lo hay. Sin <paramref name="Aplicaciones"/>, el importe se reparte solo entre los cargos
+/// con saldo, del más antiguo al más nuevo (solo los de <paramref name="PedidoId"/> si se indica).
+/// <paramref name="ClaveOperacion"/> evita cobrar dos veces el mismo envío.</summary>
+public record PagoPeticion(Guid ClienteId, decimal Importe, DateTime Fecha, [Required, StringLength(80)] string Medio,
+    [MaxLength(100)] List<AplicacionPeticion>? Aplicaciones = null, [StringLength(80)] string? Comprobante = null,
+    Guid? PedidoId = null, Guid? ClaveOperacion = null);
+/// <summary>Seña de un pedido. Su número (REC-…) lo pone el sistema; <paramref name="Comprobante"/> es opcional.</summary>
+public record SenaPeticion(Guid PedidoId, decimal Importe, DateTime Fecha, [Required, StringLength(80)] string Medio,
+    [StringLength(80)] string? Comprobante = null, Guid? ClaveOperacion = null);
 public record AplicarSenaPeticion(Guid CargoId);
 public record ResolucionSenaPeticion([Required, StringLength(1000)] string Motivo,
     decimal? ImporteDevuelto = null, DateTime? FechaDevolucion = null,

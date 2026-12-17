@@ -78,7 +78,9 @@ public record AjustePedidoPeticion([Required, MinLength(1), MaxLength(100)] List
 public record FidelidadPeticion(bool Activa, int MesesAntiguedad, int PedidosMinimos, decimal Porcentaje);
 /// <summary>Sprint 6 · Venta rápida: cliente, productos y cómo paga, en un solo paso (precio vigente de cada producto).</summary>
 public record LineaVentaRapida(Guid ProductoId, decimal Cantidad);
-public record PagoVentaRapida(decimal Importe, [Required, StringLength(80)] string Medio, [StringLength(80)] string? Referencia);
+/// <summary>Pago al momento de la venta. Su número (REC-…) lo pone el sistema; <paramref name="Comprobante"/> es el número de la
+/// transferencia, del QR o del cheque, si lo hay.</summary>
+public record PagoVentaRapida(decimal Importe, [Required, StringLength(80)] string Medio, [StringLength(80)] string? Comprobante = null);
 public record VentaRapidaPeticion(Guid ClienteId,
     [Required, MinLength(1), MaxLength(100)] List<LineaVentaRapida> Lineas,
     FormaPago Modalidad,

@@ -49,23 +49,27 @@ public class ServicioFidelidad(SgcpContext db, UnidadTrabajo unidad, ActorActual
         var config = await Configuracion();
         var clientes = await db.Clientes.AsNoTracking().Vigentes().Where(x => x.Activo && (clienteId == null || x.Id == clienteId))
             .Select(x => new { x.Id, x.Nombre, x.Telefono, x.FechaAlta }).ToListAsync();
-        var ids = clientes.Select(x => x.Id).ToList();
-        var pedidos = await db.Pedidos.AsNoTracking().Vigentes()
-            .Where(x => ids.Contains(x.ClienteId) && x.EstadoComercial != EstadoComercial.CANCELADO)
-            .Select(x => new { x.Id, x.ClienteId, x.Fecha }).ToListAsync();
-        var pedidoIds = pedidos.Select(x => x.Id).ToList();
-        var cargos = await db.Cargos.AsNoTracking().Vigentes()
-            .Where(x => pedidoIds.Contains(x.PedidoId) && !x.Anulado && (x.Tipo == TipoCargo.PRODUCTO || x.AcuerdoServicio == Marca))
-            .Select(x => new { x.PedidoId, x.Importe }).ToListAsync();
-        var clientePorPedido = pedidos.ToDictionary(x => x.Id, x => x.ClienteId);
+        // Un recorrido de pedidos (agrupado en la base) y uno de cargos, sin listas enormes de identificadores.
+        var pedidosValidos = db.Pedidos.AsNoTracking().Vigentes()
+            .Where(x => x.EstadoComercial != EstadoComercial.CANCELADO && (clienteId == null || x.ClienteId == clienteId));
+        var pedidos = (await pedidosValidos.GroupBy(x => x.ClienteId)
+            .Select(g => new { ClienteId = g.Key, Cantidad = g.Count(), Primero = g.Min(x => x.Fecha) }).ToListAsync())
+            .ToDictionary(x => x.ClienteId);
+        var totales = (await (
+                from cargo in db.Cargos.AsNoTracking().Vigentes()
+                join pedido in pedidosValidos on cargo.PedidoId equals pedido.Id
+                where !cargo.Anulado && (cargo.Tipo == TipoCargo.PRODUCTO || cargo.AcuerdoServicio == Marca)
+                select new { pedido.ClienteId, cargo.Importe }).ToListAsync())
+            .GroupBy(x => x.ClienteId).ToDictionary(g => g.Key, g => g.Sum(x => x.Importe)); // SQLite no suma decimales en la consulta
         return clientes.Select(c =>
         {
-            var suyos = pedidos.Where(x => x.ClienteId == c.Id).ToList();
-            var desde = suyos.Count > 0 && suyos.Min(x => x.Fecha) < c.FechaAlta ? suyos.Min(x => x.Fecha) : c.FechaAlta;
+            var suyos = pedidos.GetValueOrDefault(c.Id);
+            var cantidad = suyos?.Cantidad ?? 0;
+            var desde = suyos is not null && suyos.Primero < c.FechaAlta ? suyos.Primero : c.FechaAlta;
             var meses = Meses(desde, DateTime.UtcNow);
-            var total = cargos.Where(x => clientePorPedido[x.PedidoId] == c.Id).Sum(x => x.Importe);
-            var (elegible, motivo) = Evaluar(config, meses, suyos.Count);
-            return new ClienteFiel(c.Id, c.Nombre, c.Telefono, desde, meses, suyos.Count, Consultas.Dinero(total), elegible, motivo);
+            var total = totales.GetValueOrDefault(c.Id);
+            var (elegible, motivo) = Evaluar(config, meses, cantidad);
+            return new ClienteFiel(c.Id, c.Nombre, c.Telefono, desde, meses, cantidad, Consultas.Dinero(total), elegible, motivo);
         }).OrderByDescending(x => x.Elegible).ThenByDescending(x => x.MesesAntiguedad).ThenByDescending(x => x.Pedidos).ThenBy(x => x.Cliente).ToList();
     }
 

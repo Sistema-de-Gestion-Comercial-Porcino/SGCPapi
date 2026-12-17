@@ -8,7 +8,7 @@ using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
 public record VentaRapidaRealizada(Guid PedidoId, string Pedido, Guid CotizacionId, decimal Total, decimal DescuentoFidelidad,
-    decimal Pagado, decimal Saldo, FormaPago Modalidad, bool Completo, List<LineaReservada> Lineas);
+    decimal Pagado, decimal Saldo, FormaPago Modalidad, bool Completo, List<LineaReservada> Lineas, string? Recibo = null);
 
 /// <summary>Sprint 6 · Venta rápida (observación de la defensa: «flujo simple, registrar rápido»). En una sola operación:
 /// arma la cotización con el precio vigente, la presenta y la acepta, confirma el pedido (que reserva solo el stock que hay),
@@ -44,23 +44,15 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
         await db.SaveChangesAsync();
 
         var pagado = 0m;
+        string? recibo = null;
         if (p.Pago is not null)
         {
             Validar.Dinero(p.Pago.Importe);
-            var saldos = (await finanzas.Saldos(pedidoId: pedido.Id)).Where(x => x.Saldo > 0).OrderBy(x => x.Tipo).ThenBy(x => x.Concepto).ToList();
-            var deuda = saldos.Sum(x => x.Saldo);
+            var deuda = (await finanzas.Saldos(pedidoId: pedido.Id)).Sum(x => x.Saldo);
             if (p.Pago.Importe > deuda)
                 throw ReglaException.EnCampo("PAGO_MAYOR_AL_SALDO", $"El pedido suma Bs {deuda:0.00}; el pago no puede ser mayor.", "Pago.Importe", p.Pago.Importe);
-            var aplicaciones = new List<AplicacionPeticion>();
-            var resto = p.Pago.Importe;
-            foreach (var s in saldos.TakeWhile(_ => resto > 0))
-            {
-                var parte = Math.Min(s.Saldo, resto);
-                aplicaciones.Add(new AplicacionPeticion(s.CargoId, parte));
-                resto -= parte;
-            }
-            var referencia = string.IsNullOrWhiteSpace(p.Pago.Referencia) ? "VR-" + pedido.Codigo : p.Pago.Referencia.Trim();
-            await finanzas.Pago(new PagoPeticion(p.ClienteId, referencia, p.Pago.Importe, DateTime.UtcNow, p.Pago.Medio, aplicaciones));
+            recibo = (await finanzas.Pago(new PagoPeticion(p.ClienteId, p.Pago.Importe, DateTime.UtcNow, p.Pago.Medio,
+                Comprobante: p.Pago.Comprobante, PedidoId: pedido.Id))).Referencia;
             pagado = p.Pago.Importe;
         }
         if (p.Garantia is not null)
@@ -77,6 +69,6 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
         var total = (await db.Cargos.AsNoTracking().Vigentes().Where(x => x.PedidoId == pedido.Id && !x.Anulado).Select(x => x.Importe).ToListAsync()).Sum();
         auditoria.Registrar($"VENTA_RAPIDA {modalidad} · pagado Bs {pagado:0.00}", "Pedido", pedido.Id);
         return new VentaRapidaRealizada(pedido.Id, pedido.Codigo, cotizacion, total, ficha.DescuentoFidelidad, pagado, saldo, modalidad,
-            pedido.Lineas.All(x => x.Falta == 0), pedido.Lineas);
+            pedido.Lineas.All(x => x.Falta == 0), pedido.Lineas, recibo);
     });
 }

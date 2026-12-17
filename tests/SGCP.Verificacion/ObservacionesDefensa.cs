@@ -23,9 +23,12 @@ public static class ObservacionesDefensa
         Console.WriteLine("OK S6 " + ++total + " · " + nombre);
     }
 
-    public static async Task Ejecutar(HttpClient cliente)
+    private static bool servidor;
+
+    public static async Task Ejecutar(HttpClient cliente, bool conServidor = false)
     {
         http = cliente;
+        servidor = conServidor;
         token = (await Ok("POST", "auth/login", new { login = "admin", clave = "Prueba-local-2026!" }))["token"]!.ToString();
         clasificacion = Id(await Ok("POST", "clasificaciones", new { codigo = "S6CLS", nombre = "Clasificación Sprint 6", familia = "CARNE_FRESCA", descripcion = "Prueba aislada" }));
         camara = await CamaraPrueba();
@@ -34,6 +37,7 @@ public static class ObservacionesDefensa
         await GarantiaCredito();
         await Fidelidad();
         await VentaRapida();
+        await NumeracionAutomatica();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -222,7 +226,7 @@ public static class ObservacionesDefensa
         var linea4 = await Linea(cuarto, costilla);
         Check(Dec(linea4["reservado"]) == 0.9m && linea4["estado"]!.ToString() == "PENDIENTE", "El cuarto pedido reserva los 0,9 kg que quedaban");
         var cargo4 = (await Ok("GET", $"cargos?pedidoId={cuarto}"))["elementos"]!.AsArray().Single()!;
-        await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "S6-PAGO-" + secuencia, medio = "Efectivo", fecha = DateTime.UtcNow.AddMinutes(-1),
+        await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "S6-PAGO-" + secuencia, medio = "Efectivo", fecha = DateTime.UtcNow.AddMinutes(-1),
             importe = 72m, aplicaciones = new[] { new { cargoId = Id(cargo4), importe = 72m } } });
         await Stock(costilla, 1.05m, "kg", 8);
         linea4 = await Linea(cuarto, costilla);
@@ -300,7 +304,7 @@ public static class ObservacionesDefensa
         // No baja un cargo por debajo de lo pagado.
         var pagado = Id(await Pedido(cliente, [(lomo, 2, "kg", 40)]));
         var cargo = (await Ok("GET", $"cargos?pedidoId={pagado}"))["elementos"]!.AsArray().Single()!;
-        await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "S6-AJ-" + secuencia, medio = "QR", fecha = DateTime.UtcNow.AddMinutes(-1),
+        await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "S6-AJ-" + secuencia, medio = "QR", fecha = DateTime.UtcNow.AddMinutes(-1),
             importe = 80m, aplicaciones = new[] { new { cargoId = Id(cargo), importe = 80m } } });
         Check(await Codigo("POST", $"pedidos/{pagado}/ajustar", new { motivo = "Menos", lineas = new[] { new { detallePedidoId = Id(await Linea(pagado, lomo)), cantidad = 1m } } }) == "PAGO_MAYOR_AL_AJUSTE",
             "Una línea pagada (Bs 80) no baja a 1 kg (Bs 40): primero se anula el pago");
@@ -336,7 +340,7 @@ public static class ObservacionesDefensa
         Check(await Codigo("POST", $"garantias/{cheque}/ejecutar", new { motivo = "Cobrar" }) == "GARANTIA_NO_EJECUTABLE",
             "Un crédito que todavía no vence no permite ejecutar la garantía");
         var cargo = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray().Single()!;
-        await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "S6-GAR-" + ++secuencia, medio = "QR", fecha = DateTime.UtcNow.AddMinutes(-1),
+        await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "S6-GAR-" + ++secuencia, medio = "QR", fecha = DateTime.UtcNow.AddMinutes(-1),
             importe = 200m, aplicaciones = new[] { new { cargoId = Id(cargo), importe = 200m } } });
         await Ok("POST", $"garantias/{cheque}/devolver", new { motivo = "Pagó todo el crédito" });
         Check((await Ok("GET", $"garantias?pedidoId={pedido}&estado=DEVUELTA")).AsArray().Single()!["id"]!.ToString() == cheque,
@@ -413,7 +417,7 @@ public static class ObservacionesDefensa
             Check(Dec(cargos.Single(x => x!["tipo"]!.ToString() == "AJUSTE")!["importe"]) == -10 && Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 90,
                 "Al bajar el pedido a Bs 100 el descuento se recalcula (Bs 10) y debe Bs 90");
             var producto = cargos.Single(x => x!["tipo"]!.ToString() == "PRODUCTO")!;
-            await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "S6-FIEL-" + ++secuencia, medio = "EFECTIVO", fecha = DateTime.UtcNow.AddMinutes(-1),
+            await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "S6-FIEL-" + ++secuencia, medio = "EFECTIVO", fecha = DateTime.UtcNow.AddMinutes(-1),
                 importe = 90m, aplicaciones = new[] { new { cargoId = Id(producto), importe = 90m } } });
             Check(Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 0, "Con Bs 90 pagados el pedido queda saldado");
             await Ok("PUT", "fidelidad", new { activa = false, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 10m });
@@ -475,5 +479,89 @@ public static class ObservacionesDefensa
         Check((await Llamar("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }]), almacen)).Estado == 403
             && (await Llamar("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }], pago: new { importe = 5m, medio = "QR" }), ventas)).Estado == 201,
             "Almacén no vende; Ventas sí, con su cobro");
+    }
+
+    // ---------- F · Números que pone el sistema y cobro en un paso ----------
+
+    private static int Numero(string codigo) => int.Parse(codigo.Split('-').Last());
+
+    private static async Task NumeracionAutomatica()
+    {
+        var cliente = await Cliente("Cliente S6 numeración");
+        var lomo = await Producto("Lomo numeración S6", "kg", 50);
+        await Stock(lomo, 30, "kg", 9);
+        var p1 = Id(await Pedido(cliente, [(lomo, 2m, "kg", 50m)]));
+        var p2 = Id(await Pedido(cliente, [(lomo, 3m, "kg", 50m)]));
+        async Task<decimal> Saldo(string pedido) => Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]);
+
+        var primero = await Ok("POST", "pagos", new { clienteId = cliente, importe = 30m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "Efectivo", pedidoId = p2 });
+        var segundo = await Ok("POST", "pagos", new { clienteId = cliente, importe = 10m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "Efectivo" });
+        var r1 = primero["referencia"]!.ToString();
+        var r2 = segundo["referencia"]!.ToString();
+        Check(r1.StartsWith("REC-") && r2.StartsWith("REC-") && Numero(r2) == Numero(r1) + 1,
+            $"El número del pago lo pone el sistema y es correlativo ({r1}, {r2})");
+        Check(await Saldo(p2) == 120 && await Saldo(p1) == 90,
+            "Sin repartir a mano: Bs 30 van al pedido indicado y Bs 10 al cargo más antiguo del cliente");
+        Check(await Codigo("POST", "pagos", new { clienteId = cliente, importe = 500m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "Efectivo" }) == "PAGO_MAYOR_AL_SALDO",
+            "Un pago mayor que lo que debe el cliente se rechaza");
+
+        var clave = Guid.NewGuid();
+        object Doble() => new { clienteId = cliente, importe = 5m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "QR", comprobante = "QR-778899", claveOperacion = clave };
+        var envio1 = await Llamar("POST", "pagos", Doble());
+        var envio2 = await Llamar("POST", "pagos", Doble());
+        var pagos = (await Ok("GET", $"pagos?clienteId={cliente}&tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(envio1.Estado == 201 && envio2.Estado == 200 && Id(envio1.Json!) == Id(envio2.Json!) && pagos.Count == 3,
+            "Si el mismo formulario llega dos veces (doble clic), se registra un solo pago");
+        Check(await Codigo("POST", "pagos", new { clienteId = cliente, importe = 5m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "QR", comprobante = "QR-778899" }) == "COMPROBANTE_REPETIDO",
+            "El mismo comprobante de QR no se registra dos veces");
+        var recibo = await Ok("GET", $"pagos/{Id(envio1.Json!)}/recibo");
+        Check(recibo["referencia"]!.ToString().StartsWith("REC-") && recibo["comprobante"]!.ToString() == "QR-778899",
+            "El recibo lleva el número del sistema y el comprobante del QR");
+
+        var sena = await Ok("POST", "senas", new { pedidoId = p1, importe = 20m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "Efectivo" });
+        Check(sena["referencia"]!.ToString().StartsWith("REC-") && Numero(sena["referencia"]!.ToString()) > Numero(r2),
+            "La seña también recibe su número de recibo sin escribirlo");
+
+        async Task<string> LoteSinCodigo() => Id(await Ok("POST", "lotes/externos", new
+        {
+            productoId = lomo, referencia = "Guía del proveedor", procedencia = "Proveedor de prueba",
+            fechaProduccion = DateTime.UtcNow.AddDays(-1), vencimiento = DateTime.UtcNow.AddDays(9)
+        }));
+        var la = await LoteSinCodigo();
+        var lb = await LoteSinCodigo();
+        string CodigoLote(JsonNode lista, string id) => lista["elementos"]!.AsArray().Single(x => Id(x!) == id)!["codigo"]!.ToString();
+        var ca = CodigoLote(await Ok("GET", $"lotes?id={la}"), la);
+        var cb = CodigoLote(await Ok("GET", $"lotes?ids={la},{lb}"), lb);
+        Check(ca.StartsWith("LOT-") && Numero(cb) == Numero(ca) + 1, $"El lote del proveedor se numera solo ({ca}, {cb}); su guía va aparte");
+
+        var animal = Id(await Ok("POST", "animales", new { identificacion = "S6-NUM-1", procedencia = "Granja", proveedor = "Proveedor", pesoIngreso = 100m }));
+        await Ok("POST", $"animales/{animal}/controles-sanitarios", new { resultado = "APROBADO", observacion = "Sin observaciones", fecha = DateTime.UtcNow.AddMinutes(-30) });
+        var orden = Id(await Ok("POST", "ordenes-produccion", new { tipo = "FAENEO", animalId = animal, inicioPrevisto = DateTime.UtcNow, finPrevisto = DateTime.UtcNow.AddHours(4), observacion = "Numeración S6" }));
+        await Ok("POST", $"ordenes-produccion/{orden}/iniciar");
+        var costilla = await Producto("Costilla numeración S6", "kg", 40);
+        await Ok("POST", $"ordenes-produccion/{orden}/confirmar", new
+        {
+            resultados = new[] { new { productoId = lomo, vencimiento = DateTime.UtcNow.AddDays(9) }, new { productoId = costilla, vencimiento = DateTime.UtcNow.AddDays(9) } }
+        });
+        var producidos = (await Ok("GET", $"ordenes-produccion/{orden}"))["resultados"]!.AsArray().Select(x => x!["lote"]!.ToString()).OrderBy(Numero).ToList();
+        Check(producidos.Count == 2 && producidos.All(x => x.StartsWith("LOT-")) && Numero(producidos[1]) == Numero(producidos[0]) + 1 && Numero(producidos[0]) > Numero(cb),
+            $"Los lotes de una producción se numeran solos y sin repetirse ({string.Join(", ", producidos)})");
+
+        var entregas = await Ok("GET", $"entregas?pedidoId={p1}");
+        var pedidos = (await Ok("GET", $"pedidos?ids={p1},{p2}&tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(entregas["elementos"]!.AsArray().Count == 0 && pedidos.Count == 2 && (await Ok("GET", $"pagos?id={Id(primero)}"))["elementos"]!.AsArray().Count == 1,
+            "La web puede pedir solo los registros que muestra (por id) en lugar de la lista completa");
+
+        if (servidor)
+        {
+            // Varias personas vendiendo al mismo tiempo: la base puede cancelar una transacción por interbloqueo; la API la repite sola.
+            var tareas = Enumerable.Range(0, 6).Select(_ => Llamar("POST", "ventas-rapidas", new
+            {
+                clienteId = cliente, modalidad = "CONTADO", lineas = new[] { new { productoId = lomo, cantidad = 1m } }, pago = new { importe = 10m, medio = "Efectivo" }
+            })).ToList();
+            var estados = (await Task.WhenAll(tareas)).Select(x => x.Estado).ToList();
+            var codigos = (await Task.WhenAll(tareas)).Select(x => x.Json?["pedido"]?.ToString()).Distinct().Count();
+            Check(estados.All(x => x == 201) && codigos == 6, "Seis ventas rápidas al mismo tiempo se registran todas, cada una con su número");
+        }
     }
 }

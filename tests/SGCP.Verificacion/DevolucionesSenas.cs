@@ -36,7 +36,7 @@ public static class DevolucionesSenas
         var pedido = (await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CONTADO" }))["id"]!.ToString();
         var ayer = HoraBolivia.Dia(DateTime.UtcNow).AddDays(-1);
         var fechaRecepcion = HoraBolivia.InicioUtc(ayer).AddHours(12);
-        async Task<string> Sena(string referencia, decimal importe, DateTime fecha) => (await Ok("POST", "senas", new { pedidoId = pedido, referenciaUnica = referencia, importe, fecha, medio = "QR" }))["id"]!.ToString();
+        async Task<string> Sena(string referencia, decimal importe, DateTime fecha) => (await Ok("POST", "senas", new { pedidoId = pedido, comprobante = referencia, importe, fecha, medio = "QR" }))["id"]!.ToString();
         var sena = await Sena("VIC-DEV-ORIGINAL", 40, fechaRecepcion);
         var ruta = $"senas/{sena}/resolver";
         object Devolucion(decimal? importe = 25, DateTime? fecha = null, string? medio = "Transferencia", string? referencia = "VIC-RECIBO-DEV") =>

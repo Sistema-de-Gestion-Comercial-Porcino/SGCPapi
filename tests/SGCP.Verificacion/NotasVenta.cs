@@ -161,9 +161,9 @@ public static class NotasVenta
         Check((await Llamar("POST", $"notas-venta/{Id(segunda)}/anular", new { motivo = "No puede" }, tokenComprador)).Estado == 403, "El comprador no puede anular la nota");
 
         // Recibos: pago de Bs 100 aplicado al cargo y seña de Bs 50 sin aplicar.
-        var pago = Id(await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "NV-PAGO-100", importe = 100, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = cargo, importe = 100 } } }));
-        var sena = Id(await Ok("POST", "senas", new { pedidoId = pedido, referenciaUnica = "NV-SENA-50", importe = 50, fecha = DateTime.UtcNow, medio = "QR" }));
-        var pagoSena = (await Ok("GET", $"pagos?clienteId={cliente}"))["elementos"]!.AsArray().Single(x => x!["referenciaUnica"]!.ToString() == "NV-SENA-50")!["id"]!.ToString();
+        var pago = Id(await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "NV-PAGO-100", importe = 100, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = cargo, importe = 100 } } }));
+        var sena = Id(await Ok("POST", "senas", new { pedidoId = pedido, comprobante = "NV-SENA-50", importe = 50, fecha = DateTime.UtcNow, medio = "QR" }));
+        var pagoSena = (await Ok("GET", $"pagos?clienteId={cliente}"))["elementos"]!.AsArray().Single(x => x!["comprobante"]!.ToString() == "NV-SENA-50")!["id"]!.ToString();
         var saldoCobranza = Dec((await Ok("GET", $"saldos?clienteId={cliente}"))["total"]);
 
         var recibo = await Ok("GET", $"pagos/{pago}/recibo");
@@ -186,7 +186,8 @@ public static class NotasVenta
             "Estado de cuenta: cargo de Bs 200, pago de Bs 100 y seña de Bs 50 dejan saldo de Bs 50");
         Check(Dec(estado["saldo"]) == saldoCobranza - 50, "El saldo final es el de Cobranza menos la seña vigente sin aplicar ni devolver");
         Check(movimientos.Any(x => x!["documento"]!.ToString() == $"{codigoPedido} · {segunda["codigo"]}"), "El cargo del pedido con nota muestra «PED-… · NV-…»");
-        Check(movimientos.Any(x => x!["documento"]!.ToString() == "NV-SENA-50" && x["concepto"]!.ToString().StartsWith("Seña")), "La seña se muestra como seña, al haber");
+        Check(movimientos.Any(x => x!["documento"]!.ToString().StartsWith("REC-") && x["concepto"]!.ToString().StartsWith("Seña") && x["concepto"]!.ToString().Contains("NV-SENA-50")),
+            "La seña se muestra como seña, al haber, con su número de recibo y su comprobante");
         var pedidoEstado = estado["pedidos"]!.AsArray().Single(x => x!["pedidoId"]!.ToString() == pedido)!;
         Check(pedidoEstado["vencimiento"] is not null && !pedidoEstado["vencido"]!.GetValue<bool>() && pedidoEstado["diasAtraso"]!.GetValue<int>() == 0,
             "El pedido con saldo muestra su vencimiento y 0 días de atraso mientras no vence");
@@ -236,7 +237,7 @@ public static class NotasVenta
             return (ped, Id((await Ok("GET", $"cargos?pedidoId={ped}"))["elementos"]!.AsArray().Single()!));
         }
         async Task<string> Sena(string ped, string referencia, decimal importe) =>
-            Id(await Ok("POST", "senas", new { pedidoId = ped, referenciaUnica = referencia, importe, fecha = DateTime.UtcNow, medio = "Efectivo" }));
+            Id(await Ok("POST", "senas", new { pedidoId = ped, comprobante = referencia, importe, fecha = DateTime.UtcNow, medio = "Efectivo" }));
         async Task<decimal> Cuadre(decimal senasPendientes)
         {
             var e = await Ok("GET", $"clientes/{casos}/estado-cuenta");
@@ -258,12 +259,12 @@ public static class NotasVenta
         await Ok("POST", $"senas/{s2}/resolver", Resolver("Se devuelve una parte y se retiene el resto", 20, "CASO-DEV-20"));
         var parcial = await Ok("GET", $"clientes/{casos}/estado-cuenta");
         Check(await Cuadre(0) == 0 && parcial["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() == "CASO-DEV-20" && Dec(x["debe"]) == 20)
-            && parcial["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() == "CASO-SENA-PARCIAL" && x["concepto"]!.ToString().StartsWith("Seña retenida") && Dec(x["debe"]) == 40),
+            && parcial["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString().StartsWith("REC-") && x["concepto"]!.ToString().StartsWith("Seña retenida") && Dec(x["debe"]) == 40),
             "Seña devuelta en parte: la devolución y lo retenido van al debe y el saldo coincide con Cobranza");
         var codigoP2 = (await Ok("GET", $"pedidos/{p2}"))["codigo"]!.ToString();
         var lineasParcial = parcial["movimientos"]!.AsArray().Select(x => x!["concepto"]!.ToString()).ToList();
         Check(lineasParcial.FindIndex(x => x.StartsWith("Seña del pedido " + codigoP2))
-              < lineasParcial.FindIndex(x => x.StartsWith("Devolución de la seña CASO-SENA-PARCIAL")),
+              < lineasParcial.FindIndex(x => x.StartsWith("Devolución de la seña REC-")),
             "La devolución aparece después de la seña que devuelve, aunque tengan la misma hora");
 
         var (p3, _) = await PedidoDe200();
@@ -283,16 +284,16 @@ public static class NotasVenta
         await Ok("POST", $"senas/{s5}/resolver", Resolver("Se devuelve completa", 25, "CASO-DEV-25"));
         await Ok("DELETE", $"senas/{s5}?motivo=Registro de prueba a la papelera");
         var papelera = await Ok("GET", $"clientes/{casos}/estado-cuenta");
-        Check(await Cuadre(0) == 0 && !papelera["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() is "CASO-SENA-PAPELERA" or "CASO-DEV-25"),
+        Check(await Cuadre(0) == 0 && !papelera["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() == "CASO-DEV-25" || x["concepto"]!.ToString().Contains("CASO-SENA-PAPELERA")),
             "Una seña en la papelera no aparece en el estado de cuenta");
 
         // Muchos movimientos: el PDF pasa a una segunda hoja y el saldo sigue cuadrando.
         await Sena((await PedidoDe200()).Pedido, "CASO-SENA-PENDIENTE", 10);
         for (var i = 1; i <= 70; i++)
-            await Ok("POST", "pagos", new { clienteId = casos, referenciaUnica = $"CASO-PAGO-{i:00}", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = c1, importe = 1 } } });
-        await Ok("POST", $"pagos/{(await Ok("GET", $"pagos?clienteId={casos}&tamanoPagina=100"))["elementos"]!.AsArray().First(x => x!["referenciaUnica"]!.ToString() == "CASO-PAGO-70")!["id"]}/anular", new { motivo = "Pago anulado de prueba" });
+            await Ok("POST", "pagos", new { clienteId = casos, comprobante = $"CASO-PAGO-{i:00}", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = c1, importe = 1 } } });
+        await Ok("POST", $"pagos/{(await Ok("GET", $"pagos?clienteId={casos}&tamanoPagina=100"))["elementos"]!.AsArray().First(x => x!["comprobante"]!.ToString() == "CASO-PAGO-70")!["id"]}/anular", new { motivo = "Pago anulado de prueba" });
         var largo = await Ok("GET", $"clientes/{casos}/estado-cuenta");
-        Check(await Cuadre(10) == 0 && !largo["movimientos"]!.AsArray().Any(x => x!["documento"]!.ToString() == "CASO-PAGO-70"),
+        Check(await Cuadre(10) == 0 && !largo["movimientos"]!.AsArray().Any(x => x!["concepto"]!.ToString().Contains("CASO-PAGO-70")),
             "Con 70 pagos (uno anulado, que no entra) y una seña pendiente, el saldo es el de Cobranza menos esa seña");
         Check(Dec(largo["totalDebe"]) - Dec(largo["totalHaber"]) == Dec(largo["saldo"])
             && largo["movimientos"]!.AsArray().Zip(largo["movimientos"]!.AsArray().Skip(1)).All(par => Dec(par.Second!["saldo"]) == Dec(par.First!["saldo"]) + Dec(par.Second["debe"]) - Dec(par.Second["haber"])),

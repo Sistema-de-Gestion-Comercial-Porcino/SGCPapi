@@ -51,7 +51,7 @@ public class ServicioEstadoCuenta(SgcpContext db, ServicioFinanzas finanzas)
                            where p.ClienteId == clienteId && !p.Anulado && p.EliminadoEn == null
                            select new
                            {
-                               p.Fecha, p.ReferenciaUnica, p.Medio, p.Importe, p.Tipo,
+                               p.Fecha, p.ReferenciaUnica, p.Comprobante, p.Medio, p.Importe, p.Tipo,
                                Pedido = pe == null ? null : pe.Codigo,
                                SenaId = s == null ? (Guid?)null : s.Id,
                                SenaEliminada = s != null && s.EliminadoEn != null,
@@ -80,10 +80,10 @@ public class ServicioEstadoCuenta(SgcpContext db, ServicioFinanzas finanzas)
         {
             if (p.Tipo != TipoPago.SENA || p.SenaId is null)
             {
-                todos.Add((new(p.Fecha, p.ReferenciaUnica, "Pago · " + p.Medio, 0m, p.Importe, 0m), 1));
+                todos.Add((new(p.Fecha, p.ReferenciaUnica, "Pago · " + p.Medio + Comprobante(p.Comprobante), 0m, p.Importe, 0m), 1));
                 continue;
             }
-            var concepto = "Seña" + (p.Pedido is null ? "" : " del pedido " + p.Pedido) + " · " + p.Medio;
+            var concepto = "Seña" + (p.Pedido is null ? "" : " del pedido " + p.Pedido) + " · " + p.Medio + Comprobante(p.Comprobante);
             var aplicado = aplicadoPorSena.GetValueOrDefault(p.SenaId.Value);
             if (p.SenaEliminada)
             {
@@ -139,4 +139,6 @@ public class ServicioEstadoCuenta(SgcpContext db, ServicioFinanzas finanzas)
             movimientos.Sum(x => x.Debe), movimientos.Sum(x => x.Haber), saldo,
             ImporteEnLetras.Bolivianos(Math.Abs(saldo)) + (saldo < 0 ? " A FAVOR DEL CLIENTE" : ""), pedidosConSaldo);
     }
+
+    private static string Comprobante(string? comprobante) => string.IsNullOrWhiteSpace(comprobante) ? "" : " · comprobante " + comprobante;
 }

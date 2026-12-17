@@ -1499,8 +1499,16 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<bool>("Anulado")
                         .HasColumnType("bit");
 
+                    b.Property<Guid?>("ClaveOperacion")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("ClienteId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Comprobante")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
 
                     b.Property<DateTime?>("EliminadoEn")
                         .HasColumnType("datetime2");
@@ -1544,6 +1552,8 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("nvarchar(40)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ClaveOperacion");
 
                     b.HasIndex("ReferenciaUnica")
                         .IsUnique();
