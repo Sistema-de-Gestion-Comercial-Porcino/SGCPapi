@@ -467,6 +467,47 @@ namespace SGCP.Api.Datos.Migraciones
                     b.ToTable("CondicionesPago", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ConfiguracionFidelidad", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("ActualizadaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ActualizadaPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<int>("MesesAntiguedad")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PedidosMinimos")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Porcentaje")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActualizadaPorId");
+
+                    b.ToTable("ConfiguracionesFidelidad", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Activa = true,
+                            MesesAntiguedad = 6,
+                            PedidosMinimos = 5,
+                            Porcentaje = 5m
+                        });
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ControlFrio", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1532,6 +1573,10 @@ namespace SGCP.Api.Datos.Migraciones
                     b.Property<Guid>("CotizacionId")
                         .HasColumnType("char(36)");
 
+                    b.Property<decimal>("DescuentoFidelidad")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
                     b.Property<DateTime?>("EliminadoEn")
                         .HasColumnType("datetime(6)");
 
@@ -2533,6 +2578,14 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasForeignKey("ResponsableId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ConfiguracionFidelidad", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("ActualizadaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ControlFrio", b =>

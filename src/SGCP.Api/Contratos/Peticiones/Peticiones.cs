@@ -74,3 +74,5 @@ public record PedidoPeticion(Guid CotizacionId, DateTime FechaComprometida, Form
 /// Solo se reduce; para agregar se cotiza de nuevo.</summary>
 public record AjusteLineaPeticion(Guid DetallePedidoId, decimal Cantidad);
 public record AjustePedidoPeticion([Required, MinLength(1), MaxLength(100)] List<AjusteLineaPeticion> Lineas, [Required, MaxLength(500)] string Motivo);
+/// <summary>Sprint 6 · Regla del descuento por fidelidad.</summary>
+public record FidelidadPeticion(bool Activa, int MesesAntiguedad, int PedidosMinimos, decimal Porcentaje);

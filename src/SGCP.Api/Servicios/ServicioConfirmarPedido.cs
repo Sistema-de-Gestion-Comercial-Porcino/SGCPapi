@@ -7,7 +7,7 @@ using SGCP.Api.Dominio.Enumeraciones;
 using SGCP.Api.Patrones.Comercial;
 namespace SGCP.Api.Servicios;
 
-public record PedidoConfirmado(Guid Id, string Codigo, List<LineaReservada> Lineas);
+public record PedidoConfirmado(Guid Id, string Codigo, List<LineaReservada> Lineas, decimal DescuentoFidelidad);
 public record AjusteRealizado(Guid Id, string Codigo, int LineasAjustadas, decimal TotalProductos);
 
 public class ServicioConfirmarPedido(SgcpContext db,
@@ -17,7 +17,8 @@ public class ServicioConfirmarPedido(SgcpContext db,
         GeneradorCodigo codigos,
         ServicioAuditoria auditoria,
         ServicioEliminacion eliminacion,
-        ServicioInventario inventario)
+        ServicioInventario inventario,
+        ServicioFidelidad fidelidad)
 {
     public async Task<Guid> ConfirmarAsync(PedidoPeticion p) => (await Confirmar(p)).Id;
 
@@ -73,7 +74,8 @@ public class ServicioConfirmarPedido(SgcpContext db,
         auditoria.Registrar("CONFIRMAR", "Pedido", pedido.Id);
         await db.SaveChangesAsync();
         var lineas = await inventario.ReservarPedido(pedido.Id);
-        return new PedidoConfirmado(pedido.Id, pedido.Codigo, lineas);
+        var descuento = await fidelidad.Aplicar(pedido);
+        return new PedidoConfirmado(pedido.Id, pedido.Codigo, lineas, descuento);
     });
     /// <summary>Sprint 6 · Ajuste de un pedido confirmado, acordado con el cliente y antes de prepararlo: cada línea baja a su
     /// nueva cantidad o sale del pedido (0). Se liberan y se vuelven a reservar sus kilos, y el cargo pasa a lo que se entrega.
@@ -146,6 +148,7 @@ public class ServicioConfirmarPedido(SgcpContext db,
         pedido.MargenEstimadoConfirmado = Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * (d.PrecioAcordado - d.CostoReferenciaAcordado)));
         auditoria.Registrar("AJUSTAR_PEDIDO: " + motivo, "Pedido", pedido.Id);
         await db.SaveChangesAsync();
+        await fidelidad.Recalcular(pedido.Id);
         return new AjusteRealizado(pedido.Id, pedido.Codigo, cambios.Count,
             Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * d.PrecioAcordado)));
     });

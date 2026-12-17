@@ -111,5 +111,7 @@ internal sealed class ContextoSprint1(DbContextOptions<SgcpContext> opciones) : 
                 modelBuilder.Entity(entidad.ClrType).Ignore(columna);
         // Sprint 6: la cantidad acordada llega con la reserva automática.
         modelBuilder.Entity<DetallePedido>().Ignore(x => x.CantidadAcordada);
+        // Sprint 6: el porcentaje del descuento por fidelidad.
+        modelBuilder.Entity<Pedido>().Ignore(x => x.DescuentoFidelidad);
     }
 }

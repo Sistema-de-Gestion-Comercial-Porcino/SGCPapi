@@ -32,6 +32,7 @@ public static class ObservacionesDefensa
         await ReservaAutomatica();
         await AjustePedido();
         await GarantiaCredito();
+        await Fidelidad();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -359,5 +360,57 @@ public static class ObservacionesDefensa
         var contado = Id(await Pedido(cliente, [(chuleta, 1, "kg", 100)]));
         Check((await Llamar("POST", $"pedidos/{contado}/condiciones-pago", new { modalidad = "CONTADO", importeAutorizado = 0 })).Estado == 201,
             "La venta al contado no pide garantía");
+    }
+
+    // ---------- D · Descuento por fidelidad ----------
+    private static async Task Fidelidad()
+    {
+        var regla = await Ok("GET", "fidelidad");
+        Check(regla["activa"]!.GetValue<bool>() && regla["mesesAntiguedad"]!.GetValue<int>() == 6 && regla["pedidosMinimos"]!.GetValue<int>() == 5 && Dec(regla["porcentaje"]) == 5,
+            "Regla inicial: 5 % para clientes con 6 meses y 5 pedidos");
+        var ventas = await Sesion("VENTAS", "s6.ventas.fiel");
+        Check((await Llamar("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 10m }, ventas)).Estado == 403,
+            "Ventas consulta la regla pero no la cambia");
+        Check(await Codigo("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 40m }) == "FIDELIDAD_INVALIDA",
+            "El descuento no pasa del 30 %");
+        await Ok("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 10m });
+        try
+        {
+            var cliente = await Cliente("Cliente S6 fiel");
+            var paleta = await Producto("Paleta S6", "kg", 50);
+            await Stock(paleta, 20, "kg", 9);
+            var primero = await Pedido(cliente, [(paleta, 2, "kg", 50)]);
+            Check(Dec(primero["descuentoFidelidad"]) == 0, "Primer pedido sin descuento");
+            var fiel = (await Ok("GET", $"clientes-fieles?clienteId={cliente}")).AsArray().Single()!;
+            Check(!fiel["elegible"]!.GetValue<bool>() && fiel["pedidos"]!.GetValue<int>() == 1 && fiel["motivo"]!.ToString().Contains("1 pedidos"),
+                "Con un pedido le falta uno para ser cliente fiel");
+            await Pedido(cliente, [(paleta, 2, "kg", 50)]);
+            fiel = (await Ok("GET", "clientes-fieles?soloElegibles=true", null, ventas)).AsArray().Single(x => x!["clienteId"]!.ToString() == cliente)!;
+            Check(fiel["elegible"]!.GetValue<bool>() && Dec(fiel["totalComprado"]) == 200, "Con dos pedidos ya es cliente fiel (Ventas lo ve en el reporte)");
+            var tercero = await Pedido(cliente, [(paleta, 4, "kg", 50)]);
+            var pedido = Id(tercero);
+            var cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
+            var descuento = cargos.Single(x => x!["tipo"]!.ToString() == "AJUSTE")!;
+            Check(Dec(tercero["descuentoFidelidad"]) == 10 && Dec(descuento["importe"]) == -20 && descuento["concepto"]!.ToString().StartsWith("Descuento por fidelidad (10 %)")
+                && Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 180,
+                "El tercer pedido (Bs 200) lleva 10 % de descuento: debe Bs 180");
+            Check(Dec((await Ok("GET", $"pedidos/{pedido}"))["descuentoFidelidad"]) == 10, "La ficha del pedido muestra el descuento");
+            await Ok("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Lleva la mitad", lineas = new[] { new { detallePedidoId = Id(await Linea(pedido, paleta)), cantidad = 2m } } });
+            cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
+            Check(Dec(cargos.Single(x => x!["tipo"]!.ToString() == "AJUSTE")!["importe"]) == -10 && Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 90,
+                "Al bajar el pedido a Bs 100 el descuento se recalcula (Bs 10) y debe Bs 90");
+            var producto = cargos.Single(x => x!["tipo"]!.ToString() == "PRODUCTO")!;
+            await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "S6-FIEL-" + ++secuencia, medio = "EFECTIVO", fecha = DateTime.UtcNow.AddMinutes(-1),
+                importe = 90m, aplicaciones = new[] { new { cargoId = Id(producto), importe = 90m } } });
+            Check(Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 0, "Con Bs 90 pagados el pedido queda saldado");
+            await Ok("PUT", "fidelidad", new { activa = false, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 10m });
+            Check(Dec((await Pedido(cliente, [(paleta, 1, "kg", 50)]))["descuentoFidelidad"]) == 0
+                && (await Ok("GET", $"clientes-fieles?clienteId={cliente}")).AsArray().Single()!["motivo"]!.ToString().Contains("desactivado"),
+                "Con la regla desactivada no se descuenta");
+        }
+        finally
+        {
+            await Ok("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 6, pedidosMinimos = 5, porcentaje = 5m });
+        }
     }
 }

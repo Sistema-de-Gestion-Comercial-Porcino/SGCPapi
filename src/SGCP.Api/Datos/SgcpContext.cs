@@ -40,6 +40,7 @@ public class SgcpContext : DbContext
     public DbSet<Pago> Pagos => Set<Pago>();
     public DbSet<Sena> Senas => Set<Sena>();
     public DbSet<Garantia> Garantias => Set<Garantia>();
+    public DbSet<ConfiguracionFidelidad> ConfiguracionesFidelidad => Set<ConfiguracionFidelidad>();
     public DbSet<SeguimientoCobro> SeguimientosCobro => Set<SeguimientoCobro>();
     public DbSet<AplicacionPago> AplicacionesPago => Set<AplicacionPago>();
     public DbSet<Transporte> Transportes => Set<Transporte>();

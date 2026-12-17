@@ -474,6 +474,47 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.ToTable("CondicionesPago", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ConfiguracionFidelidad", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("ActualizadaEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ActualizadaPorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("MesesAntiguedad")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PedidosMinimos")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Porcentaje")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActualizadaPorId");
+
+                    b.ToTable("ConfiguracionesFidelidad", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Activa = true,
+                            MesesAntiguedad = 6,
+                            PedidosMinimos = 5,
+                            Porcentaje = 5m
+                        });
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ControlFrio", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1540,6 +1581,10 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid>("CotizacionId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<decimal>("DescuentoFidelidad")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
                     b.Property<DateTime?>("EliminadoEn")
                         .HasColumnType("datetime2");
 
@@ -2543,6 +2588,14 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasForeignKey("ResponsableId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ConfiguracionFidelidad", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("ActualizadaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.ControlFrio", b =>

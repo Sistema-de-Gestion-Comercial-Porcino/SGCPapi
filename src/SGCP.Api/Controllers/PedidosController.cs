@@ -105,6 +105,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             p.MotivoCancelacion,
             CostoEstimadoConfirmado = costos ? (decimal?)p.CostoEstimadoConfirmado : null,
             MargenEstimadoConfirmado = costos ? (decimal?)p.MargenEstimadoConfirmado : null,
+            p.DescuentoFidelidad,
             Total = Consultas.Dinero(p.Detalles.Sum(x => x.CantidadConfirmada * x.PrecioAcordado)),
             Detalles = p.Detalles.Select(x => new
             {
@@ -140,7 +141,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     {
         // Sprint 6: además del Id, qué se reservó solo y qué falta producir de cada línea.
         var r = await servicio.Confirmar(p);
-        return StatusCode(201, new { r.Id, r.Codigo, Lineas = r.Lineas });
+        return StatusCode(201, new { r.Id, r.Codigo, Lineas = r.Lineas, r.DescuentoFidelidad });
     }
     /// <summary>Sprint 6 · Ajusta un pedido confirmado antes de prepararlo, con acuerdo del cliente: cada línea baja a su nueva
     /// cantidad o sale del pedido (0). Libera y vuelve a reservar, y el cargo pasa a lo que se entrega.</summary>
