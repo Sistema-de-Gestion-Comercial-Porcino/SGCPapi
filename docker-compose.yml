@@ -1,0 +1,81 @@
+# Sprint 6 · Despliegue completo del SGCP con un solo comando (observación de la defensa: «despliegue en el servidor»).
+# Levanta MySQL, aplica las migraciones, arranca la API y la web. Se ejecuta desde la carpeta de SGCPapi, con
+# SGCPuiweb clonado al lado (../SGCPuiweb):
+#
+#   cp .env.ejemplo .env        # y cambiar las claves
+#   docker compose up -d --build
+#
+# Web: http://localhost:5080  ·  API: http://localhost:5081/api/v1/salud
+name: sgcp
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_CLAVE_ROOT:?Define MYSQL_CLAVE_ROOT en .env}
+      MYSQL_DATABASE: sgcp
+      MYSQL_USER: sgcp
+      MYSQL_PASSWORD: ${MYSQL_CLAVE:?Define MYSQL_CLAVE en .env}
+    command: ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF", "--max-connections=60"]
+    volumes:
+      - mysql_datos:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -usgcp -p\"$$MYSQL_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # Aplica las migraciones pendientes y termina. La API arranca solo si terminó bien.
+  migrar:
+    build: .
+    image: sgcp-api
+    entrypoint: ["/bin/sh", "-c", "./migrar --connection \"$$ConnectionStrings__Sgcp\""]
+    environment:
+      ConnectionStrings__Sgcp: Server=mysql;Port=3306;Database=sgcp;User ID=sgcp;Password=${MYSQL_CLAVE};SslMode=Disabled;AllowPublicKeyRetrieval=True
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  api:
+    image: sgcp-api
+    restart: unless-stopped
+    environment:
+      ConnectionStrings__Sgcp: Server=mysql;Port=3306;Database=sgcp;User ID=sgcp;Password=${MYSQL_CLAVE};SslMode=Disabled;AllowPublicKeyRetrieval=True
+      Jwt__Clave: ${JWT_CLAVE:?Define JWT_CLAVE en .env (32 caracteres o más)}
+      DatosIniciales__ClaveAdministrador: ${CLAVE_ADMIN:?Define CLAVE_ADMIN en .env}
+      Negocio__Nombre: ${NEGOCIO_NOMBRE:-}
+      Negocio__Direccion: ${NEGOCIO_DIRECCION:-}
+      Negocio__Telefono: ${NEGOCIO_TELEFONO:-}
+      Recuperacion__UrlWeb: ${URL_WEB:-http://localhost:5080}
+    ports:
+      - "${PUERTO_API:-5081}:8080"
+    depends_on:
+      migrar:
+        condition: service_completed_successfully
+    healthcheck:
+      # La imagen no trae curl: se pregunta a /salud con bash.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /salud HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q Disponible <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  web:
+    build: ${RUTA_WEB:-../SGCPuiweb}
+    image: sgcp-web
+    restart: unless-stopped
+    environment:
+      Api__UrlBase: http://api:8080/api/v1/
+    ports:
+      - "${PUERTO_WEB:-5080}:8080"
+    volumes:
+      - web_llaves:/datos/llaves
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mysql_datos:
+  web_llaves:

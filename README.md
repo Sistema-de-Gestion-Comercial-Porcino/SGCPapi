@@ -6,6 +6,28 @@ API del Sistema de Gestión Comercial Porcino. ASP.NET Core 10 con controladores
 
 El equipo acordó que la versión en línea del SGCP la aloja Dario Tambo (Nexus Forge). El código sigue siendo del equipo; los cambios entran por pull request a `main`.
 
+## Despliegue con Docker (Sprint 6)
+
+Un solo comando levanta todo el sistema en un servidor o en una laptop: MySQL 8.4, las migraciones, la API y la web. Hace falta Docker con Compose y los dos repositorios clonados uno al lado del otro (`SGCPapi` y `SGCPuiweb`).
+
+```bash
+cd SGCPapi
+cp .env.ejemplo .env          # cambiar TODAS las claves
+docker compose up -d --build
+docker compose ps             # mysql y api «healthy», migrar «exited (0)», web «running»
+```
+
+| Servicio | Qué hace |
+|---|---|
+| `mysql` | Base de datos con su volumen `mysql_datos`; no publica el puerto 3306 hacia afuera |
+| `migrar` | Aplica las migraciones pendientes con el ejecutable `migrar` de la imagen y termina; la API arranca solo si terminó bien |
+| `api` | `http://localhost:5081/api/v1` (salud en `/salud`); crea la cuenta `admin` con `CLAVE_ADMIN` la primera vez |
+| `web` | `http://localhost:5080`; llama a la API por la red interna (`http://api:8080`) |
+
+Actualizar a una versión nueva: `git pull` en los dos repositorios y otra vez `docker compose up -d --build` (las migraciones nuevas se aplican solas). Respaldo de la base: `scripts/respaldo.sh`.
+
+**Escenario de demostración.** Con la API levantada, `SGCP_CLAVE_ADMIN=<clave> python3 scripts/escenario-demostracion.py` carga un negocio pequeño a través de la API (stock, clientes, ventas rápidas al contado y a crédito con garantía, un cliente frecuente, un crédito que vence a los 2 minutos y un pedido con un producto por producir) y una cuenta por rol. Solo corre sobre una base sin el escenario; al terminar dice qué mostrar.
+
 ## Entrega Web III · API Integrador
 
 | Dato | Valor |
@@ -314,6 +336,7 @@ Más reciente arriba.
 
 | Versión | Fecha | Sprint | Cambio | Autor |
 |---|---|---|---|---|
+| v6.1.6 | 2026-12-17 | 6 | Observaciones de la defensa · despliegue y demostración: `docker-compose.yml` levanta MySQL 8.4, aplica las migraciones (servicio `migrar`, que debe terminar bien antes de arrancar la API), la API con chequeo de salud y la web (`../SGCPuiweb`) apuntando a la API por la red interna; las claves van en `.env` (modelo en `.env.ejemplo`). `scripts/escenario-demostracion.py` carga por la API un escenario listo para mostrar lo que el sistema hace solo. Probado de punta a punta con Docker: migraciones aplicadas, API sana, web respondiendo y escenario cargado. | Dario Haziel Tambo Parra |
 | v6.1.5 | 2026-12-17 | 6 | Observaciones de la defensa · venta rápida: `POST /api/v1/ventas-rapidas` recibe el cliente, los productos con su cantidad y cómo paga (contado o crédito, pago inicial y garantía opcionales) y en una sola operación arma la cotización con el precio vigente, la presenta y la acepta, confirma el pedido (reserva solo el stock que hay y deja el resto por producir), registra el pago, la garantía y la condición de pago; el crédito queda solo por lo que falta pagar. Si algo falla (garantía insuficiente, deuda vencida, pago mayor que la venta, producto sin precio) no queda nada registrado. Verificador: 9 comprobaciones nuevas. | Dario Haziel Tambo Parra |
 | v6.1.4 | 2026-12-17 | 6 | Observaciones de la defensa · automatización del cobro: la nota de venta se emite sola cuando la entrega queda ENTREGADA (recepción conforme del repartidor o resolución comercial), una sola vez aunque la app reintente; la emisión manual queda para volver a emitir una nota anulada (la lógica pasa a `ServicioNotasVenta`). Un cliente con crédito vencido y saldo no recibe otro crédito (`CLIENTE_CON_DEUDA_VENCIDA`); puede comprar al contado. Nuevo `GET /api/v1/recordatorios-cobro?dias=3`: créditos vencidos o por vencer con saldo, con el mensaje y el enlace de WhatsApp (`wa.me/591…`) listos para enviar. Verificador: 4 comprobaciones nuevas en Sprint 6 y 1 en P1; la prueba de notas lee la nota emitida sola. | Dario Haziel Tambo Parra |
 | v6.1.3 | 2026-12-17 | 6 | Observaciones de la defensa · descuento por fidelidad para los clientes más antiguos: al confirmar el pedido de un cliente con la antigüedad y los pedidos anteriores que pide la regla (por defecto 6 meses y 5 pedidos no cancelados), se agrega un cargo de ajuste negativo «Descuento por fidelidad (5 %)» sobre sus productos, que se recalcula si cambia el peso real o se ajusta el pedido. La ficha del pedido y la respuesta de la confirmación traen `descuentoFidelidad`. `GET/PUT /api/v1/fidelidad` consulta y cambia la regla (activa, meses, pedidos, porcentaje hasta 30 %); `GET /api/v1/clientes-fieles` lista a los clientes con su antigüedad, pedidos, total comprado y si ya tienen el descuento. Migración `Sprint6Fidelidad` (MySQL y SQL Server). Verificador: 11 comprobaciones nuevas. | Dario Haziel Tambo Parra |
