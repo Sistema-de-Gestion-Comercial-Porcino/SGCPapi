@@ -31,6 +31,7 @@ public static class ObservacionesDefensa
         camara = await CamaraPrueba();
         await ReservaAutomatica();
         await AjustePedido();
+        await GarantiaCredito();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -301,5 +302,62 @@ public static class ObservacionesDefensa
             importe = 80m, aplicaciones = new[] { new { cargoId = Id(cargo), importe = 80m } } });
         Check(await Codigo("POST", $"pedidos/{pagado}/ajustar", new { motivo = "Menos", lineas = new[] { new { detallePedidoId = Id(await Linea(pagado, lomo)), cantidad = 1m } } }) == "PAGO_MAYOR_AL_AJUSTE",
             "Una línea pagada (Bs 80) no baja a 1 kg (Bs 40): primero se anula el pago");
+    }
+
+    // ---------- C · Garantía para vender a crédito ----------
+    private static async Task GarantiaCredito()
+    {
+        var cliente = await Cliente("Cliente S6 crédito");
+        var chuleta = await Producto("Chuleta S6", "kg", 100);
+        await Stock(chuleta, 10, "kg", 9);
+        var pedido = Id(await Pedido(cliente, [(chuleta, 2, "kg", 100)], condicion: "CREDITO_ACORDADO"));
+        object Credito(decimal importe, DateTime vence) => new { modalidad = "CREDITO_ACORDADO", importeAutorizado = importe, vencimiento = vence };
+        Check(await Codigo("POST", $"pedidos/{pedido}/condiciones-pago", Credito(200, DateTime.UtcNow.AddDays(7))) == "GARANTIA_REQUERIDA",
+            "Sin garantía no se autoriza el crédito");
+        Check(await Codigo("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 0m, descripcion = "Cheque" }) == "IMPORTE_INVALIDO",
+            "La garantía necesita un importe positivo");
+        Check(await Codigo("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 50m, descripcion = " " }) is not null,
+            "La garantía necesita una descripción");
+        await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 50m, descripcion = "Cheque Banco Unión", referencia = "CH-001" });
+        var (estado, json) = await Llamar("POST", $"pedidos/{pedido}/condiciones-pago", Credito(200, DateTime.UtcNow.AddDays(7)));
+        Check(estado == 409 && json!["codigo"]!.ToString() == "GARANTIA_REQUERIDA" && json.ToJsonString().Contains("60,00"),
+            "Bs 50 no alcanzan: el mínimo es el 30 % del crédito (Bs 60)");
+        await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "PAGARE", importe = 10m, descripcion = "Pagaré firmado" });
+        await Ok("POST", $"pedidos/{pedido}/condiciones-pago", Credito(200, DateTime.UtcNow.AddDays(7)));
+        var garantias = (await Ok("GET", $"garantias?pedidoId={pedido}")).AsArray();
+        Check(garantias.Count == 2 && garantias.All(g => g!["estado"]!.ToString() == "VIGENTE") && garantias.Sum(g => Dec(g!["importe"])) == 60
+            && garantias.Any(g => g!["tipo"]!.ToString() == "CHEQUE" && g["referencia"]!.ToString() == "CH-001"),
+            "Con Bs 60 en garantías (cheque + pagaré) el crédito se autoriza y queda registrado");
+        var cheque = Id(garantias.Single(g => g!["tipo"]!.ToString() == "CHEQUE")!);
+        Check(await Codigo("POST", $"garantias/{cheque}/devolver", new { motivo = "Pidió el cheque" }) == "GARANTIA_CON_SALDO",
+            "La garantía no se devuelve mientras el pedido debe");
+        Check(await Codigo("POST", $"garantias/{cheque}/ejecutar", new { motivo = "Cobrar" }) == "GARANTIA_NO_EJECUTABLE",
+            "Un crédito que todavía no vence no permite ejecutar la garantía");
+        var cargo = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray().Single()!;
+        await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "S6-GAR-" + ++secuencia, medio = "QR", fecha = DateTime.UtcNow.AddMinutes(-1),
+            importe = 200m, aplicaciones = new[] { new { cargoId = Id(cargo), importe = 200m } } });
+        await Ok("POST", $"garantias/{cheque}/devolver", new { motivo = "Pagó todo el crédito" });
+        Check((await Ok("GET", $"garantias?pedidoId={pedido}&estado=DEVUELTA")).AsArray().Single()!["id"]!.ToString() == cheque,
+            "Pagado el pedido, el cheque se devuelve al cliente");
+        Check(await Codigo("POST", $"garantias/{cheque}/devolver", new { motivo = "Otra vez" }) == "GARANTIA_CERRADA",
+            "Una garantía devuelta no se vuelve a devolver");
+
+        // Crédito vencido: la garantía cubre la deuda.
+        var vencido = Id(await Pedido(cliente, [(chuleta, 3, "kg", 100)], condicion: "CREDITO_ACORDADO"));
+        var deposito = Id(await Ok("POST", $"pedidos/{vencido}/garantias", new { tipo = "DEPOSITO", importe = 120m, descripcion = "Depósito en efectivo" }));
+        await Ok("POST", $"pedidos/{vencido}/condiciones-pago", Credito(300, DateTime.UtcNow.AddSeconds(3)));
+        await Task.Delay(3500);
+        var ejecutada = await Ok("POST", $"garantias/{deposito}/ejecutar", new { motivo = "Venció el crédito sin pago" });
+        var saldo = Dec((await Ok("GET", $"saldos?pedidoId={vencido}"))["total"]);
+        var registro = (await Ok("GET", $"garantias?pedidoId={vencido}")).AsArray().Single()!;
+        Check(Dec(ejecutada["cobrado"]) == 120 && saldo == 180 && registro["estado"]!.ToString() == "EJECUTADA" && registro["pagoId"] is not null,
+            "Vencido el crédito, se ejecuta el depósito: Bs 120 pasan a pago y el pedido debe Bs 180");
+        Check(await Codigo("POST", $"garantias/{deposito}/ejecutar", new { motivo = "Otra vez" }) == "GARANTIA_CERRADA",
+            "Una garantía ejecutada no se ejecuta dos veces");
+
+        // Contado no pide garantía.
+        var contado = Id(await Pedido(cliente, [(chuleta, 1, "kg", 100)]));
+        Check((await Llamar("POST", $"pedidos/{contado}/condiciones-pago", new { modalidad = "CONTADO", importeAutorizado = 0 })).Estado == 201,
+            "La venta al contado no pide garantía");
     }
 }

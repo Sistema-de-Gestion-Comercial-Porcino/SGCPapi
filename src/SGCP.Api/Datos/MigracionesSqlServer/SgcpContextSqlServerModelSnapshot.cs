@@ -971,6 +971,77 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.ToTable("Existencias", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Garantia", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("CerradaEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CerradaPorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClienteId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("Fecha")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Importe")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("MotivoCierre")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid?>("PagoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PedidoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Referencia")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<Guid>("ResponsableId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CerradaPorId");
+
+                    b.HasIndex("ClienteId");
+
+                    b.HasIndex("PagoId");
+
+                    b.HasIndex("ResponsableId");
+
+                    b.HasIndex("PedidoId", "Estado");
+
+                    b.ToTable("Garantias", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Incidencia", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2657,6 +2728,37 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.HasOne("SGCP.Api.Dominio.Entidades.Producto", null)
                         .WithMany()
                         .HasForeignKey("ProductoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Garantia", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("CerradaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Cliente", null)
+                        .WithMany()
+                        .HasForeignKey("ClienteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Pago", null)
+                        .WithMany()
+                        .HasForeignKey("PagoId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Pedido", null)
+                        .WithMany()
+                        .HasForeignKey("PedidoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("ResponsableId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

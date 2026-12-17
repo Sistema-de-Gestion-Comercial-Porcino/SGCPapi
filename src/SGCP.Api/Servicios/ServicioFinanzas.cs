@@ -188,6 +188,16 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         }
         else if (p.ImporteAutorizado != 0 || p.Vencimiento is not null)
             throw new ReglaException("CONDICION_INVALIDA", "Contado no lleva importe de crédito ni vencimiento.", 400).ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
+        if (p.Modalidad == FormaPago.CREDITO_ACORDADO)
+        {
+            // Sprint 6 (observación de la defensa): para cobrar a crédito, el cliente deja una garantía de al menos el 30 %.
+            var minima = Consultas.Dinero(p.ImporteAutorizado * ReglasNegocio.GarantiaMinimaCredito);
+            var garantias = (await db.Garantias.Where(x => x.PedidoId == id && x.Estado == EstadoGarantia.VIGENTE).Select(x => x.Importe).ToListAsync()).Sum();
+            if (garantias < minima)
+                throw new ReglaException("GARANTIA_REQUERIDA",
+                    $"Para vender a crédito registra una garantía de al menos Bs {minima.ToString("N2", Bolivia)} (30 % del crédito); hay Bs {garantias.ToString("N2", Bolivia)}.", 409)
+                    .ConDetalle("ImporteAutorizado", p.ImporteAutorizado, "Pedido " + pedido.Codigo);
+        }
         var anterior = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == id && x.Activa);
         if (anterior is not null)
         {
@@ -209,6 +219,92 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         auditoria.Registrar("ACORDAR_CONDICION_SIN_COBRAR", "CondicionPago", c.Id);
         return c.Id;
     });
+
+    /// <summary>Sprint 6 · Registra la garantía que deja el cliente para comprar a crédito.</summary>
+    public Task<Guid> RegistrarGarantia(Guid pedidoId, GarantiaPeticion p) => unidad.Ejecutar(async () =>
+    {
+        var pedido = await PedidoVigente(pedidoId);
+        Validar.Dinero(p.Importe);
+        if (string.IsNullOrWhiteSpace(p.Descripcion))
+            throw ReglaException.EnCampo("DESCRIPCION_REQUERIDA", "Describe la garantía: banco y número del cheque, bien prendado, etc.", "Descripcion");
+        var g = new Garantia
+        {
+            PedidoId = pedido.Id,
+            ClienteId = pedido.ClienteId,
+            Tipo = p.Tipo,
+            Importe = p.Importe,
+            Descripcion = p.Descripcion.Trim(),
+            Referencia = p.Referencia?.Trim() ?? "",
+            Fecha = DateTime.UtcNow,
+            ResponsableId = actor.Id
+        };
+        db.Garantias.Add(g);
+        auditoria.Registrar("REGISTRAR_GARANTIA " + p.Tipo, "Garantia", g.Id);
+        return g.Id;
+    });
+
+    /// <summary>Sprint 6 · Devuelve la garantía: solo con el pedido pagado del todo o cancelado.</summary>
+    public Task<bool> DevolverGarantia(Guid id, string motivo) => unidad.Ejecutar(async () =>
+    {
+        Validar.Motivo(motivo);
+        var g = await GarantiaVigente(id);
+        var pedido = (await db.Pedidos.FindAsync(g.PedidoId))!;
+        var saldo = await SaldoPedido(g.PedidoId);
+        if (pedido.EstadoComercial != EstadoComercial.CANCELADO && saldo > 0)
+            throw new ReglaException("GARANTIA_CON_SALDO", $"El pedido {pedido.Codigo} todavía debe Bs {saldo.ToString("N2", Bolivia)}: la garantía se devuelve al pagar todo.", 409)
+                .ConDetalle("Id", id, "Garantía del pedido " + pedido.Codigo);
+        Cerrar(g, EstadoGarantia.DEVUELTA, motivo);
+        auditoria.Registrar("DEVOLVER_GARANTIA", "Garantia", g.Id);
+        return true;
+    });
+
+    /// <summary>Sprint 6 · Ejecuta la garantía de un crédito vencido con saldo: se registra un pago por lo que cubre (hasta el
+    /// saldo) y se aplica a los cargos del pedido.</summary>
+    public Task<decimal> EjecutarGarantia(Guid id, string motivo) => unidad.Ejecutar(async () =>
+    {
+        Validar.Motivo(motivo);
+        var g = await GarantiaVigente(id);
+        var pedido = (await db.Pedidos.FindAsync(g.PedidoId))!;
+        var condicion = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == g.PedidoId && x.Activa);
+        var saldos = (await Saldos(pedidoId: g.PedidoId)).Where(x => x.Saldo > 0).OrderBy(x => x.Tipo).ThenBy(x => x.Concepto).ToList();
+        var saldo = await SaldoPedido(g.PedidoId);
+        if (condicion is null || condicion.Modalidad != FormaPago.CREDITO_ACORDADO || condicion.Vencimiento > DateTime.UtcNow || saldo <= 0)
+            throw new ReglaException("GARANTIA_NO_EJECUTABLE", $"Solo se ejecuta la garantía de un crédito vencido con saldo; el pedido {pedido.Codigo} no lo está.", 409)
+                .ConDetalle("Id", id, "Garantía del pedido " + pedido.Codigo);
+        var cobrar = Math.Min(g.Importe, saldo);
+        var aplicaciones = new List<AplicacionPeticion>();
+        var resto = cobrar;
+        foreach (var c in saldos)
+        {
+            if (resto <= 0)
+                break;
+            var parte = Math.Min(c.Saldo, resto);
+            aplicaciones.Add(new AplicacionPeticion(c.CargoId, parte));
+            resto -= parte;
+        }
+        var pagoId = await Pago(new PagoPeticion(pedido.ClienteId, "GAR-" + g.Id.ToString("N")[..8].ToUpperInvariant(), cobrar,
+            DateTime.UtcNow, "Garantía · " + g.Tipo.ToString().ToLowerInvariant(), aplicaciones));
+        g.PagoId = pagoId;
+        Cerrar(g, EstadoGarantia.EJECUTADA, motivo + (g.Importe > cobrar ? $" · Bs {(g.Importe - cobrar).ToString("N2", Bolivia)} a devolver al cliente" : ""));
+        auditoria.Registrar("EJECUTAR_GARANTIA", "Garantia", g.Id);
+        return cobrar;
+    });
+
+    private async Task<Garantia> GarantiaVigente(Guid id)
+    {
+        var g = await db.Garantias.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Garantía no encontrada.", 404);
+        if (g.Estado != EstadoGarantia.VIGENTE)
+            throw new ReglaException("GARANTIA_CERRADA", "La garantía ya fue " + (g.Estado == EstadoGarantia.DEVUELTA ? "devuelta." : "ejecutada."), 409);
+        return g;
+    }
+
+    private void Cerrar(Garantia g, EstadoGarantia estado, string motivo)
+    {
+        g.Estado = estado;
+        g.CerradaEn = DateTime.UtcNow;
+        g.CerradaPorId = actor.Id;
+        g.MotivoCierre = motivo.Trim();
+    }
 
     public async Task AutorizarDespacho(Guid id)
     {

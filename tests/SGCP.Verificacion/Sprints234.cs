@@ -594,12 +594,15 @@ public static class Sprints234
             vencimiento = DateTime.UtcNow.AddDays(10)
         }), "H-06 · Crédito mayor que el saldo del pedido se rechaza");
         foreach (var ped in new[] { pedido, pedido2, pedidoAjeno })
+        {
+            await Ok("POST", "pedidos/" + ped + "/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
             await Ok("POST", "pedidos/" + ped + "/condiciones-pago", new
             {
                 modalidad = "CREDITO_ACORDADO",
                 importeAutorizado = (await Ok("GET", "saldos?pedidoId=" + ped))["total"]!.GetValue<decimal>(),
                 vencimiento = DateTime.UtcNow.AddDays(10)
             });
+        }
         foreach (var e in new[] { entrega, entrega2, entregaAjena })
             await Ok("POST", "entregas/" + e + "/despachar");
         Check((await Ok("GET", "saldos?pedidoId=" + pedido))["total"]!.GetValue<decimal>() == 60.25m, "Autorizar crédito no cobra ni liquida deuda");
@@ -872,6 +875,7 @@ public static class Sprints234
         }), "Transporte de ruta pendiente no se desactiva");
         var pedidoRuta = await Pedido(cliente);
         await Reservar(pedidoRuta);
+        await Ok("POST", "pedidos/" + pedidoRuta + "/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
         await Ok("POST", "pedidos/" + pedidoRuta + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
@@ -1053,6 +1057,7 @@ public static class Sprints234
             Console.WriteLine("VOLUMEN: " + volumen["filas"]!.AsArray().Count + " pedidos; " + reloj.ElapsedMilliseconds + " ms (API HTTP + JSON).");
         }
         var pedidoCobro = await Pedido(cliente);
+        await Ok("POST", "pedidos/" + pedidoCobro + "/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
         await Ok("POST", "pedidos/" + pedidoCobro + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",

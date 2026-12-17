@@ -128,6 +128,7 @@ public static class NotasVenta
         var repartidor = Id(await Ok("POST", "usuarios", new { nombre = "Repartidor NV", login = "nv.entrega", correo = "nv.entrega@prueba.local", telefono = "70000000", clave = "Prueba-NV-2026!", roles = new[] { rolEntrega } }));
         var ruta = Id(await Ok("POST", "rutas", new { transporteId = transporte, responsableId = repartidor, fecha = DateTime.UtcNow, zona = "Prueba aislada" }));
         var entrega = Id(await Ok("POST", "entregas", new { pedidoId = pedido, rutaId = ruta, responsableId = repartidor, modalidad = "DOMICILIO", fechaPrevista = DateTime.UtcNow }));
+        await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
         await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = 200, vencimiento = DateTime.UtcNow.AddDays(5) });
         await Ok("POST", $"entregas/{entrega}/despachar");
         var version = (await Ok("GET", $"pedidos/{pedido}"))["versionEntrega"]!.GetValue<int>();

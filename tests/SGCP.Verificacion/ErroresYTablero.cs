@@ -155,6 +155,7 @@ public static class ErroresYTablero
             Check(preparada["entregasPorRepartidor"]!.AsArray().Any(x => x!["nombre"]!.ToString() == "Repartidor Victor" && x["pendientes"]!.GetValue<int>() == 1),
                 "Las entregas preparadas aparecen en el bloque de su repartidor");
             var saldoActual = (await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]!.GetValue<decimal>();
+            await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
             await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = saldoActual, vencimiento = DateTime.UtcNow.AddDays(2) });
             await Ok("POST", $"entregas/{entrega}/despachar");
             var versionEntrega = (await Ok("GET", $"pedidos/{pedido}"))["versionEntrega"]!.GetValue<int>();

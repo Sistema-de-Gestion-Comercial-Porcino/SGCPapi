@@ -53,6 +53,27 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         .Where(x => x.PedidoId == id).OrderByDescending(x => x.FechaAcuerdo).ToListAsync());
     [HttpPost("pedidos/{id:guid}/condiciones-pago"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Condicion(Guid id, CondicionPeticion p) => StatusCode(201, new { Id = await servicio.Condicion(id, p) });
+    /// <summary>Sprint 6 · Garantías del crédito (observación de la defensa: «para cobrar a crédito se debe dejar una garantía»).</summary>
+    [HttpGet("garantias"), Authorize(Policy = "pagos.administrar")]
+    public async Task<IActionResult> Garantias(Guid? pedidoId, Guid? clienteId, EstadoGarantia? estado) =>
+        Ok(await (from g in db.Garantias.AsNoTracking()
+                  join pe in db.Pedidos on g.PedidoId equals pe.Id
+                  join c in db.Clientes on g.ClienteId equals c.Id
+                  where (pedidoId == null || g.PedidoId == pedidoId) && (clienteId == null || g.ClienteId == clienteId)
+                        && (estado == null || g.Estado == estado)
+                  orderby g.Fecha descending
+                  select new { g.Id, g.PedidoId, Pedido = pe.Codigo, g.ClienteId, Cliente = c.Nombre, g.Tipo, g.Importe, g.Descripcion,
+                      g.Referencia, g.Fecha, g.Estado, g.CerradaEn, g.MotivoCierre, g.PagoId }).ToListAsync());
+    [HttpPost("pedidos/{id:guid}/garantias"), Authorize(Policy = "pagos.administrar")]
+    public async Task<IActionResult> Garantia(Guid id, GarantiaPeticion p) => StatusCode(201, new { Id = await servicio.RegistrarGarantia(id, p) });
+    [HttpPost("garantias/{id:guid}/devolver"), Authorize(Policy = "pagos.administrar")]
+    public async Task<IActionResult> DevolverGarantia(Guid id, MotivoPeticion p)
+    {
+        await servicio.DevolverGarantia(id, p.Motivo);
+        return NoContent();
+    }
+    [HttpPost("garantias/{id:guid}/ejecutar"), Authorize(Policy = "pagos.administrar")]
+    public async Task<IActionResult> EjecutarGarantia(Guid id, MotivoPeticion p) => Ok(new { Cobrado = await servicio.EjecutarGarantia(id, p.Motivo) });
     [HttpGet("pagos"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Pagos(Guid? clienteId, int pagina = 1, int tamanoPagina = 20) =>
         Ok(await db.Pagos.AsNoTracking().Vigentes().Where(x => clienteId == null || x.ClienteId == clienteId)

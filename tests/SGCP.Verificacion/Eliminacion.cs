@@ -450,6 +450,7 @@ public static class Eliminacion
         var despachada = await Reservar(detalle2, existencia, 2);
         var entrega = Id(await Ok("POST", "entregas", new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) }));
         var total = (await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]!.GetValue<decimal>();
+        await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
         await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = total, vencimiento = DateTime.UtcNow.AddDays(10) });
         await Ok("POST", $"entregas/{entrega}/despachar");
         var rd = await Borrar($"reservas/{despachada}");
@@ -598,6 +599,7 @@ public static class Eliminacion
 
     private static async Task Seguimientos()
     {
+        await Ok("POST", $"pedidos/{pedidoCobro}/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
         await Ok("POST", $"pedidos/{pedidoCobro}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = await SaldoCobro(), vencimiento = DateTime.UtcNow.AddDays(15) });
         var condicion = Id((await Ok("GET", $"pedidos/{pedidoCobro}/condiciones-pago")).AsArray()[0]!);
         async Task<string> Seguimiento() => Id(await Ok("POST", $"condiciones-pago/{condicion}/seguimientos", new { proximaFecha = DateTime.UtcNow.AddDays(5) }));
@@ -635,6 +637,7 @@ public static class Eliminacion
         var otraVez = Id(await Ok("POST", "entregas", new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) }));
         Check(otraVez != preparada, "El pedido queda sin entrega y se puede preparar otra vez, con sus reservas");
         var total = (await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]!.GetValue<decimal>();
+        await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
         await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = total, vencimiento = DateTime.UtcNow.AddDays(10) });
         await Ok("POST", $"entregas/{otraVez}/despachar");
         var r = await Borrar($"entregas/{otraVez}");

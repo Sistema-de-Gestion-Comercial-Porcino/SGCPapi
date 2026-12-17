@@ -33,3 +33,5 @@ public record RecepcionPeticion(Guid ClaveUnica, Guid EntregaId, int VersionBase
     [Required, MinLength(1), MaxLength(3)] List<EvidenciaPeticion> Evidencias);
 public record SincronizarPeticion([Required, MinLength(1), MaxLength(20)] List<RecepcionPeticion> Recepciones);
 public record RevisarRecepcionPeticion(bool Aplicar, int VersionActual, [Required, StringLength(1000)] string Motivo);
+/// <summary>Sprint 6 · Garantía del crédito.</summary>
+public record GarantiaPeticion(TipoGarantia Tipo, decimal Importe, [Required, StringLength(300)] string Descripcion, [StringLength(80)] string? Referencia);
