@@ -15,7 +15,7 @@ public record ResultadoSincronizacion(Guid ClaveUnica, Guid RecepcionId, EstadoR
 
 public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
     ServicioAuditoria auditoria, ServicioFinanzas finanzas, ServicioInventario inventario, GeneradorCodigo codigos,
-    ServicioEliminacion eliminacion)
+    ServicioEliminacion eliminacion, ServicioNotasVenta notas)
 {
     public Task<Guid> Transporte(Guid? id, TransportePeticion p) => unidad.Ejecutar(async () =>
     {
@@ -171,12 +171,51 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             OrdenEnRuta = p.OrdenEnRuta
         };
         pedido.EstadoPreparacion = EstadoPreparacion.PREPARADO;
-        foreach (var detalle in pedido.Detalles)
+        // Sprint 6: una línea quitada del pedido con un ajuste queda cancelada.
+        foreach (var detalle in pedido.Detalles.Where(d => d.Estado != EstadoDetalle.CANCELADO))
             detalle.Estado = EstadoDetalle.PREPARADO;
         db.Entregas.Add(entrega);
         auditoria.Registrar("PREPARAR_ENTREGA", "Entrega", entrega.Id);
         return entrega.Id;
     });
+
+    /// <summary>Venta en mostrador: el cliente se lleva el producto en el momento. Prepara, despacha y da por entregado el
+    /// pedido en un paso (retiro en el local, responde quien vende) y emite la nota de venta. Corre dentro de la venta rápida.</summary>
+    public async Task<Guid?> EntregarEnMostrador(Guid pedidoId)
+    {
+        var pedido = await db.Pedidos.Include(x => x.Detalles).Include(x => x.Cliente).SingleAsync(x => x.Id == pedidoId);
+        if (await db.Entregas.AnyAsync(e => e.PedidoId == pedido.Id))
+            throw new ReglaException("PEDIDO_CON_ENTREGA", "El pedido ya tiene su entrega.").ConDetalle("PedidoId", pedidoId, "Pedido " + pedido.Codigo);
+        var reservas = await ReservasCompletas(pedido);
+        await finanzas.AutorizarDespacho(pedido.Id);
+        var ahora = DateTime.UtcNow;
+        var entrega = new Entrega
+        {
+            PedidoId = pedido.Id,
+            ResponsableId = actor.Id,
+            Modalidad = ModalidadEntrega.RETIRO_LOCAL,
+            Estado = EstadoEntrega.ENTREGADA,
+            Version = 1,
+            FechaPrevista = ahora,
+            FechaReal = ahora,
+            FechaConfirmacion = ahora,
+            Receptor = pedido.Cliente.Nombre,
+            ObservacionRecepcion = "Venta en mostrador: el cliente se llevó el producto en el momento.",
+            OrdenEnRuta = 1
+        };
+        foreach (var r in reservas)
+        {
+            var existencia = (await db.Existencias.FindAsync(r.ExistenciaId))!;
+            inventario.Movimiento(existencia, -r.Cantidad, "DESPACHO", r.Id);
+            r.Estado = EstadoReserva.CONSUMIDA;
+        }
+        pedido.EstadoPreparacion = EstadoPreparacion.PREPARADO;
+        foreach (var detalle in pedido.Detalles.Where(d => d.Estado != EstadoDetalle.CANCELADO))
+            detalle.Estado = EstadoDetalle.PREPARADO;
+        db.Entregas.Add(entrega);
+        auditoria.Registrar("ENTREGAR_EN_MOSTRADOR " + pedido.Codigo, "Entrega", entrega.Id);
+        return await notas.EmitirAutomatica(pedido.Id);
+    }
 
     private async Task ValidarRuta(Guid? rutaId, Guid responsable, ModalidadEntrega modalidad)
     {
@@ -348,7 +387,9 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     {
         static decimal Kilos(decimal cantidad, string unidad) => unidad == "g" ? cantidad / 1000m : cantidad;
         var detalles = await db.DetallesPedido.AsNoTracking().Where(x => x.PedidoId == pedidoId)
-            .Select(x => new { x.CantidadConfirmada, x.Unidad }).ToListAsync();
+            .Select(x => new { x.CantidadConfirmada, x.Unidad, x.Estado }).ToListAsync();
+        // Sprint 6: las líneas quitadas con un ajuste no se entregan.
+        detalles = detalles.Where(x => x.Estado != EstadoDetalle.CANCELADO).ToList();
         if (detalles.Count == 0 || detalles.Any(x => x.Unidad is not "kg" and not "g"))
             return;
         var despachado = detalles.Sum(x => Kilos(x.CantidadConfirmada, x.Unidad));
@@ -371,6 +412,9 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         entrega.Receptor = recepcion.Receptor;
         entrega.ObservacionRecepcion = recepcion.Observacion;
         entrega.Version++;
+        // Sprint 6: la nota de venta sale sola al entregar conforme.
+        if (entrega.Estado == EstadoEntrega.ENTREGADA)
+            await notas.EmitirAutomatica(entrega.PedidoId);
     }
 
     public Task<bool> Revisar(Guid id, RevisarRecepcionPeticion p) => unidad.Ejecutar(async () =>

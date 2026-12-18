@@ -28,8 +28,8 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         });
     }
     [HttpGet("cargos"), Authorize(Policy = "cargos.administrar")]
-    public async Task<IActionResult> Cargos(Guid? pedidoId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Cargos.AsNoTracking().Vigentes().Where(x => pedidoId == null || x.PedidoId == pedidoId)
+    public async Task<IActionResult> Cargos(Guid? pedidoId, Guid? id, int pagina = 1, int tamanoPagina = 20) =>
+        Ok(await db.Cargos.AsNoTracking().Vigentes().Where(x => (pedidoId == null || x.PedidoId == pedidoId) && (id == null || x.Id == id))
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
     [HttpPost("cargos"), Authorize(Policy = "cargos.administrar")]
     public async Task<IActionResult> Cargo(CargoPeticion p) => StatusCode(201, new { Id = await servicio.CargoServicio(p) });
@@ -53,15 +53,36 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         .Where(x => x.PedidoId == id).OrderByDescending(x => x.FechaAcuerdo).ToListAsync());
     [HttpPost("pedidos/{id:guid}/condiciones-pago"), Authorize(Policy = "pagos.administrar")]
     public async Task<IActionResult> Condicion(Guid id, CondicionPeticion p) => StatusCode(201, new { Id = await servicio.Condicion(id, p) });
+    /// <summary>Sprint 6 · Garantías del crédito (observación de la defensa: «para cobrar a crédito se debe dejar una garantía»).</summary>
+    [HttpGet("garantias"), Authorize(Policy = "pagos.administrar")]
+    public async Task<IActionResult> Garantias(Guid? pedidoId, Guid? clienteId, EstadoGarantia? estado) =>
+        Ok(await (from g in db.Garantias.AsNoTracking()
+                  join pe in db.Pedidos on g.PedidoId equals pe.Id
+                  join c in db.Clientes on g.ClienteId equals c.Id
+                  where (pedidoId == null || g.PedidoId == pedidoId) && (clienteId == null || g.ClienteId == clienteId)
+                        && (estado == null || g.Estado == estado)
+                  orderby g.Fecha descending
+                  select new { g.Id, g.PedidoId, Pedido = pe.Codigo, g.ClienteId, Cliente = c.Nombre, g.Tipo, g.Importe, g.Descripcion,
+                      g.Referencia, g.Fecha, g.Estado, g.CerradaEn, g.MotivoCierre, g.PagoId }).ToListAsync());
+    [HttpPost("pedidos/{id:guid}/garantias"), Authorize(Policy = "pagos.administrar")]
+    public async Task<IActionResult> Garantia(Guid id, GarantiaPeticion p) => StatusCode(201, new { Id = await servicio.RegistrarGarantia(id, p) });
+    [HttpPost("garantias/{id:guid}/devolver"), Authorize(Policy = "pagos.administrar")]
+    public async Task<IActionResult> DevolverGarantia(Guid id, MotivoPeticion p)
+    {
+        await servicio.DevolverGarantia(id, p.Motivo);
+        return NoContent();
+    }
+    [HttpPost("garantias/{id:guid}/ejecutar"), Authorize(Policy = "pagos.administrar")]
+    public async Task<IActionResult> EjecutarGarantia(Guid id, MotivoPeticion p) => Ok(new { Cobrado = await servicio.EjecutarGarantia(id, p.Motivo) });
     [HttpGet("pagos"), Authorize(Policy = "pagos.administrar")]
-    public async Task<IActionResult> Pagos(Guid? clienteId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Pagos.AsNoTracking().Vigentes().Where(x => clienteId == null || x.ClienteId == clienteId)
+    public async Task<IActionResult> Pagos(Guid? clienteId, Guid? id, int pagina = 1, int tamanoPagina = 20) =>
+        Ok(await db.Pagos.AsNoTracking().Vigentes().Where(x => (clienteId == null || x.ClienteId == clienteId) && (id == null || x.Id == id))
             // El pago de una seña eliminada sale de Cobranza junto con ella.
             .Where(x => !db.Senas.Any(sn => sn.PagoId == x.Id && sn.EliminadoEn != null))
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id)
             .Select(x => new
             {
-                x.Id, x.ClienteId, x.ReferenciaUnica, x.Importe, x.Fecha, x.Medio, x.Tipo, x.ResponsableId, x.Anulado, x.MotivoAnulacion,
+                x.Id, x.ClienteId, x.ReferenciaUnica, x.Comprobante, x.Importe, x.Fecha, x.Medio, x.Tipo, x.ResponsableId, x.Anulado, x.MotivoAnulacion,
                 // H-09: una seña muestra en Cobranza el mismo estado que en su pantalla (RESUELTA, APLICADA o REGISTRADA, en ese orden).
                 ImporteDevuelto = db.Senas.Where(s => s.PagoId == x.Id).Select(s => s.ImporteDevuelto).FirstOrDefault(),
                 EstadoSena = x.Tipo != TipoPago.SENA ? null
@@ -69,7 +90,11 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
                     : db.Senas.Any(s => s.PagoId == x.Id && db.AplicacionesPago.Any(a => a.SenaId == s.Id)) ? "APLICADA" : "REGISTRADA"
             }).Paginar(pagina, tamanoPagina));
     [HttpPost("pagos"), Authorize(Policy = "pagos.administrar")]
-    public async Task<IActionResult> Pago(PagoPeticion p) => StatusCode(201, new { Id = await servicio.Pago(p) });
+    public async Task<IActionResult> Pago(PagoPeticion p)
+    {
+        var r = await servicio.Pago(p);
+        return StatusCode(r.Repetido ? 200 : 201, r);
+    }
     [HttpDelete("pagos/{id:guid}"), Authorize(Policy = "registros.eliminar")]
     public async Task<IActionResult> EliminarPago(Guid id, string? motivo) => Ok(await servicio.EliminarPago(id, motivo));
     [HttpPost("pagos/{id:guid}/anular"), Authorize(Policy = "pagos.administrar")]
@@ -94,7 +119,11 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
                     : db.AplicacionesPago.Any(a => a.SenaId == x.Id) ? "APLICADA" : "REGISTRADA"
             }).Paginar(pagina, tamanoPagina));
     [HttpPost("senas"), Authorize(Policy = "pagos.administrar")]
-    public async Task<IActionResult> Sena(SenaPeticion p) => StatusCode(201, new { Id = await servicio.Sena(p) });
+    public async Task<IActionResult> Sena(SenaPeticion p)
+    {
+        var r = await servicio.Sena(p);
+        return StatusCode(r.Repetido ? 200 : 201, r);
+    }
     [HttpDelete("senas/{id:guid}"), Authorize(Policy = "registros.eliminar")]
     public async Task<IActionResult> EliminarSena(Guid id, string? motivo) => Ok(await servicio.EliminarSena(id, motivo));
     [HttpPost("senas/{id:guid}/aplicar"), Authorize(Policy = "pagos.administrar")]
@@ -110,16 +139,22 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         return NoContent();
     }
 
+    /// <summary>Sprint 6 · Créditos vencidos o por vencer (en <paramref name="dias"/> días) con el recordatorio de WhatsApp listo.</summary>
+    /// <param name="dias">Días hacia adelante para incluir los créditos que están por vencer.</param>
+    [HttpGet("recordatorios-cobro"), Authorize(Policy = "saldos.consultar")]
+    public async Task<IActionResult> Recordatorios(int dias = 3) => Ok(await servicio.Recordatorios(dias));
+
     /// <summary>Lista seguimientos de cobro, filtrados por cliente y estado.</summary>
     /// <param name="clienteId">Cliente dueño del pedido de la condición.</param>
     /// <param name="estado">PENDIENTE, REALIZADO o CERRADO.</param>
+    /// <param name="id">Un seguimiento en particular.</param>
     /// <param name="pagina">Página desde 1.</param>
     /// <param name="tamanoPagina">10, 20, 50 o 100.</param>
     [HttpGet("seguimientos-cobro"), Authorize(Policy = "saldos.consultar")]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> Seguimientos(Guid? clienteId, EstadoSeguimiento? estado, int pagina = 1, int tamanoPagina = 20)
+    public async Task<IActionResult> Seguimientos(Guid? clienteId, EstadoSeguimiento? estado, Guid? id, int pagina = 1, int tamanoPagina = 20)
     {
-        var q = db.SeguimientosCobro.AsNoTracking().Vigentes().Where(x => estado == null || x.Estado == estado);
+        var q = db.SeguimientosCobro.AsNoTracking().Vigentes().Where(x => (estado == null || x.Estado == estado) && (id == null || x.Id == id));
         if (clienteId is not null)
             q = q.Where(x => db.CondicionesPago.Any(c => c.Id == x.CondicionPagoId
                 && db.Pedidos.Any(p => p.Id == c.PedidoId && p.ClienteId == clienteId)));

@@ -23,6 +23,13 @@ public class AutenticacionController(ServicioAutenticacion servicio,
             AllowAnonymous]
     public async Task<IActionResult> Registro(RegistroCompradorPeticion p) => StatusCode(201,
             await servicio.Registrar(p));
+    /// <summary>Un cliente registrado por la chanchería termina su registro con el teléfono de su ficha y el código que recibió.</summary>
+    [HttpPost("activar-cliente"), AllowAnonymous, Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("acceso")]
+    public async Task<IActionResult> ActivarCliente(ActivarClientePeticion p, [FromServices] ServicioPortalClientes portal)
+    {
+        await portal.Activar(p);
+        return StatusCode(201, new { Mensaje = "Cuenta activada. Ya puedes iniciar sesión y ver tus pedidos." });
+    }
     [HttpPost("recuperar"),
             AllowAnonymous,
             Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("acceso")]

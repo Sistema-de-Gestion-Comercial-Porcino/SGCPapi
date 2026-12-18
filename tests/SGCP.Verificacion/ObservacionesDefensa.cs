@@ -1,0 +1,664 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+
+/// <summary>
+/// Sprint 6 · Observaciones de la defensa. Cada sección prueba con datos propios una de las mejoras: reserva automática,
+/// «Por producir» y tolerancia de peso; venta rápida; ajuste del pedido; garantía del crédito; descuento por fidelidad;
+/// nota automática y bloqueo por deuda vencida.
+/// </summary>
+public static class ObservacionesDefensa
+{
+    private static int total;
+    private static HttpClient http = null!;
+    private static string token = "";
+    private static string clasificacion = "";
+    private static string camara = "";
+    private static int secuencia;
+
+    private static void Check(bool cumple, string nombre)
+    {
+        if (!cumple)
+            throw new Exception("FALLÓ Observaciones de la defensa: " + nombre);
+        Console.WriteLine("OK S6 " + ++total + " · " + nombre);
+    }
+
+    private static bool servidor;
+
+    public static async Task Ejecutar(HttpClient cliente, bool conServidor = false)
+    {
+        http = cliente;
+        servidor = conServidor;
+        token = (await Ok("POST", "auth/login", new { login = "admin", clave = "Prueba-local-2026!" }))["token"]!.ToString();
+        clasificacion = Id(await Ok("POST", "clasificaciones", new { codigo = "S6CLS", nombre = "Clasificación Sprint 6", familia = "CARNE_FRESCA", descripcion = "Prueba aislada" }));
+        camara = await CamaraPrueba();
+        await ReservaAutomatica();
+        await AjustePedido();
+        await GarantiaCredito();
+        await Fidelidad();
+        await VentaRapida();
+        await NumeracionAutomatica();
+        await MostradorYClientes();
+        Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
+    }
+
+    // ---------- Ayudantes ----------
+
+    private static async Task<(int Estado, JsonNode? Json)> Llamar(string metodo, string ruta, object? cuerpo = null, string? sesion = null)
+    {
+        for (var intento = 0; ; intento++)
+        {
+            using var req = new HttpRequestMessage(new HttpMethod(metodo), ruta);
+            if (!ruta.StartsWith("auth/", StringComparison.Ordinal))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sesion ?? token);
+            if (cuerpo is not null)
+                req.Content = JsonContent.Create(cuerpo);
+            using var res = await http.SendAsync(req);
+            var texto = await res.Content.ReadAsStringAsync();
+            if ((int)res.StatusCode == 429 && intento < 13) { await Task.Delay(TimeSpan.FromSeconds(5)); continue; }
+            if ((int)res.StatusCode >= 500)
+                throw new Exception($"S6 {metodo} {ruta}: {texto}");
+            return ((int)res.StatusCode, texto.Length > 0 && texto.TrimStart().StartsWith('{') || texto.TrimStart().StartsWith('[') ? JsonNode.Parse(texto) : null);
+        }
+    }
+
+    private static async Task<JsonNode> Ok(string metodo, string ruta, object? cuerpo = null, string? sesion = null)
+    {
+        var r = await Llamar(metodo, ruta, cuerpo, sesion);
+        if (r.Estado >= 300)
+            throw new Exception($"S6 {metodo} {ruta}: {r.Estado} {r.Json}");
+        return r.Json ?? new JsonObject();
+    }
+
+    private static async Task<string?> Codigo(string metodo, string ruta, object? cuerpo = null, string? sesion = null)
+    {
+        var r = await Llamar(metodo, ruta, cuerpo, sesion);
+        return r.Estado >= 400 ? r.Json?["codigo"]?.ToString() : null;
+    }
+
+    private static string Id(JsonNode n) => n["id"]!.ToString();
+    private static decimal Dec(JsonNode? n) => n!.GetValue<decimal>();
+
+    private static async Task<string> CamaraPrueba()
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, "camaras?tamanoPagina=100");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var auth = http.DefaultRequestHeaders.Authorization;
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        try { return await CamarasDePrueba.Id(http, "Cámara de verificación Sprint 6"); }
+        finally { http.DefaultRequestHeaders.Authorization = auth; }
+    }
+
+    private static async Task<string> Cliente(string nombre) => Id(await Ok("POST", "clientes", new
+    {
+        nombre, tipo = "Restaurante", telefono = "70000060", direccion = "Calle de prueba", identificacionFiscal = "",
+        tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = ""
+    }));
+
+    private static async Task<string> Producto(string nombre, string unidad, decimal precio)
+    {
+        var id = Id(await Ok("POST", "productos", new
+        {
+            codigo = "S6P" + ++secuencia, nombre, presentacion = "Prueba", unidadVenta = unidad, descripcion = "", clasificacionProductoId = clasificacion
+        }));
+        await Ok("POST", $"productos/{id}/precios", new { costoReferencia = Math.Round(precio / 2, 2), precioVenta = precio, vigenteDesde = DateTime.UtcNow.AddDays(-1) });
+        return id;
+    }
+
+    /// <summary>Lote externo con su pesaje y su entrada física. Devuelve el lote y su existencia.</summary>
+    private static async Task<(string Lote, string Existencia)> Stock(string producto, decimal cantidad, string unidad, int diasVence)
+    {
+        var codigo = "S6L" + ++secuencia;
+        var lote = Id(await Ok("POST", "lotes/externos", new
+        {
+            productoId = producto, codigo, referencia = codigo, procedencia = "Proveedor de prueba",
+            fechaProduccion = DateTime.UtcNow.AddDays(-1), vencimiento = DateTime.UtcNow.AddDays(diasVence)
+        }));
+        var pesaje = Id(await Ok("POST", "pesajes", unidad == "unidad"
+            ? new { loteId = lote, unidad, cantidad, observacion = "Prueba" }
+            : (object)new { loteId = lote, pesoBruto = cantidad, tara = 0, unidad, observacion = "Prueba" }));
+        await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = camara });
+        var existencia = (await Ok("GET", $"existencias?productoId={producto}&tamanoPagina=100"))["elementos"]!.AsArray().Single(x => x!["loteId"]!.ToString() == lote)!;
+        return (lote, Id(existencia));
+    }
+
+    private static async Task<JsonNode> Pedido(string cliente, IEnumerable<(string Producto, decimal Cantidad, string Unidad, decimal Precio)> lineas,
+        int diasEntrega = 1, string condicion = "CONTADO")
+    {
+        var cotizacion = Id(await Ok("POST", "cotizaciones", new
+        {
+            clienteId = cliente, canal = "LOCAL", vigenteHasta = DateTime.UtcNow.AddDays(2),
+            detalles = lineas.Select(l => new { productoId = l.Producto, cantidad = l.Cantidad, unidad = l.Unidad, precioUnitario = l.Precio }).ToArray()
+        }));
+        await Ok("POST", $"cotizaciones/{cotizacion}/presentar");
+        await Ok("POST", $"cotizaciones/{cotizacion}/aceptar");
+        return await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(diasEntrega), condicionPago = condicion });
+    }
+
+    private static async Task<JsonNode> Linea(string pedido, string producto) =>
+        (await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray().Single(x => x!["productoId"]!.ToString() == producto)!;
+
+    private static async Task<string> Sesion(string rol, string login)
+    {
+        var rolId = Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == rol)!);
+        await Ok("POST", "usuarios", new { nombre = "Prueba " + login, login, correo = login + "@prueba.local", telefono = "70000061", clave = "Prueba-S6-2026!", roles = new[] { rolId } });
+        return (await Ok("POST", "auth/login", new { login, clave = "Prueba-S6-2026!" }))["token"]!.ToString();
+    }
+
+    // ---------- A · Reserva automática, «Por producir» y tolerancia de peso ----------
+
+    private static async Task ReservaAutomatica()
+    {
+        var cliente = await Cliente("Cliente S6 reservas");
+        var otro = await Cliente("Cliente S6 urgente");
+        var costilla = await Producto("Costilla S6", "kg", 36);
+        var cabeza = await Producto("Cabeza S6", "unidad", 25);
+
+        // Dos lotes de costilla: el que vence primero se reserva primero.
+        var tarde = await Stock(costilla, 3, "kg", 10);
+        var pronto = await Stock(costilla, 2, "kg", 4);
+        var disp = (await Ok("GET", $"disponibilidad?productoId={costilla}")).AsArray().Single()!;
+        Check(Dec(disp["disponible"]) == 5 && Dec(disp["porProducir"]) == 0, "Disponibilidad: 5 kg de costilla, nada por producir");
+
+        // Pedido de 8 kg de costilla y 2 cabezas sin stock: reserva 5 kg (primero el lote que vence antes) y avisa lo que falta.
+        var confirmado = await Pedido(cliente, [(costilla, 8, "kg", 36), (cabeza, 2, "unidad", 25)], diasEntrega: 3);
+        var pedido = Id(confirmado);
+        var lineas = confirmado["lineas"]!.AsArray();
+        var lineaCostilla = lineas.Single(x => x!["productoId"]!.ToString() == costilla)!;
+        var lineaCabeza = lineas.Single(x => x!["productoId"]!.ToString() == cabeza)!;
+        Check(Dec(lineaCostilla["reservado"]) == 5 && Dec(lineaCostilla["falta"]) == 3 && Dec(lineaCabeza["reservado"]) == 0 && Dec(lineaCabeza["falta"]) == 2,
+            "Al confirmar, el pedido reserva solo los 5 kg que hay y la respuesta dice que faltan 3 kg y 2 cabezas");
+        var reservas = (await Ok("GET", $"reservas?detallePedidoId={lineaCostilla["detallePedidoId"]}"))["elementos"]!.AsArray();
+        Check(reservas.Any(r => r!["existenciaId"]!.ToString() == pronto.Existencia && Dec(r["cantidad"]) == 2)
+            && reservas.Any(r => r!["existenciaId"]!.ToString() == tarde.Existencia && Dec(r["cantidad"]) == 3),
+            "Se reserva primero el lote que vence antes (2 kg) y después el otro (3 kg)");
+        var ficha = await Linea(pedido, costilla);
+        Check(Dec(ficha["reservado"]) == 5 && Dec(ficha["falta"]) == 3 && ficha["estado"]!.ToString() == "PENDIENTE",
+            "La ficha del pedido muestra reservado 5 y falta 3; la línea sigue pendiente");
+
+        // «Por producir» junta lo que falta con su pedido.
+        var porProducir = (await Ok("GET", "por-producir")).AsArray();
+        var faltaCostilla = porProducir.Single(x => x!["productoId"]!.ToString() == costilla)!;
+        Check(Dec(faltaCostilla["falta"]) == 3 && faltaCostilla["pedidos"]!.AsArray().Single()!["pedidoId"]!.ToString() == pedido
+            && porProducir.Any(x => x!["productoId"]!.ToString() == cabeza && Dec(x["falta"]) == 2),
+            "«Por producir»: faltan 3 kg de costilla y 2 cabezas, con el pedido que las espera");
+        disp = (await Ok("GET", $"disponibilidad?productoId={costilla}")).AsArray().Single()!;
+        Check(Dec(disp["disponible"]) == 0 && Dec(disp["reservado"]) == 5 && Dec(disp["porProducir"]) == 3,
+            "Disponibilidad: 0 disponible, 5 reservados y 3 por producir");
+
+        // Un segundo pedido más urgente también espera costilla: al entrar stock se atiende primero al que vence antes.
+        var urgente = Id(await Pedido(otro, [(costilla, 2, "kg", 36)], diasEntrega: 1));
+        await Stock(costilla, 4, "kg", 8);
+        Check(Dec((await Linea(urgente, costilla))["reservado"]) == 2 && Dec((await Linea(pedido, costilla))["reservado"]) == 7,
+            "Al entrar 4 kg se reservan solos: 2 kg para el pedido más urgente y 2 kg para el otro");
+
+        // Tolerancia de peso: entran 0,9 kg y al pedido le falta 1 kg. 7,9 de 8 kg está dentro del 5 %: la línea se completa
+        // con el peso real y el cargo pasa a 7,9 kg × Bs 36.
+        await Stock(costilla, 0.9m, "kg", 8);
+        ficha = await Linea(pedido, costilla);
+        var cargo = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray().Single(x => x!["detallePedidoId"]?.ToString() == ficha["id"]!.ToString())!;
+        Check(Dec(ficha["reservado"]) == 7.9m && ficha["estado"]!.ToString() == "RESERVADO" && Dec(ficha["cantidadConfirmada"]) == 7.9m
+            && Dec(ficha["cantidadAcordada"]) == 8 && Dec(cargo["importe"]) == 284.40m,
+            "Tolerancia de peso: con 7,9 de 8 kg la línea queda reservada y se cobra el peso real (Bs 284,40)");
+
+        // Las unidades no tienen tolerancia: 1 de 2 cabezas sigue pendiente.
+        await Stock(cabeza, 1, "unidad", 8);
+        ficha = await Linea(pedido, cabeza);
+        Check(Dec(ficha["reservado"]) == 1 && Dec(ficha["falta"]) == 1 && ficha["estado"]!.ToString() == "PENDIENTE",
+            "Por unidad no hay tolerancia: 1 de 2 cabezas reservada, falta 1");
+
+        // A mano se puede reservar hasta 5 % más de lo acordado; más que eso se rechaza.
+        await Stock(costilla, 3, "kg", 8);
+        var tercero = Id(await Pedido(cliente, [(costilla, 2, "kg", 36)]));
+        var linea3 = await Linea(tercero, costilla);
+        var existencia3 = (await Ok("GET", $"reservas?detallePedidoId={linea3["id"]}"))["elementos"]!.AsArray().Single()!;
+        Check(Dec(linea3["reservado"]) == 2, "Con stock suficiente, la confirmación reserva toda la línea");
+        await Ok("POST", $"reservas/{Id(existencia3)}/liberar", new { motivo = "Se reserva a mano con el peso real" });
+        var idExistencia = existencia3["existenciaId"]!.ToString();
+        Check(await Codigo("POST", "reservas", new { detallePedidoId = linea3["id"]!.ToString(), existenciaId = idExistencia, cantidad = 2.2m }) == "RESERVA_INVALIDA",
+            "A mano no se reserva más del 5 % sobre lo acordado (2,2 de 2 kg)");
+        await Ok("POST", "reservas", new { detallePedidoId = linea3["id"]!.ToString(), existenciaId = idExistencia, cantidad = 2.1m });
+        linea3 = await Linea(tercero, costilla);
+        Check(linea3["estado"]!.ToString() == "RESERVADO" && Dec(linea3["cantidadConfirmada"]) == 2.1m && Dec(linea3["subtotal"]) == 75.60m,
+            "Reservar 2,1 kg (5 % más) completa la línea y la cobra con el peso real (Bs 75,60)");
+
+        // Si la línea ya se pagó completa, el peso real no baja el cargo por debajo de lo pagado: queda pendiente.
+        var cuarto = Id(await Pedido(cliente, [(costilla, 2, "kg", 36)]));
+        var linea4 = await Linea(cuarto, costilla);
+        Check(Dec(linea4["reservado"]) == 0.9m && linea4["estado"]!.ToString() == "PENDIENTE", "El cuarto pedido reserva los 0,9 kg que quedaban");
+        var cargo4 = (await Ok("GET", $"cargos?pedidoId={cuarto}"))["elementos"]!.AsArray().Single()!;
+        await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "S6-PAGO-" + secuencia, medio = "Efectivo", fecha = DateTime.UtcNow.AddMinutes(-1),
+            importe = 72m, aplicaciones = new[] { new { cargoId = Id(cargo4), importe = 72m } } });
+        await Stock(costilla, 1.05m, "kg", 8);
+        linea4 = await Linea(cuarto, costilla);
+        Check(Dec(linea4["reservado"]) == 1.95m && linea4["estado"]!.ToString() == "PENDIENTE" && Dec(linea4["cantidadConfirmada"]) == 2,
+            "Con la línea ya pagada, 1,95 kg no bajan el cargo por debajo de lo pagado: la línea espera el resto");
+
+        // Permisos: Ventas ve la disponibilidad pero no la lista de producción; Producción sí.
+        var ventas = await Sesion("VENTAS", "s6.ventas");
+        var produccion = await Sesion("PRODUCCION", "s6.produccion");
+        Check((await Llamar("GET", "disponibilidad", null, ventas)).Estado == 200 && (await Llamar("GET", "por-producir", null, ventas)).Estado == 403
+            && (await Llamar("GET", "por-producir", null, produccion)).Estado == 200,
+            "Ventas consulta la disponibilidad; «Por producir» es de Producción (Ventas recibe 403)");
+    }
+
+    // ---------- B · Ajuste del pedido confirmado y «entregar solo lo reservado» ----------
+
+    private static async Task AjustePedido()
+    {
+        var cliente = await Cliente("Cliente S6 ajuste");
+        var lomo = await Producto("Lomo S6", "kg", 40);
+        var pierna = await Producto("Pierna S6", "kg", 30);
+        await Stock(lomo, 3, "kg", 8);
+        var pedido = Id(await Pedido(cliente, [(lomo, 5, "kg", 40), (pierna, 2, "kg", 30)]));
+        var repartidor = Id(await Ok("POST", "usuarios", new { nombre = "Repartidor S6", login = "s6.entrega", correo = "s6.entrega@prueba.local", telefono = "70000062",
+            clave = "Prueba-S6-2026!", roles = new[] { Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "ENTREGA")!) } }));
+        object Entrega() => new { pedidoId = pedido, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) };
+        Check(await Codigo("POST", "entregas", Entrega()) == "PEDIDO_INCOMPLETO", "Sin la pierna reservada, el pedido no se puede preparar");
+
+        var lineaLomo = Id(await Linea(pedido, lomo));
+        var lineaPierna = Id(await Linea(pedido, pierna));
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Más lomo", lineas = new[] { new { detallePedidoId = lineaLomo, cantidad = 6m } } }) == "AJUSTE_INVALIDO",
+            "El ajuste solo reduce: subir el lomo a 6 kg se rechaza");
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Igual", lineas = new[] { new { detallePedidoId = lineaLomo, cantidad = 5m } } }) == "AJUSTE_SIN_CAMBIOS",
+            "Un ajuste sin cambios se rechaza");
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Todo", lineas = new[] { new { detallePedidoId = lineaLomo, cantidad = 0m }, new { detallePedidoId = lineaPierna, cantidad = 0m } } }) == "AJUSTE_VACIO",
+            "Quitar todas las líneas se rechaza: para eso se cancela el pedido");
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "", lineas = new[] { new { detallePedidoId = lineaPierna, cantidad = 0m } } }) is not null,
+            "El ajuste exige el motivo");
+
+        var ajuste = await Ok("POST", $"pedidos/{pedido}/entregar-lo-reservado", new { motivo = "El cliente se lleva lo que hay" });
+        var ficha = await Ok("GET", $"pedidos/{pedido}");
+        var fLomo = ficha["detalles"]!.AsArray().Single(x => Id(x!) == lineaLomo)!;
+        var fPierna = ficha["detalles"]!.AsArray().Single(x => Id(x!) == lineaPierna)!;
+        var cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
+        Check(Dec(ajuste["totalProductos"]) == 120 && fLomo["estado"]!.ToString() == "RESERVADO" && Dec(fLomo["cantidadConfirmada"]) == 3
+            && fPierna["estado"]!.ToString() == "CANCELADO" && Dec(fPierna["cantidadConfirmada"]) == 0 && Dec(ficha["total"]) == 120,
+            "«Entregar solo lo reservado»: el lomo baja a 3 kg y la pierna sale del pedido; total Bs 120");
+        Check(cargos.Single(x => x!["detallePedidoId"]!.ToString() == lineaPierna)!["anulado"]!.GetValue<bool>()
+            && Dec(cargos.Single(x => x!["detallePedidoId"]!.ToString() == lineaLomo)!["importe"]) == 120,
+            "El cargo de la pierna queda anulado y el del lomo pasa a Bs 120");
+        Check(!(await Ok("GET", "por-producir")).AsArray().Any(x => x!["pedidos"]!.AsArray().Any(p => p!["pedidoId"]!.ToString() == pedido)),
+            "El pedido ajustado ya no figura en «Por producir»");
+        Check(await Codigo("POST", $"pedidos/{pedido}/entregar-lo-reservado", new { motivo = "Otra vez" }) == "AJUSTE_SIN_CAMBIOS",
+            "Con todo reservado, «entregar lo reservado» no tiene nada que cambiar");
+        await Ok("POST", "entregas", Entrega());
+        var preparada = (await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray();
+        Check(preparada.Single(x => Id(x!) == lineaLomo)!["estado"]!.ToString() == "PREPARADO" && preparada.Single(x => Id(x!) == lineaPierna)!["estado"]!.ToString() == "CANCELADO",
+            "Ahora se prepara: el lomo queda preparado y la pierna quitada sigue cancelada");
+        Check(await Codigo("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Tarde", lineas = new[] { new { detallePedidoId = lineaLomo, cantidad = 1m } } }) == "ENTREGA_EN_CURSO",
+            "Con la entrega preparada ya no se ajusta el pedido");
+
+        // Ajuste parcial con stock: el lomo baja de 4 a 2,5 kg y se liberan 1,5 kg; un pedido que esperaba los toma con «Reservar lo disponible».
+        await Stock(lomo, 4, "kg", 8);
+        var grande = Id(await Pedido(cliente, [(lomo, 4, "kg", 40)]));
+        var espera = Id(await Pedido(cliente, [(lomo, 1.5m, "kg", 40)], diasEntrega: 2));
+        Check(Dec((await Linea(grande, lomo))["reservado"]) == 4 && Dec((await Linea(espera, lomo))["reservado"]) == 0, "El pedido grande reserva los 4 kg; el otro espera");
+        await Ok("POST", $"pedidos/{grande}/ajustar", new { motivo = "El cliente pide menos", lineas = new[] { new { detallePedidoId = Id(await Linea(grande, lomo)), cantidad = 2.5m } } });
+        var lineaGrande = await Linea(grande, lomo);
+        Check(Dec(lineaGrande["reservado"]) == 2.5m && Dec(lineaGrande["cantidadAcordada"]) == 2.5m && Dec(lineaGrande["subtotal"]) == 100,
+            "El ajuste deja 2,5 kg reservados y la línea en Bs 100");
+        var repartido = (await Ok("POST", "por-producir/reservar")).AsArray();
+        Check(repartido.Any(x => x!["pedidoId"]!.ToString() == espera && Dec(x["reservadoAhora"]) == 1.5m) && Dec((await Linea(espera, lomo))["reservado"]) == 1.5m,
+            "«Reservar lo disponible» le da los 1,5 kg liberados al pedido que esperaba");
+
+        // No baja un cargo por debajo de lo pagado.
+        var pagado = Id(await Pedido(cliente, [(lomo, 2, "kg", 40)]));
+        var cargo = (await Ok("GET", $"cargos?pedidoId={pagado}"))["elementos"]!.AsArray().Single()!;
+        await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "S6-AJ-" + secuencia, medio = "QR", fecha = DateTime.UtcNow.AddMinutes(-1),
+            importe = 80m, aplicaciones = new[] { new { cargoId = Id(cargo), importe = 80m } } });
+        Check(await Codigo("POST", $"pedidos/{pagado}/ajustar", new { motivo = "Menos", lineas = new[] { new { detallePedidoId = Id(await Linea(pagado, lomo)), cantidad = 1m } } }) == "PAGO_MAYOR_AL_AJUSTE",
+            "Una línea pagada (Bs 80) no baja a 1 kg (Bs 40): primero se anula el pago");
+    }
+
+    // ---------- C · Garantía para vender a crédito ----------
+    private static async Task GarantiaCredito()
+    {
+        var cliente = await Cliente("Cliente S6 crédito");
+        var chuleta = await Producto("Chuleta S6", "kg", 100);
+        await Stock(chuleta, 10, "kg", 9);
+        var pedido = Id(await Pedido(cliente, [(chuleta, 2, "kg", 100)], condicion: "CREDITO_ACORDADO"));
+        object Credito(decimal importe, DateTime vence) => new { modalidad = "CREDITO_ACORDADO", importeAutorizado = importe, vencimiento = vence };
+        Check(await Codigo("POST", $"pedidos/{pedido}/condiciones-pago", Credito(200, DateTime.UtcNow.AddDays(7))) == "GARANTIA_REQUERIDA",
+            "Sin garantía no se autoriza el crédito");
+        Check(await Codigo("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 0m, descripcion = "Cheque" }) == "IMPORTE_INVALIDO",
+            "La garantía necesita un importe positivo");
+        Check(await Codigo("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 50m, descripcion = " " }) is not null,
+            "La garantía necesita una descripción");
+        await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 50m, descripcion = "Cheque Banco Unión", referencia = "CH-001" });
+        var (estado, json) = await Llamar("POST", $"pedidos/{pedido}/condiciones-pago", Credito(200, DateTime.UtcNow.AddDays(7)));
+        Check(estado == 409 && json!["codigo"]!.ToString() == "GARANTIA_REQUERIDA" && json.ToJsonString().Contains("60,00"),
+            "Bs 50 no alcanzan: el mínimo es el 30 % del crédito (Bs 60)");
+        await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "PAGARE", importe = 10m, descripcion = "Pagaré firmado" });
+        await Ok("POST", $"pedidos/{pedido}/condiciones-pago", Credito(200, DateTime.UtcNow.AddDays(7)));
+        var garantias = (await Ok("GET", $"garantias?pedidoId={pedido}")).AsArray();
+        Check(garantias.Count == 2 && garantias.All(g => g!["estado"]!.ToString() == "VIGENTE") && garantias.Sum(g => Dec(g!["importe"])) == 60
+            && garantias.Any(g => g!["tipo"]!.ToString() == "CHEQUE" && g["referencia"]!.ToString() == "CH-001"),
+            "Con Bs 60 en garantías (cheque + pagaré) el crédito se autoriza y queda registrado");
+        var cheque = Id(garantias.Single(g => g!["tipo"]!.ToString() == "CHEQUE")!);
+        Check(await Codigo("POST", $"garantias/{cheque}/devolver", new { motivo = "Pidió el cheque" }) == "GARANTIA_CON_SALDO",
+            "La garantía no se devuelve mientras el pedido debe");
+        Check(await Codigo("POST", $"garantias/{cheque}/ejecutar", new { motivo = "Cobrar" }) == "GARANTIA_NO_EJECUTABLE",
+            "Un crédito que todavía no vence no permite ejecutar la garantía");
+        var cargo = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray().Single()!;
+        await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "S6-GAR-" + ++secuencia, medio = "QR", fecha = DateTime.UtcNow.AddMinutes(-1),
+            importe = 200m, aplicaciones = new[] { new { cargoId = Id(cargo), importe = 200m } } });
+        await Ok("POST", $"garantias/{cheque}/devolver", new { motivo = "Pagó todo el crédito" });
+        Check((await Ok("GET", $"garantias?pedidoId={pedido}&estado=DEVUELTA")).AsArray().Single()!["id"]!.ToString() == cheque,
+            "Pagado el pedido, el cheque se devuelve al cliente");
+        Check(await Codigo("POST", $"garantias/{cheque}/devolver", new { motivo = "Otra vez" }) == "GARANTIA_CERRADA",
+            "Una garantía devuelta no se vuelve a devolver");
+
+        // Crédito vencido: la garantía cubre la deuda.
+        var vencido = Id(await Pedido(cliente, [(chuleta, 3, "kg", 100)], condicion: "CREDITO_ACORDADO"));
+        var deposito = Id(await Ok("POST", $"pedidos/{vencido}/garantias", new { tipo = "DEPOSITO", importe = 120m, descripcion = "Depósito en efectivo" }));
+        await Ok("POST", $"pedidos/{vencido}/condiciones-pago", Credito(300, DateTime.UtcNow.AddSeconds(3)));
+        await Task.Delay(3500);
+        var ejecutada = await Ok("POST", $"garantias/{deposito}/ejecutar", new { motivo = "Venció el crédito sin pago" });
+        var saldo = Dec((await Ok("GET", $"saldos?pedidoId={vencido}"))["total"]);
+        var registro = (await Ok("GET", $"garantias?pedidoId={vencido}")).AsArray().Single()!;
+        Check(Dec(ejecutada["cobrado"]) == 120 && saldo == 180 && registro["estado"]!.ToString() == "EJECUTADA" && registro["pagoId"] is not null,
+            "Vencido el crédito, se ejecuta el depósito: Bs 120 pasan a pago y el pedido debe Bs 180");
+        Check(await Codigo("POST", $"garantias/{deposito}/ejecutar", new { motivo = "Otra vez" }) == "GARANTIA_CERRADA",
+            "Una garantía ejecutada no se ejecuta dos veces");
+
+        // Con un crédito vencido sin pagar, no hay otro crédito; el recordatorio de WhatsApp queda listo.
+        var otro = Id(await Pedido(cliente, [(chuleta, 1, "kg", 100)], condicion: "CREDITO_ACORDADO"));
+        await Ok("POST", $"pedidos/{otro}/garantias", new { tipo = "CHEQUE", importe = 100m, descripcion = "Cheque" });
+        var (estadoDeuda, deuda) = await Llamar("POST", $"pedidos/{otro}/condiciones-pago", Credito(100, DateTime.UtcNow.AddDays(7)));
+        Check(estadoDeuda == 409 && deuda!["codigo"]!.ToString() == "CLIENTE_CON_DEUDA_VENCIDA" && deuda.ToJsonString().Contains("180,00"),
+            "Con Bs 180 de crédito vencido, el cliente no recibe otro crédito");
+        var recordatorio = (await Ok("GET", "recordatorios-cobro")).AsArray().Single(x => x!["pedidoId"]!.ToString() == vencido)!;
+        Check(recordatorio["estado"]!.ToString() == "VENCIDO" && Dec(recordatorio["saldo"]) == 180
+            && recordatorio["enlaceWhatsApp"]!.ToString().StartsWith("https://wa.me/59170000060?text=") && recordatorio["mensaje"]!.ToString().Contains("venció"),
+            "El recordatorio del crédito vencido trae el mensaje y el enlace de WhatsApp (+591)");
+        Check(!(await Ok("GET", "recordatorios-cobro")).AsArray().Any(x => x!["pedidoId"]!.ToString() == pedido), "Un crédito pagado no sale en los recordatorios");
+
+        // Contado no pide garantía.
+        var contado = Id(await Pedido(cliente, [(chuleta, 1, "kg", 100)]));
+        Check((await Llamar("POST", $"pedidos/{contado}/condiciones-pago", new { modalidad = "CONTADO", importeAutorizado = 0 })).Estado == 201,
+            "La venta al contado no pide garantía");
+    }
+
+    // ---------- D · Descuento por fidelidad ----------
+    private static async Task Fidelidad()
+    {
+        var regla = await Ok("GET", "fidelidad");
+        Check(regla["activa"]!.GetValue<bool>() && regla["mesesAntiguedad"]!.GetValue<int>() == 6 && regla["pedidosMinimos"]!.GetValue<int>() == 5 && Dec(regla["porcentaje"]) == 5,
+            "Regla inicial: 5 % para clientes con 6 meses y 5 pedidos");
+        var ventas = await Sesion("VENTAS", "s6.ventas.fiel");
+        Check((await Llamar("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 10m }, ventas)).Estado == 403,
+            "Ventas consulta la regla pero no la cambia");
+        Check(await Codigo("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 40m }) == "FIDELIDAD_INVALIDA",
+            "El descuento no pasa del 30 %");
+        await Ok("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 10m });
+        try
+        {
+            var cliente = await Cliente("Cliente S6 fiel");
+            var paleta = await Producto("Paleta S6", "kg", 50);
+            await Stock(paleta, 20, "kg", 9);
+            var primero = await Pedido(cliente, [(paleta, 2, "kg", 50)]);
+            Check(Dec(primero["descuentoFidelidad"]) == 0, "Primer pedido sin descuento");
+            var fiel = (await Ok("GET", $"clientes-fieles?clienteId={cliente}")).AsArray().Single()!;
+            Check(!fiel["elegible"]!.GetValue<bool>() && fiel["pedidos"]!.GetValue<int>() == 1 && fiel["motivo"]!.ToString().Contains("1 pedidos"),
+                "Con un pedido le falta uno para ser cliente fiel");
+            await Pedido(cliente, [(paleta, 2, "kg", 50)]);
+            fiel = (await Ok("GET", "clientes-fieles?soloElegibles=true", null, ventas)).AsArray().Single(x => x!["clienteId"]!.ToString() == cliente)!;
+            Check(fiel["elegible"]!.GetValue<bool>() && Dec(fiel["totalComprado"]) == 200, "Con dos pedidos ya es cliente fiel (Ventas lo ve en el reporte)");
+            var tercero = await Pedido(cliente, [(paleta, 4, "kg", 50)]);
+            var pedido = Id(tercero);
+            var cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
+            var descuento = cargos.Single(x => x!["tipo"]!.ToString() == "AJUSTE")!;
+            Check(Dec(tercero["descuentoFidelidad"]) == 10 && Dec(descuento["importe"]) == -20 && descuento["concepto"]!.ToString().StartsWith("Descuento por fidelización (10 %)")
+                && Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 180,
+                "El tercer pedido (Bs 200) lleva 10 % de descuento: debe Bs 180");
+            Check(Dec((await Ok("GET", $"pedidos/{pedido}"))["descuentoFidelidad"]) == 10, "La ficha del pedido muestra el descuento");
+            await Ok("POST", $"pedidos/{pedido}/ajustar", new { motivo = "Lleva la mitad", lineas = new[] { new { detallePedidoId = Id(await Linea(pedido, paleta)), cantidad = 2m } } });
+            cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
+            Check(Dec(cargos.Single(x => x!["tipo"]!.ToString() == "AJUSTE")!["importe"]) == -10 && Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 90,
+                "Al bajar el pedido a Bs 100 el descuento se recalcula (Bs 10) y debe Bs 90");
+            var producto = cargos.Single(x => x!["tipo"]!.ToString() == "PRODUCTO")!;
+            await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "S6-FIEL-" + ++secuencia, medio = "EFECTIVO", fecha = DateTime.UtcNow.AddMinutes(-1),
+                importe = 90m, aplicaciones = new[] { new { cargoId = Id(producto), importe = 90m } } });
+            Check(Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 0, "Con Bs 90 pagados el pedido queda saldado");
+            await Ok("PUT", "fidelidad", new { activa = false, mesesAntiguedad = 0, pedidosMinimos = 2, porcentaje = 10m });
+            Check(Dec((await Pedido(cliente, [(paleta, 1, "kg", 50)]))["descuentoFidelidad"]) == 0
+                && (await Ok("GET", $"clientes-fieles?clienteId={cliente}")).AsArray().Single()!["motivo"]!.ToString().Contains("desactivado"),
+                "Con la regla desactivada no se descuenta");
+        }
+        finally
+        {
+            await Ok("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 6, pedidosMinimos = 5, porcentaje = 5m });
+        }
+    }
+
+    // ---------- E · Venta rápida ----------
+    private static async Task VentaRapida()
+    {
+        var cliente = await Cliente("Cliente S6 venta rápida");
+        var costilla = await Producto("Costilla VR S6", "kg", 60);
+        var chorizo = await Producto("Chorizo VR S6", "unidad", 5);
+        await Stock(costilla, 5, "kg", 9);
+        await Stock(chorizo, 20, "unidad", 9);
+        object Venta(object[] lineas, string modalidad = "CONTADO", object? pago = null, object? garantia = null, DateTime? vence = null) =>
+            new { clienteId = cliente, lineas, modalidad, pago, garantia, vencimiento = vence };
+        async Task<decimal> Deuda() => Dec((await Ok("GET", $"saldos?clienteId={cliente}"))["total"]);
+
+        var simple = await Ok("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 3m }, new { productoId = chorizo, cantidad = 10m }]));
+        var pedido = simple["pedidoId"]!.ToString();
+        var condiciones = (await Ok("GET", $"pedidos/{pedido}/condiciones-pago")).AsArray();
+        Check(Dec(simple["total"]) == 230 && simple["completo"]!.GetValue<bool>() && simple["modalidad"]!.ToString() == "CONTADO"
+            && (await Ok("GET", $"pedidos/{pedido}"))["estadoComercial"]!.ToString() == "CONFIRMADO" && condiciones.Single()!["modalidad"]!.ToString() == "CONTADO",
+            "Venta rápida al contado: un paso deja el pedido confirmado, reservado (Bs 230) y con su condición");
+        var parcial = await Ok("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 4m }], pago: new { importe = 100m, medio = "QR" }));
+        var linea = parcial["lineas"]!.AsArray().Single()!;
+        Check(!parcial["completo"]!.GetValue<bool>() && Dec(linea["reservado"]) == 2 && Dec(linea["falta"]) == 2 && Dec(parcial["pagado"]) == 100 && Dec(parcial["saldo"]) == 140,
+            "Con 2 kg en cámara reserva 2, deja 2 por producir y registra el pago inicial de Bs 100");
+        var deuda = await Deuda();
+        Check(await Codigo("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 2m }], "CREDITO_ACORDADO",
+                new { importe = 20m, medio = "EFECTIVO" }, new { tipo = "PAGARE", importe = 20m, descripcion = "Pagaré" }, DateTime.UtcNow.AddDays(7))) == "GARANTIA_REQUERIDA"
+            && await Deuda() == deuda,
+            "Crédito de Bs 100 con garantía de Bs 20 se rechaza y no queda nada registrado");
+        var credito = await Ok("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 2m }], "CREDITO_ACORDADO",
+            new { importe = 20m, medio = "EFECTIVO" }, new { tipo = "PAGARE", importe = 30m, descripcion = "Pagaré" }, DateTime.UtcNow.AddDays(7)));
+        var condicion = (await Ok("GET", $"pedidos/{credito["pedidoId"]}/condiciones-pago")).AsArray().Single()!;
+        Check(credito["modalidad"]!.ToString() == "CREDITO_ACORDADO" && Dec(credito["saldo"]) == 100 && Dec(condicion["importeAutorizado"]) == 100
+            && (await Ok("GET", $"garantias?pedidoId={credito["pedidoId"]}")).AsArray().Count == 1,
+            "A crédito: paga Bs 20, deja un pagaré de Bs 30 y el crédito queda por los Bs 100 restantes");
+        var pagaTodo = await Ok("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 4m }], "CREDITO_ACORDADO", new { importe = 20m, medio = "QR" }, null, DateTime.UtcNow.AddDays(7)));
+        Check(pagaTodo["modalidad"]!.ToString() == "CONTADO" && Dec(pagaTodo["saldo"]) == 0, "Si paga todo al momento, queda al contado aunque pidiera crédito");
+        deuda = await Deuda();
+        Check(await Codigo("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }], pago: new { importe = 10m, medio = "QR" })) == "PAGO_MAYOR_AL_SALDO"
+            && await Deuda() == deuda, "Un pago mayor que la venta se rechaza sin dejar el pedido creado");
+        Check(await Codigo("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }, new { productoId = chorizo, cantidad = 2m }])) == "VENTA_INVALIDA"
+            && await Codigo("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }], garantia: new { tipo = "CHEQUE", importe = 5m, descripcion = "Cheque" })) == "VENTA_INVALIDA",
+            "Producto repetido o garantía en una venta al contado se rechazan");
+        var sinPrecio = Id(await Ok("POST", "productos", new { codigo = "S6P" + ++secuencia, nombre = "Sin precio S6", presentacion = "Prueba", unidadVenta = "kg", descripcion = "", clasificacionProductoId = clasificacion }));
+        Check(await Codigo("POST", "ventas-rapidas", Venta([new { productoId = sinPrecio, cantidad = 1m }])) == "SIN_PRECIO_VIGENTE", "Un producto sin precio vigente no se vende");
+        var almacen = await Sesion("ALMACEN", "s6.almacen.vr");
+        var ventas = await Sesion("VENTAS", "s6.ventas.vr");
+        Check((await Llamar("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }]), almacen)).Estado == 403
+            && (await Llamar("POST", "ventas-rapidas", Venta([new { productoId = chorizo, cantidad = 1m }], pago: new { importe = 5m, medio = "QR" }), ventas)).Estado == 201,
+            "Almacén no vende; Ventas sí, con su cobro");
+    }
+
+    // ---------- F · Números que pone el sistema y cobro en un paso ----------
+
+    private static int Numero(string codigo) => int.Parse(codigo.Split('-').Last());
+
+    private static async Task NumeracionAutomatica()
+    {
+        var cliente = await Cliente("Cliente S6 numeración");
+        var lomo = await Producto("Lomo numeración S6", "kg", 50);
+        await Stock(lomo, 30, "kg", 9);
+        var p1 = Id(await Pedido(cliente, [(lomo, 2m, "kg", 50m)]));
+        var p2 = Id(await Pedido(cliente, [(lomo, 3m, "kg", 50m)]));
+        async Task<decimal> Saldo(string pedido) => Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]);
+
+        var primero = await Ok("POST", "pagos", new { clienteId = cliente, importe = 30m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "Efectivo", pedidoId = p2 });
+        var segundo = await Ok("POST", "pagos", new { clienteId = cliente, importe = 10m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "Efectivo" });
+        var r1 = primero["referencia"]!.ToString();
+        var r2 = segundo["referencia"]!.ToString();
+        Check(r1.StartsWith("REC-") && r2.StartsWith("REC-") && Numero(r2) == Numero(r1) + 1,
+            $"El número del pago lo pone el sistema y es correlativo ({r1}, {r2})");
+        Check(await Saldo(p2) == 120 && await Saldo(p1) == 90,
+            "Sin repartir a mano: Bs 30 van al pedido indicado y Bs 10 al cargo más antiguo del cliente");
+        Check(await Codigo("POST", "pagos", new { clienteId = cliente, importe = 500m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "Efectivo" }) == "PAGO_MAYOR_AL_SALDO",
+            "Un pago mayor que lo que debe el cliente se rechaza");
+
+        var clave = Guid.NewGuid();
+        object Doble() => new { clienteId = cliente, importe = 5m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "QR", comprobante = "QR-778899", claveOperacion = clave };
+        var envio1 = await Llamar("POST", "pagos", Doble());
+        var envio2 = await Llamar("POST", "pagos", Doble());
+        var pagos = (await Ok("GET", $"pagos?clienteId={cliente}&tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(envio1.Estado == 201 && envio2.Estado == 200 && Id(envio1.Json!) == Id(envio2.Json!) && pagos.Count == 3,
+            "Si el mismo formulario llega dos veces (doble clic), se registra un solo pago");
+        Check(await Codigo("POST", "pagos", new { clienteId = cliente, importe = 5m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "QR", comprobante = "QR-778899" }) == "COMPROBANTE_REPETIDO",
+            "El mismo comprobante de QR no se registra dos veces");
+        var recibo = await Ok("GET", $"pagos/{Id(envio1.Json!)}/recibo");
+        Check(recibo["referencia"]!.ToString().StartsWith("REC-") && recibo["comprobante"]!.ToString() == "QR-778899",
+            "El recibo lleva el número del sistema y el comprobante del QR");
+
+        var sena = await Ok("POST", "senas", new { pedidoId = p1, importe = 20m, fecha = DateTime.UtcNow.AddMinutes(-1), medio = "Efectivo" });
+        Check(sena["referencia"]!.ToString().StartsWith("REC-") && Numero(sena["referencia"]!.ToString()) > Numero(r2),
+            "La seña también recibe su número de recibo sin escribirlo");
+
+        async Task<string> LoteSinCodigo() => Id(await Ok("POST", "lotes/externos", new
+        {
+            productoId = lomo, referencia = "Guía del proveedor", procedencia = "Proveedor de prueba",
+            fechaProduccion = DateTime.UtcNow.AddDays(-1), vencimiento = DateTime.UtcNow.AddDays(9)
+        }));
+        var la = await LoteSinCodigo();
+        var lb = await LoteSinCodigo();
+        string CodigoLote(JsonNode lista, string id) => lista["elementos"]!.AsArray().Single(x => Id(x!) == id)!["codigo"]!.ToString();
+        var ca = CodigoLote(await Ok("GET", $"lotes?id={la}"), la);
+        var cb = CodigoLote(await Ok("GET", $"lotes?ids={la},{lb}"), lb);
+        Check(ca.StartsWith("LOT-") && Numero(cb) == Numero(ca) + 1, $"El lote del proveedor se numera solo ({ca}, {cb}); su guía va aparte");
+
+        var animal = Id(await Ok("POST", "animales", new { identificacion = "S6-NUM-1", procedencia = "Granja", proveedor = "Proveedor", pesoIngreso = 100m }));
+        await Ok("POST", $"animales/{animal}/controles-sanitarios", new { resultado = "APROBADO", observacion = "Sin observaciones", fecha = DateTime.UtcNow.AddMinutes(-30) });
+        var orden = Id(await Ok("POST", "ordenes-produccion", new { tipo = "FAENEO", animalId = animal, inicioPrevisto = DateTime.UtcNow, finPrevisto = DateTime.UtcNow.AddHours(4), observacion = "Numeración S6" }));
+        await Ok("POST", $"ordenes-produccion/{orden}/iniciar");
+        var costilla = await Producto("Costilla numeración S6", "kg", 40);
+        await Ok("POST", $"ordenes-produccion/{orden}/confirmar", new
+        {
+            resultados = new[] { new { productoId = lomo, vencimiento = DateTime.UtcNow.AddDays(9) }, new { productoId = costilla, vencimiento = DateTime.UtcNow.AddDays(9) } }
+        });
+        var producidos = (await Ok("GET", $"ordenes-produccion/{orden}"))["resultados"]!.AsArray().Select(x => x!["lote"]!.ToString()).OrderBy(Numero).ToList();
+        Check(producidos.Count == 2 && producidos.All(x => x.StartsWith("LOT-")) && Numero(producidos[1]) == Numero(producidos[0]) + 1 && Numero(producidos[0]) > Numero(cb),
+            $"Los lotes de una producción se numeran solos y sin repetirse ({string.Join(", ", producidos)})");
+
+        var entregas = await Ok("GET", $"entregas?pedidoId={p1}");
+        var pedidos = (await Ok("GET", $"pedidos?ids={p1},{p2}&tamanoPagina=100"))["elementos"]!.AsArray();
+        Check(entregas["elementos"]!.AsArray().Count == 0 && pedidos.Count == 2 && (await Ok("GET", $"pagos?id={Id(primero)}"))["elementos"]!.AsArray().Count == 1,
+            "La web puede pedir solo los registros que muestra (por id) en lugar de la lista completa");
+
+        if (servidor)
+        {
+            // Varias personas vendiendo al mismo tiempo: la base puede cancelar una transacción por interbloqueo; la API la repite sola.
+            var tareas = Enumerable.Range(0, 6).Select(_ => Llamar("POST", "ventas-rapidas", new
+            {
+                clienteId = cliente, modalidad = "CONTADO", lineas = new[] { new { productoId = lomo, cantidad = 1m } }, pago = new { importe = 10m, medio = "Efectivo" }
+            })).ToList();
+            var estados = (await Task.WhenAll(tareas)).Select(x => x.Estado).ToList();
+            var codigos = (await Task.WhenAll(tareas)).Select(x => x.Json?["pedido"]?.ToString()).Distinct().Count();
+            Check(estados.All(x => x == 201) && codigos == 6, "Seis ventas rápidas al mismo tiempo se registran todas, cada una con su número");
+        }
+    }
+
+    // ---------- G · Venta en mostrador, nota de venta al contado y al crédito, tipos de cliente y portal ----------
+
+    private static async Task MostradorYClientes()
+    {
+        var cliente = await Cliente("Cliente S6 mostrador");
+        var costilla = await Producto("Costilla mostrador S6", "kg", 50);
+        await Stock(costilla, 6, "kg", 9);
+        async Task<decimal> Fisico() => Dec((await Ok("GET", $"disponibilidad?productoId={costilla}")).AsArray().Single()!["fisico"]);
+        async Task<int> Pedidos() => (await Ok("GET", $"pedidos?clienteId={cliente}&tamanoPagina=100"))["elementos"]!.AsArray().Count;
+        object Venta(decimal kg, string modalidad = "CONTADO", object? pago = null, object? garantia = null, DateTime? vence = null, bool lleva = true) =>
+            new { clienteId = cliente, lineas = new[] { new { productoId = costilla, cantidad = kg } }, modalidad, pago, garantia, vencimiento = vence, seLlevaAhora = lleva };
+
+        var contado = await Ok("POST", "ventas-rapidas", Venta(2, pago: new { importe = 0m, medio = "Efectivo", todo = true }));
+        var nota = await Ok("GET", $"pedidos/{contado["pedidoId"]}/nota-venta");
+        var entrega = (await Ok("GET", $"entregas?pedidoId={contado["pedidoId"]}"))["elementos"]!.AsArray().Single()!;
+        Check(contado["notaVenta"]!.ToString() == nota["codigo"]!.ToString() && nota["condicion"]!.ToString() == "CONTADO"
+            && Dec(nota["pagadoAlEmitir"]) == 100 && Dec(nota["saldoAlEmitir"]) == 0 && Dec(contado["pagado"]) == 100
+            && entrega["estado"]!.ToString() == "ENTREGADA" && entrega["modalidad"]!.ToString() == "RETIRO_LOCAL" && await Fisico() == 4,
+            $"Venta de mostrador al contado: paga todo, se lleva el producto y la nota {nota["codigo"]} sale en el acto (sale de la cámara)");
+
+        var antes = await Pedidos();
+        var falta = await Llamar("POST", "ventas-rapidas", Venta(9, pago: new { importe = 0m, medio = "Efectivo", todo = true }));
+        Check(falta.Estado == 409 && falta.Json?["codigo"]?.ToString() == "FALTA_STOCK" && falta.Json?["mensaje"]?.ToString().Contains("5 kg") == true
+            && await Pedidos() == antes && await Fisico() == 4,
+            "Si no hay en cámara todo lo que se lleva, se rechaza diciendo cuánto falta y no queda nada registrado");
+        Check(await Codigo("POST", "ventas-rapidas", Venta(1, pago: new { importe = 20m, medio = "Efectivo" })) == "PAGO_PENDIENTE" && await Pedidos() == antes,
+            "Al contado no se lleva el producto sin pagar todo");
+
+        var credito = await Ok("POST", "ventas-rapidas", Venta(2, "CREDITO_ACORDADO", new { importe = 30m, medio = "Efectivo" },
+            new { tipo = "PAGARE", importe = 30m, descripcion = "Pagaré de prueba" }, DateTime.UtcNow.AddDays(15)));
+        var notaCredito = await Ok("GET", $"pedidos/{credito["pedidoId"]}/nota-venta");
+        Check(notaCredito["condicion"]!.ToString() == "CREDITO_ACORDADO" && Dec(notaCredito["total"]) == 100 && Dec(notaCredito["pagadoAlEmitir"]) == 30
+            && Dec(notaCredito["saldoAlEmitir"]) == 70 && notaCredito["vencimiento"] is not null && await Fisico() == 2,
+            "Venta al crédito de mostrador: la nota sale al entregar con Bs 100, a cuenta Bs 30, saldo a crédito Bs 70 y su vencimiento");
+        var pdf = await Llamar("GET", $"notas-venta/{Id(notaCredito)}/pdf");
+        Check(pdf.Estado == 200, "La nota al crédito se imprime (con el reconocimiento de la deuda para la firma del cliente)");
+        var sinLlevar = await Ok("POST", "ventas-rapidas", Venta(1, pago: new { importe = 10m, medio = "Efectivo" }, lleva: false));
+        Check(sinLlevar["notaVenta"] is null && (await Llamar("GET", $"pedidos/{sinLlevar["pedidoId"]}/nota-venta")).Estado == 404,
+            "Si se entrega después, la nota todavía no existe: sale al entregar");
+        var pagado = await Cliente("Cliente S6 mostrador pagado");
+        await Ok("POST", "ventas-rapidas", new { clienteId = pagado, lineas = new[] { new { productoId = costilla, cantidad = 1m } }, modalidad = "CONTADO",
+            pago = new { importe = 0m, medio = "Efectivo", todo = true }, seLlevaAhora = true });
+        var abierto = await Codigo("POST", $"clientes/{cliente}/desactivar");
+        Check((await Llamar("POST", $"clientes/{pagado}/desactivar")).Estado == 204 && abierto is "CLIENTE_CON_PEDIDOS" or "CLIENTE_CON_SALDO",
+            "Un pedido pagado y entregado ya no está abierto: el cliente se puede desactivar; con un pedido por entregar o saldo, no");
+
+        // Tipos de cliente: catálogo editable.
+        var tipos = (await Ok("GET", "tipos-cliente")).AsArray();
+        Check(tipos.Any(x => x!["nombre"]!.ToString() == "Consumidor final") && tipos.Any(x => x!["nombre"]!.ToString() == "Restaurante"),
+            "Los tipos de cliente vienen en un catálogo (Consumidor final, Restaurante…)");
+        var nombreTipo = "Panadería S6 " + secuencia;
+        var tipo = Id(await Ok("POST", "tipos-cliente", new { nombre = nombreTipo, descripcion = "Panaderías que hacen empanadas de cerdo" }));
+        var panaderia = Id(await Ok("POST", "clientes", new { nombre = "Panadería La Espiga S6", tipo = nombreTipo, telefono = "+591 711-22334",
+            direccion = "", identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "", correo = "espiga@prueba.local" }));
+        Check(await Codigo("POST", "clientes", new { nombre = "Tipo inventado", tipo = "Marciano", telefono = "70000000", direccion = "", identificacionFiscal = "",
+                condicionHabitual = "CONTADO", observaciones = "" }) == "TIPO_CLIENTE_INVALIDO"
+            && await Codigo("POST", "tipos-cliente", new { nombre = nombreTipo.ToUpperInvariant(), descripcion = "" }) == "TIPO_DUPLICADO",
+            "Se agrega un tipo nuevo y se usa; un tipo que no está en el catálogo o repetido se rechaza");
+        await Ok("PUT", $"tipos-cliente/{tipo}", new { nombre = nombreTipo + " y pastelería", descripcion = "" });
+        var ficha = await Ok("GET", $"clientes/{panaderia}");
+        var restaurantes = (await Ok("GET", "tipos-cliente")).AsArray().Single(x => x!["nombre"]!.ToString() == "Restaurante")!;
+        Check(ficha["tipo"]!.ToString() == nombreTipo + " y pastelería" && ficha["correo"]!.ToString() == "espiga@prueba.local"
+            && Dec(restaurantes["vendidoUltimoAnio"]) > 0 && Dec(restaurantes["participacion"]) > 0,
+            "Renombrar un tipo actualiza a sus clientes; cada tipo muestra cuánto se le vendió y su parte del total");
+
+        // Portal: el cliente que registró el personal termina su registro con su teléfono y un código.
+        Check(ficha["cuentaPortal"] is null, "Un cliente registrado en el local todavía no tiene cuenta en el portal");
+        var invitacion = await Ok("POST", $"clientes/{panaderia}/invitacion-portal");
+        var codigo = invitacion["codigo"]!.ToString();
+        object Activar(string cod, string login, string telefono = "71122334") =>
+            new { telefono, codigo = cod, login, correo = login + "@prueba.local", clave = "Panaderia-S6-2026!" };
+        var errado = await Llamar("POST", "auth/activar-cliente", Activar("ZZZZ-ZZZZ", "espiga.s6"));
+        var otroTelefono = await Llamar("POST", "auth/activar-cliente", Activar(codigo, "espiga.s6", "79999999"));
+        Check(codigo.Length == 9 && errado.Json?["codigo"]?.ToString() == "ACTIVACION_INVALIDA" && otroTelefono.Json?["codigo"]?.ToString() == "ACTIVACION_INVALIDA"
+            && errado.Json?["mensaje"]?.ToString() == otroTelefono.Json?["mensaje"]?.ToString(),
+            "Con un código o un teléfono que no coinciden no se activa, y el mensaje no revela cuál falló");
+        var activada = await Llamar("POST", "auth/activar-cliente", Activar(codigo.ToLowerInvariant().Replace("-", " "), "espiga.s6", "+591 711 22334"));
+        var sesion = (await Ok("POST", "auth/login", new { login = "espiga.s6", clave = "Panaderia-S6-2026!" }))["token"]!.ToString();
+        await Ok("POST", "ventas-rapidas", new { clienteId = panaderia, lineas = new[] { new { productoId = costilla, cantidad = 1m } },
+            modalidad = "CONTADO", seLlevaAhora = false });
+        var suyos = (await Ok("GET", "pedidos?tamanoPagina=100", sesion: sesion))["elementos"]!.AsArray();
+        Check(activada.Estado == 201 && suyos.Count == 1 && (await Ok("GET", $"clientes/{panaderia}"))["cuentaPortal"]!.ToString() == "espiga.s6",
+            "Con su teléfono (escrito como sea) y el código, el cliente activa su cuenta, entra y ve sus pedidos");
+        Check(await Codigo("POST", "auth/activar-cliente", Activar(codigo, "espiga.otra")) == "ACTIVACION_INVALIDA"
+            && await Codigo("POST", $"clientes/{panaderia}/invitacion-portal") == "CLIENTE_CON_CUENTA",
+            "El código sirve una sola vez y no se invita a quien ya tiene cuenta");
+
+        var otro = Id(await Ok("POST", "clientes", new { nombre = "Pensión S6 intentos", tipo = "Pensión", telefono = "72233445", direccion = "", identificacionFiscal = "",
+            tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" }));
+        var bueno = (await Ok("POST", $"clientes/{otro}/invitacion-portal"))["codigo"]!.ToString();
+        for (var i = 0; i < 5; i++)
+            await Llamar("POST", "auth/activar-cliente", Activar("AAAA-AAA" + i, "pension.s6", "72233445"));
+        Check(await Codigo("POST", "auth/activar-cliente", Activar(bueno, "pension.s6", "72233445")) == "ACTIVACION_INVALIDA",
+            "Tras 5 intentos fallidos el código se anula: hay que pedir uno nuevo");
+    }
+}

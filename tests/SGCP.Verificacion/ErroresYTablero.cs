@@ -93,9 +93,9 @@ public static class ErroresYTablero
             var pedido = (await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CONTADO" }))["id"]!.ToString();
             var cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
             var cargo = cargos.Single()!["id"]!.ToString();
-            await Error("pagos", new { clienteId = cliente, referenciaUnica = "VIC-SOBREPAGO", importe = 250, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = cargo, importe = 250 } } }, 409, "Aplicaciones[0].Importe", "200");
-            var pago = (await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "VIC-EFECTIVO", importe = 100, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = cargo, importe = 100 } } }))["id"]!.ToString();
-            var sena = (await Ok("POST", "senas", new { pedidoId = pedido, referenciaUnica = "VIC-QR", importe = 50, fecha = DateTime.UtcNow, medio = "QR" }))["id"]!.ToString();
+            await Error("pagos", new { clienteId = cliente, comprobante = "VIC-SOBREPAGO", importe = 250, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = cargo, importe = 250 } } }, 409, "Aplicaciones[0].Importe", "200");
+            var pago = (await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "VIC-EFECTIVO", importe = 100, fecha = DateTime.UtcNow, medio = "Efectivo", aplicaciones = new[] { new { cargoId = cargo, importe = 100 } } }))["id"]!.ToString();
+            var sena = (await Ok("POST", "senas", new { pedidoId = pedido, comprobante = "VIC-QR", importe = 50, fecha = DateTime.UtcNow, medio = "QR" }))["id"]!.ToString();
             var actual = await Ok("GET", "tablero");
             Check(Valor(actual, "cobrado", "hoy") - Valor(baseTablero, "cobrado", "hoy") == 150, "Cobrado suma el pago de 100 y la seña de 50 una sola vez");
             Check(Valor(actual, "vendido", "hoy") - Valor(baseTablero, "vendido", "hoy") == 200, "Vendido suma los cargos del pedido, no la cotización");
@@ -110,7 +110,7 @@ public static class ErroresYTablero
             Check(Valor(anulado, "cobrado", "hoy") == Valor(aplicada, "cobrado", "hoy") - 100, "El tablero excluye pagos anulados");
             var fechaTarde = HoraBolivia.InicioUtc(HoraBolivia.Dia(DateTime.UtcNow)).AddMinutes(-30);
             var antesTarde = await Ok("GET", "tablero");
-            await Ok("POST", "pagos", new { clienteId = cliente, referenciaUnica = "VIC-2330", importe = 25, fecha = fechaTarde, medio = "Transferencia", aplicaciones = new[] { new { cargoId = cargo, importe = 25 } } });
+            await Ok("POST", "pagos", new { clienteId = cliente, comprobante = "VIC-2330", importe = 25, fecha = fechaTarde, medio = "Transferencia", aplicaciones = new[] { new { cargoId = cargo, importe = 25 } } });
             var despuesTarde = await Ok("GET", "tablero");
             var ayer = HoraBolivia.Dia(fechaTarde).ToString("yyyy-MM-dd");
             decimal DelDia(JsonNode j) => j["serie"]!.AsArray().Single(x => x!["fecha"]!.ToString() == ayer)!["cobrado"]!.GetValue<decimal>();
@@ -134,7 +134,9 @@ public static class ErroresYTablero
             var productoUnidades = await ProductoUnidad("VIC-UNIDADES", "unidad");
             await Entrada(productoUnidades, "VIC-LOTE-UN", "unidad", 5);
             var detalle = (await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray().Single()!["id"]!.ToString();
-            await Ok("POST", "reservas", new { detallePedidoId = detalle, existenciaId = principal.Existencia, cantidad = 10 });
+            // Sprint 6: el pedido se confirmó sin stock; al entrar el lote, el sistema le reservó solo los 10 kg.
+            Check((await Ok("GET", $"pedidos/{pedido}"))["detalles"]!.AsArray().Single()!["reservado"]!.GetValue<decimal>() == 10,
+                "Al entrar el stock, el pedido que lo esperaba queda reservado solo");
             var inventarioActual = await Ok("GET", "tablero");
             Check(Valor(inventarioActual, "inventario", "kgDisponibles") - Valor(inventarioAntes, "inventario", "kgDisponibles") == 10.5m
                 && Valor(inventarioActual, "inventario", "unidadesDisponibles") - Valor(inventarioAntes, "inventario", "unidadesDisponibles") == 5,
@@ -153,6 +155,7 @@ public static class ErroresYTablero
             Check(preparada["entregasPorRepartidor"]!.AsArray().Any(x => x!["nombre"]!.ToString() == "Repartidor Victor" && x["pendientes"]!.GetValue<int>() == 1),
                 "Las entregas preparadas aparecen en el bloque de su repartidor");
             var saldoActual = (await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]!.GetValue<decimal>();
+            await Ok("POST", $"pedidos/{pedido}/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
             await Ok("POST", $"pedidos/{pedido}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = saldoActual, vencimiento = DateTime.UtcNow.AddDays(2) });
             await Ok("POST", $"entregas/{entrega}/despachar");
             var versionEntrega = (await Ok("GET", $"pedidos/{pedido}"))["versionEntrega"]!.GetValue<int>();

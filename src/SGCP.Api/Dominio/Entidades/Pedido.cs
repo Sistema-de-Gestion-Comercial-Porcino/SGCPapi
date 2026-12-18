@@ -13,6 +13,8 @@ public class Pedido : IEliminable
     public FormaPago CondicionPago { get; set; }
     public decimal CostoEstimadoConfirmado { get; set; }
     public decimal MargenEstimadoConfirmado { get; set; }
+    /// <summary>Sprint 6 · Porcentaje de descuento por fidelidad aplicado al confirmar (0 = sin descuento).</summary>
+    public decimal DescuentoFidelidad { get; set; }
     public string MotivoCancelacion { get; set; } = string.Empty;
     public Guid ClienteId { get; set; }
     public Guid CotizacionId { get; set; }

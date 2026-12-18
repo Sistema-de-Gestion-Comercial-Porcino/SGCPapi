@@ -39,6 +39,8 @@ public class SgcpContext : DbContext
     public DbSet<CondicionPago> CondicionesPago => Set<CondicionPago>();
     public DbSet<Pago> Pagos => Set<Pago>();
     public DbSet<Sena> Senas => Set<Sena>();
+    public DbSet<Garantia> Garantias => Set<Garantia>();
+    public DbSet<ConfiguracionFidelidad> ConfiguracionesFidelidad => Set<ConfiguracionFidelidad>();
     public DbSet<SeguimientoCobro> SeguimientosCobro => Set<SeguimientoCobro>();
     public DbSet<AplicacionPago> AplicacionesPago => Set<AplicacionPago>();
     public DbSet<Transporte> Transportes => Set<Transporte>();
@@ -50,6 +52,8 @@ public class SgcpContext : DbContext
     public DbSet<PrevisionProducto> PrevisionesProducto => Set<PrevisionProducto>();
     public DbSet<Camara> Camaras => Set<Camara>();
     public DbSet<NotaVenta> NotasVenta => Set<NotaVenta>();
+    public DbSet<TipoCliente> TiposCliente => Set<TipoCliente>();
+    public DbSet<InvitacionPortal> InvitacionesPortal => Set<InvitacionPortal>();
     public DbSet<NotaVentaLinea> NotasVentaLineas => Set<NotaVentaLinea>();
     private void ValidarHistoria()
     {

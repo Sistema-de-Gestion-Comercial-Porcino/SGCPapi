@@ -11,6 +11,7 @@ public class DetallePedidoConfiguration : IEntityTypeConfiguration<DetallePedido
         b.HasKey(x => x.Id);
         b.Property(x => x.CantidadSolicitada).HasPrecision(12, 3);
         b.Property(x => x.CantidadConfirmada).HasPrecision(12, 3);
+        b.Property(x => x.CantidadAcordada).HasPrecision(12, 3);
         b.Property(x => x.Unidad).HasMaxLength(10).IsRequired();
         b.Property(x => x.PrecioAcordado).HasPrecision(12, 2);
         b.Property(x => x.CostoReferenciaAcordado).HasPrecision(12, 2);

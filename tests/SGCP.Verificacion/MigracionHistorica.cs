@@ -77,6 +77,9 @@ public static class MigracionHistorica
             var conservado = await db.Pedidos.SingleAsync(x => x.Id == pedido.Id);
             if (cargo.Importe != 80.50m || conservado.MargenEstimadoConfirmado != 20.50m)
                 throw new Exception("La actualización alteró los importes históricos.");
+            if ((await db.DetallesPedido.SingleAsync(x => x.PedidoId == pedido.Id)).CantidadAcordada != 2)
+                throw new Exception("Sprint 6: la cantidad acordada de un pedido existente debe ser la confirmada.");
+            Console.WriteLine("OK MIGRACIÓN · Sprint 6: la cantidad acordada de los pedidos existentes es la confirmada.");
             var sena = await db.Senas.SingleAsync(x => x.Id == senaId);
             var pagoConservado = await db.Pagos.SingleAsync(x => x.Id == pago.Id);
             if (sena.AcuerdoResolucion != acuerdo || sena.ResueltaEn is null || sena.ImporteDevuelto is not null || sena.FechaDevolucion is not null
@@ -106,5 +109,14 @@ internal sealed class ContextoSprint1(DbContextOptions<SgcpContext> opciones) : 
         foreach (var entidad in modelBuilder.Model.GetEntityTypes().Where(e => typeof(SGCP.Api.Dominio.IEliminable).IsAssignableFrom(e.ClrType)).ToList())
             foreach (var columna in new[] { "EliminadoEn", "EliminadoPorId", "MotivoEliminacion" })
                 modelBuilder.Entity(entidad.ClrType).Ignore(columna);
+        // Sprint 6: la cantidad acordada llega con la reserva automática.
+        modelBuilder.Entity<DetallePedido>().Ignore(x => x.CantidadAcordada);
+        // Sprint 6: el porcentaje del descuento por fidelidad.
+        modelBuilder.Entity<Pedido>().Ignore(x => x.DescuentoFidelidad);
+        // Sprint 6: número automático del pago y comprobante del banco.
+        modelBuilder.Entity<Pago>().Ignore(x => x.Comprobante);
+        modelBuilder.Entity<Pago>().Ignore(x => x.ClaveOperacion);
+        // Sprint 6: correo del cliente (para su cuenta del portal).
+        modelBuilder.Entity<Cliente>().Ignore(x => x.Correo);
     }
 }

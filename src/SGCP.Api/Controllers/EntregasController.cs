@@ -15,8 +15,8 @@ namespace SGCP.Api.Controllers;
 public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.Api.Seguridad.ActorActual actor) : ControllerBase
 {
     [HttpGet("transportes"), Authorize(Policy = "entregas.administrar")]
-    public async Task<IActionResult> Transportes(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Transportes.AsNoTracking().Vigentes().OrderBy(x => x.Codigo).Paginar(pagina, tamanoPagina));
+    public async Task<IActionResult> Transportes(Guid? id, int pagina = 1, int tamanoPagina = 20) =>
+        Ok(await db.Transportes.AsNoTracking().Vigentes().Where(x => id == null || x.Id == id).OrderBy(x => x.Codigo).Paginar(pagina, tamanoPagina));
     [HttpPost("transportes"), Authorize(Policy = "entregas.administrar")]
     public async Task<IActionResult> Transporte(TransportePeticion p) => StatusCode(201, new { Id = await servicio.Transporte(null, p) });
     [HttpPut("transportes/{id:guid}"), Authorize(Policy = "entregas.administrar")]
@@ -41,9 +41,15 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         .OrderBy(x => x.Nombre)
         .Select(x => new { x.Id, x.Nombre, Rol = x.Roles.Any(r => r.Nombre == "ENTREGA") ? "ENTREGA" : "VENTAS" }).ToListAsync());
     [HttpGet("rutas"), Authorize(Policy = "entregas.administrar")]
-    public async Task<IActionResult> Rutas(int pagina = 1, int tamanoPagina = 20) => Ok(await db.Rutas.AsNoTracking().Vigentes()
+    public async Task<IActionResult> Rutas(Guid? id, string? ids, EstadoRuta? estado, int pagina = 1, int tamanoPagina = 20)
+    {
+        var lista = Consultas.Ids(ids);
+        return Ok(await RutasFiltradas(id, lista, estado).Paginar(pagina, tamanoPagina));
+    }
+    private IQueryable<Ruta> RutasFiltradas(Guid? id, Guid[]? lista, EstadoRuta? estado) => db.Rutas.AsNoTracking().Vigentes()
+        .Where(x => (id == null || x.Id == id) && (lista == null || lista.Contains(x.Id)) && (estado == null || x.Estado == estado))
         .Where(x => actor.GestionGlobal || actor.Principal.IsInRole("ADMINISTRADOR") || x.ResponsableId == actor.Id)
-        .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+        .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id);
     [HttpPost("rutas"), Authorize(Policy = "entregas.administrar")]
     public async Task<IActionResult> Ruta(RutaPeticion p) => StatusCode(201, new { Id = await servicio.CrearRuta(p) });
     /// <summary>Elimina una ruta: definitiva si no tiene entregas; si no, a la papelera. No mientras esté en reparto.</summary>
@@ -60,8 +66,14 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
     }
     [HttpGet("entregas"), Authorize(Policy = "entregas.atender")]
     // Incluye el código del pedido y el cliente: quien solo atiende sus entregas no consulta pedidos.
-    public async Task<IActionResult> Entregas(int pagina = 1, int tamanoPagina = 20) => Ok(await (
+    public async Task<IActionResult> Entregas(Guid? id, Guid? pedidoId, string? ids, EstadoEntrega? estado, int pagina = 1, int tamanoPagina = 20)
+    {
+        var lista = Consultas.Ids(ids);
+        return await ListarEntregas(id, pedidoId, lista, estado, pagina, tamanoPagina);
+    }
+    private async Task<IActionResult> ListarEntregas(Guid? id, Guid? pedidoId, Guid[]? lista, EstadoEntrega? estado, int pagina, int tamanoPagina) => Ok(await (
         from x in db.Entregas.AsNoTracking().Vigentes()
+        where (id == null || x.Id == id) && (pedidoId == null || x.PedidoId == pedidoId) && (lista == null || lista.Contains(x.Id)) && (estado == null || x.Estado == estado)
         where actor.GestionGlobal || actor.Principal.IsInRole("ADMINISTRADOR") || x.ResponsableId == actor.Id
         join p in db.Pedidos on x.PedidoId equals p.Id
         join c in db.Clientes on p.ClienteId equals c.Id

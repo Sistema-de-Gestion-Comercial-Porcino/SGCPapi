@@ -15,7 +15,13 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
                 "Cliente no encontrado.",
                 404).ConDetalle("ClienteId", null, "Registro " + p.Nombre);
         c.Nombre = p.Nombre.Trim();
-        c.Tipo = p.Tipo.Trim();
+        // El tipo sale del catálogo de tipos de cliente. Un cliente que ya tenía un tipo que luego se desactivó lo conserva.
+        var tipo = p.Tipo.Trim();
+        var delCatalogo = await db.TiposCliente.AsNoTracking().Where(x => x.Nombre == tipo).Select(x => new { x.Nombre, x.Activo }).FirstOrDefaultAsync();
+        if (delCatalogo is null || (!delCatalogo.Activo && c.Tipo != delCatalogo.Nombre))
+            throw ReglaException.EnCampo("TIPO_CLIENTE_INVALIDO", "Elige un tipo de cliente de la lista. Si falta uno, agrégalo en «Tipos de cliente».", "Tipo", p.Tipo);
+        c.Tipo = delCatalogo.Nombre;
+        c.Correo = p.Correo?.Trim().ToLowerInvariant() ?? "";
         c.Telefono = p.Telefono.Trim();
         c.Direccion = p.Direccion?.Trim() ?? "";
         var documento = System.Text.RegularExpressions.Regex.Replace(p.IdentificacionFiscal?.Trim().ToUpperInvariant() ?? "", @"\s+", "");
@@ -98,9 +104,11 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     private async Task VerificarPendientesAsync(Guid id, string quien, string accion)
     {
         var ahora = DateTime.UtcNow;
+        // Un pedido entregado ya no está abierto: lo que se deba se revisa como saldo (CLIENTE_CON_SALDO).
         var pedidos = await db.Pedidos.Where(x => x.ClienteId == id
             && x.EstadoComercial != EstadoComercial.CANCELADO
-            && x.EstadoComercial != EstadoComercial.CERRADO).Select(x => x.Codigo).ToArrayAsync();
+            && x.EstadoComercial != EstadoComercial.CERRADO
+            && !db.Entregas.Any(e => e.PedidoId == x.Id && e.Estado == EstadoEntrega.ENTREGADA)).Select(x => x.Codigo).ToArrayAsync();
         if (pedidos.Length > 0)
             throw new ReglaException("CLIENTE_CON_PEDIDOS",
                 accion == "desactivar" ? "Resuelve los pedidos pendientes antes de desactivar."

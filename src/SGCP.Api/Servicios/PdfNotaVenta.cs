@@ -18,6 +18,7 @@ internal static class PdfNotaVenta
 
     public static byte[] Crear(NotaVenta nota, string pedido, DateTime? entregado, decimal pagado, decimal saldo, DatosNegocio negocio)
     {
+        var credito = nota.Condicion == "CREDITO_ACORDADO";
         using var doc = new PdfDocument();
         doc.Info.Title = "Nota de venta " + nota.Codigo;
         doc.Info.Author = "SGCP";
@@ -118,6 +119,11 @@ internal static class PdfNotaVenta
                 Texto("Pedido:", bold, izq + 330, y + 17); Texto(pedido, normal, izq + 375, y + 17);
                 Texto("Entregado el:", bold, izq + 6, y + 32);
                 Texto(entregado is { } e ? HoraBolivia.Local(e).ToString("dd/MM/yyyy HH:mm", Cultura) : "—", normal, izq + 84, y + 32);
+                if (nota.Condicion is not null)
+                {
+                    Texto("Venta:", bold, izq + 330, y + 32);
+                    Texto(credito ? "Al crédito" : "Al contado", normal, izq + 375, y + 32);
+                }
                 y += 52;
             }
             else
@@ -164,7 +170,7 @@ internal static class PdfNotaVenta
         }
 
         // Total, importe en letras, pagos, motivo de anulación y firmas: siempre juntos, en una hoja nueva si no caben.
-        var altoPie = 150 + (nota.Anulada ? 16 : 0);
+        var altoPie = 150 + (nota.Anulada ? 16 : 0) + (credito ? 44 : 0);
         if (y + altoPie > abajo) NuevaPagina();
         y += 18;
         var xTotal = izq + anchos[0] + anchos[1] + anchos[2];
@@ -173,14 +179,35 @@ internal static class PdfNotaVenta
         Derecha(nota.Total.ToString("N2", Cultura), bold, xTotal + anchos[3], anchos[4] - 6, y + 1);
         y += 22;
         Texto("Son: " + ImporteEnLetras.Bolivianos(nota.Total), bold, izq, y); y += 17;
-        Texto("Pagado a la fecha: Bs " + pagado.ToString("N2", Cultura), normal, izq, y); y += 14;
-        Texto("Saldo: Bs " + saldo.ToString("N2", Cultura), bold, izq, y);
+        string Bs(decimal importe) => "Bs " + importe.ToString("N2", Cultura);
+        if (nota.Condicion is null)
+        {
+            // Notas emitidas antes del Sprint 6: no guardaron cómo se vendió; se muestra el estado de pago de hoy.
+            Texto("Pagado a la fecha: " + Bs(pagado), normal, izq, y); y += 14;
+            Texto("Saldo: " + Bs(saldo), bold, izq, y);
+        }
+        else if (!credito)
+        {
+            Texto("Venta al contado · pagado al entregar: " + Bs(nota.PagadoAlEmitir ?? 0), bold, izq, y);
+            if (nota.SaldoAlEmitir > 0) { y += 14; Texto("Por cobrar: " + Bs(nota.SaldoAlEmitir.Value), bold, izq, y); }
+        }
+        else
+        {
+            // La venta al crédito es una venta: se entrega y se documenta hoy; el saldo queda como deuda del cliente.
+            var vence = nota.Vencimiento is { } v ? HoraBolivia.Local(v).ToString("dd/MM/yyyy", Cultura) : "la fecha acordada";
+            Texto($"Venta al crédito · a cuenta: {Bs(nota.PagadoAlEmitir ?? 0)} · saldo a crédito: {Bs(nota.SaldoAlEmitir ?? 0)} · vence: {vence}", bold, izq, y);
+            y += 14;
+            Texto($"Pagos registrados hasta hoy: {Bs(pagado)} · saldo hoy: {Bs(saldo)}. Cada pago lleva su recibo (REC-…).", small, izq, y);
+            y += 24;
+            foreach (var renglon in Renglones($"Reconozco adeudar {Bs(nota.SaldoAlEmitir ?? 0)} ({ImporteEnLetras.Bolivianos(nota.SaldoAlEmitir ?? 0)}) por la mercadería de esta nota, que pagaré hasta el {vence}.", normal, der - izq))
+            { Texto(renglon, normal, izq, y); y += 12; }
+        }
         if (nota.Anulada) { y += 16; Texto("Motivo de la anulación: " + nota.MotivoAnulacion, bold, izq, y); }
         var firmaY = Math.Max(y + 60, abajo - 14);
         g.DrawLine(XPens.Black, izq + 25, firmaY, izq + 190, firmaY);
         g.DrawLine(XPens.Black, der - 190, firmaY, der - 25, firmaY);
         g.DrawString("Entregué conforme", small, negro, new XRect(izq + 25, firmaY + 4, 165, 12), XStringFormats.TopCenter);
-        g.DrawString("Recibí conforme", small, negro, new XRect(der - 190, firmaY + 4, 165, 12), XStringFormats.TopCenter);
+        g.DrawString(credito ? "Recibí conforme y reconozco la deuda" : "Recibí conforme", small, negro, new XRect(der - 210, firmaY + 4, 205, 12), XStringFormats.TopCenter);
 
         // Número de hoja cuando hay más de una (la última hoja aún tiene su XGraphics abierto).
         g.Dispose();

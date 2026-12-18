@@ -15,9 +15,10 @@ namespace SGCP.Api.Controllers;
 public class ProduccionController(SgcpContext db, ServicioProduccion servicio) : ControllerBase
 {
     [HttpGet("animales")]
-    public async Task<IActionResult> Animales(string? busqueda, EstadoAnimal? estado, int pagina = 1, int tamanoPagina = 20)
+    public async Task<IActionResult> Animales(string? busqueda, EstadoAnimal? estado, Guid? id, string? ids, int pagina = 1, int tamanoPagina = 20)
     {
-        var q = db.Animales.AsNoTracking().Vigentes();
+        var lista = Consultas.Ids(ids);
+        var q = db.Animales.AsNoTracking().Vigentes().Where(x => (id == null || x.Id == id) && (lista == null || lista.Contains(x.Id)));
         if (!string.IsNullOrWhiteSpace(busqueda))
             q = q.Where(x => x.Identificacion.Contains(busqueda.Trim()) || x.Proveedor.Contains(busqueda.Trim()));
         if (estado is not null)

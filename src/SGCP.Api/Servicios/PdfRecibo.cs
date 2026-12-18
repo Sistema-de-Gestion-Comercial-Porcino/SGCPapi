@@ -32,7 +32,7 @@ internal static class PdfRecibo
             g.DrawString($"{a.Pedido} · {a.Concepto}: Bs {a.Importe.ToString("N2", Cultura)}", normal, XBrushes.Black, x + 12, y);
             y += 18;
         }
-        g.DrawString("Medio: " + r.Medio, normal, XBrushes.Black, x, y); y += 24;
+        g.DrawString("Medio: " + r.Medio + (string.IsNullOrWhiteSpace(r.Comprobante) ? "" : " · comprobante " + r.Comprobante), normal, XBrushes.Black, x, y); y += 24;
         g.DrawString("Documento sin valor fiscal.", bold, XBrushes.Black, x, y); y += 18;
         g.DrawString("Saldo actual del cliente: Bs " + r.SaldoActualCliente.ToString("N2", Cultura), normal, XBrushes.Black, x, y);
         if (r.Tipo == "SENA" && r.PedidoCodigo is not null)

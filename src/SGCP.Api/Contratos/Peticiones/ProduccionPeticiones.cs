@@ -15,11 +15,13 @@ public record OrdenPeticion(TipoOrdenProduccion Tipo, Guid? AnimalId,
     DateTime InicioPrevisto, DateTime FinPrevisto, [StringLength(1000)] string Observacion = "",
     [MaxLength(100)] List<PrevisionPeticion>? Previsiones = null);
 public record PrevisionPeticion(Guid ProductoId, decimal CantidadEstimada, [Required, StringLength(20)] string Unidad);
-public record ResultadoPeticion(Guid ProductoId, [Required, StringLength(80)] string CodigoLote,
-    DateTime Vencimiento);
+/// <summary>Un producto obtenido. Sin <paramref name="CodigoLote"/>, el sistema numera el lote (LOT-001, LOT-002…).</summary>
+public record ResultadoPeticion(Guid ProductoId, [StringLength(80)] string? CodigoLote, DateTime Vencimiento);
 public record ConfirmarProduccionPeticion([Required, MinLength(1), MaxLength(100)] List<ResultadoPeticion> Resultados);
 public record InsumoPeticion(Guid ExistenciaId, decimal Cantidad, Guid ReferenciaUnica);
-public record LoteExternoPeticion(Guid ProductoId, [Required, StringLength(80)] string Codigo,
+/// <summary>Lote comprado a otro proveedor. Sin <paramref name="Codigo"/>, el sistema lo numera (LOT-…); la guía o factura del
+/// proveedor va en <paramref name="Referencia"/>.</summary>
+public record LoteExternoPeticion(Guid ProductoId, [StringLength(80)] string? Codigo,
     [Required, StringLength(180)] string Referencia, [Required, StringLength(500)] string Procedencia,
     DateTime FechaProduccion, DateTime Vencimiento);
 /// <summary>Pesaje de un lote. En kg o g se envían <paramref name="PesoBruto"/> y <paramref name="Tara"/>; en un lote por

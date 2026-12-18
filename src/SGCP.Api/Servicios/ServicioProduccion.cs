@@ -239,7 +239,9 @@ public class ServicioProduccion(SgcpContext db, UnidadTrabajo unidad, ActorActua
                 throw new ReglaException("PRODUCTO_NO_ACTIVO",
                     $"El producto “{producto.Nombre}” está inactivo: actívalo en Productos o quítalo de los resultados.", 409,
                     new { campo, valor = producto.Nombre, motivo = "Inactivo" });
-            var (lote, resultado) = fabricas.Para(orden.Tipo).Crear(orden, producto, r.CodigoLote, r.Vencimiento, origen);
+            // El código del lote lo pone el sistema (LOT-…) salvo que se envíe uno; la etiqueta impresa sale de aquí.
+            var codigoLote = string.IsNullOrWhiteSpace(r.CodigoLote) ? await codigos.SiguienteAsync("LOT") : r.CodigoLote.Trim();
+            var (lote, resultado) = fabricas.Para(orden.Tipo).Crear(orden, producto, codigoLote, r.Vencimiento, origen);
             db.Lotes.Add(lote);
             db.ResultadosProduccion.Add(resultado);
             ids.Add(lote.Id);

@@ -10,11 +10,17 @@ using SGCP.Api.Seguridad;
 
 namespace SGCP.Api.Servicios;
 
+public record RecordatorioCobro(Guid CondicionPagoId, Guid PedidoId, string Pedido, Guid ClienteId, string Cliente, string Telefono,
+    DateTime Vencimiento, decimal Saldo, string Estado, int DiasVencido, string Mensaje, string? EnlaceWhatsApp);
 public record SaldoCargo(Guid CargoId, Guid PedidoId, Guid ClienteId, TipoCargo Tipo, string Concepto,
-    decimal Importe, decimal Aplicado, decimal Saldo, string Condicion, DateTime? Vencimiento);
+    decimal Importe, decimal Aplicado, decimal Saldo, string Condicion, DateTime? Vencimiento, DateTime Fecha);
+/// <summary>Pago registrado: su número (REC-…), lo aplicado a cada cargo y si ya estaba registrado (el mismo envío llegó dos veces).</summary>
+public record SenaRegistrada(Guid Id, Guid PagoId, string Referencia, bool Repetido = false);
+public record PagoRegistrado(Guid Id, string Referencia, decimal Importe, List<AplicacionPeticion> Aplicaciones, bool Repetido = false);
 
 public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
-    ServicioAuditoria auditoria, SelectorCondicion estrategias, ServicioEliminacion eliminacion)
+    ServicioAuditoria auditoria, SelectorCondicion estrategias, ServicioEliminacion eliminacion, ServicioNotasVenta notas,
+    GeneradorCodigo codigos)
 {
     private static readonly System.Globalization.CultureInfo Bolivia = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
     public async Task<List<SaldoCargo>> Saldos(Guid? clienteId = null, Guid? pedidoId = null)
@@ -33,21 +39,27 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                                Cargo = c,
                                p.ClienteId
                            }).ToListAsync();
-        var ids = filas.Select(x => x.Cargo.Id).ToArray();
-        var pedidos = filas.Select(x => x.Cargo.PedidoId).Distinct().ToArray();
-        var pagos = await (from a in db.AplicacionesPago.AsNoTracking()
-                           join p in db.Pagos on a.PagoId equals p.Id
-                           where ids.Contains(a.CargoId) && !p.Anulado
-                           select a).ToListAsync();
-        var condiciones = await db.CondicionesPago.AsNoTracking().Where(x => pedidos.Contains(x.PedidoId) && x.Activa).ToDictionaryAsync(x => x.PedidoId);
+        // Rendimiento: las aplicaciones y condiciones se filtran con el mismo cliente o pedido en la base (antes se mandaba la
+        // lista de todos los cargos en un IN y se recorría por cargo), y se agrupan una sola vez.
+        var aplicaciones = (await (from a in db.AplicacionesPago.AsNoTracking()
+                                   join pg in db.Pagos on a.PagoId equals pg.Id
+                                   join c in db.Cargos on a.CargoId equals c.Id
+                                   join pe in db.Pedidos on c.PedidoId equals pe.Id
+                                   where !pg.Anulado && !c.Anulado && (clienteId == null || pe.ClienteId == clienteId) && (pedidoId == null || pe.Id == pedidoId)
+                                   select new { a.CargoId, a.Importe }).ToListAsync())
+            .GroupBy(x => x.CargoId).ToDictionary(g => g.Key, g => g.Sum(x => x.Importe));
+        var condiciones = await (from x in db.CondicionesPago.AsNoTracking()
+                                 join pe in db.Pedidos on x.PedidoId equals pe.Id
+                                 where x.Activa && (clienteId == null || pe.ClienteId == clienteId) && (pedidoId == null || pe.Id == pedidoId)
+                                 select x).ToDictionaryAsync(x => x.PedidoId);
         return filas.Select(x =>
         {
-            var aplicado = pagos.Where(p => p.CargoId == x.Cargo.Id).Sum(p => p.Importe);
+            var aplicado = aplicaciones.GetValueOrDefault(x.Cargo.Id);
             condiciones.TryGetValue(x.Cargo.PedidoId, out var condicion);
             var estado = condicion is null ? "SIN_ACUERDO" : condicion.Modalidad != FormaPago.CREDITO_ACORDADO ? "CONTADO" :
                 condicion.Vencimiento <= DateTime.UtcNow ? "CREDITO_VENCIDO" : "CREDITO_VIGENTE";
             return new SaldoCargo(x.Cargo.Id, x.Cargo.PedidoId, x.ClienteId, x.Cargo.Tipo,
-                x.Cargo.Concepto, x.Cargo.Importe, aplicado, x.Cargo.Importe - aplicado, estado, condicion?.Vencimiento);
+                x.Cargo.Concepto, x.Cargo.Importe, aplicado, x.Cargo.Importe - aplicado, estado, condicion?.Vencimiento, x.Cargo.Fecha);
         }).ToList();
     }
 
@@ -164,6 +176,8 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         entrega.ResueltaPorId = actor.Id;
         entrega.Version++;
         auditoria.Registrar("RESOLVER_ENTREGA " + p.Tipo + ": " + motivo, "Entrega", entrega.Id);
+        // Sprint 6: resuelta la entrega, la nota de venta sale sola.
+        await notas.EmitirAutomatica(entrega.PedidoId);
         return true;
     });
 
@@ -188,6 +202,22 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         }
         else if (p.ImporteAutorizado != 0 || p.Vencimiento is not null)
             throw new ReglaException("CONDICION_INVALIDA", "Contado no lleva importe de crédito ni vencimiento.", 400).ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
+        if (p.Modalidad == FormaPago.CREDITO_ACORDADO)
+        {
+            // Sprint 6: quien tiene un crédito vencido sin pagar no recibe otro; puede comprar al contado.
+            var vencida = await DeudaVencida(pedido.ClienteId, id);
+            if (vencida.Saldo > 0)
+                throw new ReglaException("CLIENTE_CON_DEUDA_VENCIDA",
+                    $"El cliente tiene Bs {vencida.Saldo.ToString("N2", Bolivia)} de crédito vencido ({string.Join(", ", vencida.Pedidos)}). Cobra esa deuda antes de darle otro crédito; puede comprar al contado.", 409)
+                    .ConDetalle("Modalidad", p.Modalidad, "Pedido " + pedido.Codigo);
+            // Sprint 6 (observación de la defensa): para cobrar a crédito, el cliente deja una garantía de al menos el 30 %.
+            var minima = Consultas.Dinero(p.ImporteAutorizado * ReglasNegocio.GarantiaMinimaCredito);
+            var garantias = (await db.Garantias.Where(x => x.PedidoId == id && x.Estado == EstadoGarantia.VIGENTE).Select(x => x.Importe).ToListAsync()).Sum();
+            if (garantias < minima)
+                throw new ReglaException("GARANTIA_REQUERIDA",
+                    $"Para vender a crédito registra una garantía de al menos Bs {minima.ToString("N2", Bolivia)} (30 % del crédito); hay Bs {garantias.ToString("N2", Bolivia)}.", 409)
+                    .ConDetalle("ImporteAutorizado", p.ImporteAutorizado, "Pedido " + pedido.Codigo);
+        }
         var anterior = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == id && x.Activa);
         if (anterior is not null)
         {
@@ -210,6 +240,82 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         return c.Id;
     });
 
+    /// <summary>Sprint 6 · Registra la garantía que deja el cliente para comprar a crédito.</summary>
+    public Task<Guid> RegistrarGarantia(Guid pedidoId, GarantiaPeticion p) => unidad.Ejecutar(async () =>
+    {
+        var pedido = await PedidoVigente(pedidoId);
+        Validar.Dinero(p.Importe);
+        if (string.IsNullOrWhiteSpace(p.Descripcion))
+            throw ReglaException.EnCampo("DESCRIPCION_REQUERIDA", "Describe la garantía: banco y número del cheque, bien prendado, etc.", "Descripcion");
+        var g = new Garantia
+        {
+            PedidoId = pedido.Id,
+            ClienteId = pedido.ClienteId,
+            Tipo = p.Tipo,
+            Importe = p.Importe,
+            Descripcion = p.Descripcion.Trim(),
+            Referencia = p.Referencia?.Trim() ?? "",
+            Fecha = DateTime.UtcNow,
+            ResponsableId = actor.Id
+        };
+        db.Garantias.Add(g);
+        auditoria.Registrar("REGISTRAR_GARANTIA " + p.Tipo, "Garantia", g.Id);
+        return g.Id;
+    });
+
+    /// <summary>Sprint 6 · Devuelve la garantía: solo con el pedido pagado del todo o cancelado.</summary>
+    public Task<bool> DevolverGarantia(Guid id, string motivo) => unidad.Ejecutar(async () =>
+    {
+        Validar.Motivo(motivo);
+        var g = await GarantiaVigente(id);
+        var pedido = (await db.Pedidos.FindAsync(g.PedidoId))!;
+        var saldo = await SaldoPedido(g.PedidoId);
+        if (pedido.EstadoComercial != EstadoComercial.CANCELADO && saldo > 0)
+            throw new ReglaException("GARANTIA_CON_SALDO", $"El pedido {pedido.Codigo} todavía debe Bs {saldo.ToString("N2", Bolivia)}: la garantía se devuelve al pagar todo.", 409)
+                .ConDetalle("Id", id, "Garantía del pedido " + pedido.Codigo);
+        Cerrar(g, EstadoGarantia.DEVUELTA, motivo);
+        auditoria.Registrar("DEVOLVER_GARANTIA", "Garantia", g.Id);
+        return true;
+    });
+
+    /// <summary>Sprint 6 · Ejecuta la garantía de un crédito vencido con saldo: se registra un pago por lo que cubre (hasta el
+    /// saldo) y se aplica a los cargos del pedido.</summary>
+    public Task<decimal> EjecutarGarantia(Guid id, string motivo) => unidad.Ejecutar(async () =>
+    {
+        Validar.Motivo(motivo);
+        var g = await GarantiaVigente(id);
+        var pedido = (await db.Pedidos.FindAsync(g.PedidoId))!;
+        var condicion = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == g.PedidoId && x.Activa);
+        var saldos = (await Saldos(pedidoId: g.PedidoId)).Where(x => x.Saldo > 0).OrderBy(x => x.Tipo).ThenBy(x => x.Concepto).ToList();
+        var saldo = await SaldoPedido(g.PedidoId);
+        if (condicion is null || condicion.Modalidad != FormaPago.CREDITO_ACORDADO || condicion.Vencimiento > DateTime.UtcNow || saldo <= 0)
+            throw new ReglaException("GARANTIA_NO_EJECUTABLE", $"Solo se ejecuta la garantía de un crédito vencido con saldo; el pedido {pedido.Codigo} no lo está.", 409)
+                .ConDetalle("Id", id, "Garantía del pedido " + pedido.Codigo);
+        var cobrar = Math.Min(g.Importe, saldo);
+        var pagoId = (await Pago(new PagoPeticion(pedido.ClienteId, cobrar, DateTime.UtcNow, "Garantía · " + g.Tipo.ToString().ToLowerInvariant(),
+            Repartir(saldos, cobrar), string.IsNullOrWhiteSpace(g.Referencia) ? null : g.Referencia))).Id;
+        g.PagoId = pagoId;
+        Cerrar(g, EstadoGarantia.EJECUTADA, motivo + (g.Importe > cobrar ? $" · Bs {(g.Importe - cobrar).ToString("N2", Bolivia)} a devolver al cliente" : ""));
+        auditoria.Registrar("EJECUTAR_GARANTIA", "Garantia", g.Id);
+        return cobrar;
+    });
+
+    private async Task<Garantia> GarantiaVigente(Guid id)
+    {
+        var g = await db.Garantias.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Garantía no encontrada.", 404);
+        if (g.Estado != EstadoGarantia.VIGENTE)
+            throw new ReglaException("GARANTIA_CERRADA", "La garantía ya fue " + (g.Estado == EstadoGarantia.DEVUELTA ? "devuelta." : "ejecutada."), 409);
+        return g;
+    }
+
+    private void Cerrar(Garantia g, EstadoGarantia estado, string motivo)
+    {
+        g.Estado = estado;
+        g.CerradaEn = DateTime.UtcNow;
+        g.CerradaPorId = actor.Id;
+        g.MotivoCierre = motivo.Trim();
+    }
+
     public async Task AutorizarDespacho(Guid id)
     {
         var condicion = await db.CondicionesPago.SingleOrDefaultAsync(x => x.PedidoId == id && x.Activa)
@@ -218,45 +324,115 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         estrategias.Para(condicion.Modalidad).Validar(condicion, saldo);
     }
 
-    public Task<Guid> Pago(PagoPeticion p) => unidad.Ejecutar(async () =>
+    /// <summary>Registra un pago. El número (REC-…) lo pone el sistema. Sin aplicaciones, el importe se reparte solo entre los
+    /// cargos con saldo, del más antiguo al más nuevo (los del pedido indicado, si se indica uno).</summary>
+    public Task<PagoRegistrado> Pago(PagoPeticion p) => unidad.Ejecutar(async () =>
     {
         Validar.Dinero(p.Importe);
         Validar.FechaReal(p.Fecha);
+        if (p.ClaveOperacion is { } clave && clave != Guid.Empty
+            && await db.Pagos.AsNoTracking().Where(x => x.ClaveOperacion == clave).Select(x => new { x.Id, x.ReferenciaUnica, x.ClienteId, x.Importe, x.Tipo })
+                .FirstOrDefaultAsync() is { } previo)
+        {
+            if (previo.ClienteId != p.ClienteId || previo.Importe != p.Importe || previo.Tipo != TipoPago.PAGO)
+                throw new ReglaException("CLAVE_REUTILIZADA", "Este formulario ya registró otro pago. Vuelve a abrirlo para registrar uno nuevo.", 409);
+            return new PagoRegistrado(previo.Id, previo.ReferenciaUnica, previo.Importe, [], true);
+        }
         if (!await db.Clientes.AnyAsync(x => x.Id == p.ClienteId))
             throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", p.ClienteId, "Cliente seleccionado");
-        if (p.Aplicaciones.Sum(x => x.Importe) != p.Importe || p.Aplicaciones.Select(x => x.CargoId).Distinct().Count() != p.Aplicaciones.Count)
-            throw new ReglaException("APLICACIONES_INVALIDAS", "Distribuye exactamente el pago entre cargos distintos.", 400).ConDetalle("Importe", p.Importe, "Operación de cobranza seleccionada");
         var saldos = await Saldos(p.ClienteId);
+        List<AplicacionPeticion> aplicaciones;
+        if (p.Aplicaciones is { Count: > 0 })
+        {
+            if (p.Aplicaciones.Sum(x => x.Importe) != p.Importe || p.Aplicaciones.Select(x => x.CargoId).Distinct().Count() != p.Aplicaciones.Count)
+                throw new ReglaException("APLICACIONES_INVALIDAS", "Distribuye exactamente el pago entre cargos distintos.", 400).ConDetalle("Importe", p.Importe, "Operación de cobranza seleccionada");
+            aplicaciones = p.Aplicaciones;
+        }
+        else
+        {
+            var alcance = saldos.Where(x => p.PedidoId == null || x.PedidoId == p.PedidoId).ToList();
+            var deuda = alcance.Sum(x => x.Saldo);
+            if (deuda <= 0)
+                throw ReglaException.EnCampo("SIN_SALDO", p.PedidoId is null ? "El cliente no tiene saldo pendiente." : "Ese pedido no tiene saldo pendiente.", "Importe", p.Importe, 409);
+            if (p.Importe > deuda)
+                throw ReglaException.EnCampo("PAGO_MAYOR_AL_SALDO",
+                    $"{(p.PedidoId is null ? "El cliente debe" : "El pedido debe")} Bs {deuda.ToString("N2", Bolivia)}; el pago no puede ser mayor.", "Importe", p.Importe);
+            aplicaciones = Repartir(alcance, p.Importe);
+        }
+        await ComprobanteLibre(p.Comprobante, p.Medio);
         var pago = new Pago
         {
             ClienteId = p.ClienteId,
-            ReferenciaUnica = p.ReferenciaUnica.Trim(),
+            ReferenciaUnica = await codigos.SiguienteAsync("REC"),
+            Comprobante = p.Comprobante?.Trim() ?? "",
+            ClaveOperacion = p.ClaveOperacion == Guid.Empty ? null : p.ClaveOperacion,
             Importe = p.Importe,
             Fecha = p.Fecha,
             Medio = p.Medio.Trim(),
             Tipo = TipoPago.PAGO,
             ResponsableId = actor.Id
         };
-        foreach (var a in p.Aplicaciones)
+        foreach (var a in aplicaciones)
         {
-            Validar.Dinero(a.Importe, $"Aplicaciones[{p.Aplicaciones.IndexOf(a)}].Importe");
+            var indice = aplicaciones.IndexOf(a);
+            Validar.Dinero(a.Importe, $"Aplicaciones[{indice}].Importe");
             var cargo = saldos.SingleOrDefault(x => x.CargoId == a.CargoId);
             if (cargo is null || cargo.Saldo < a.Importe)
                 throw new ReglaException("APLICACION_NO_VALIDA", cargo is null
                     ? "El cargo seleccionado no pertenece a este cliente o ya no está vigente. Selecciona un cargo de su cuenta."
                     : $"El cargo “{cargo.Concepto}” tiene Bs {cargo.Saldo.ToString("N2", Bolivia)} de saldo; intentas aplicar Bs {a.Importe.ToString("N2", Bolivia)}. Reduce el importe o revisa el cargo.")
-                    .ConDetalle($"Aplicaciones[{p.Aplicaciones.IndexOf(a)}].Importe", a.Importe, "Pago " + p.ReferenciaUnica);
+                    .ConDetalle($"Aplicaciones[{indice}].Importe", a.Importe, $"Pago de Bs {p.Importe.ToString("N2", Bolivia)}");
             db.AplicacionesPago.Add(new AplicacionPago { PagoId = pago.Id, CargoId = a.CargoId, Importe = a.Importe, Fecha = DateTime.UtcNow });
         }
         db.Pagos.Add(pago);
-        auditoria.Registrar("REGISTRAR_PAGO", "Pago", pago.Id);
-        return pago.Id;
+        auditoria.Registrar("REGISTRAR_PAGO " + pago.ReferenciaUnica, "Pago", pago.Id);
+        return new PagoRegistrado(pago.Id, pago.ReferenciaUnica, pago.Importe, aplicaciones);
     });
 
-    public Task<Guid> Sena(SenaPeticion p) => unidad.Ejecutar(async () =>
+    /// <summary>El mismo comprobante del banco (transferencia, QR o cheque) no se registra dos veces con el mismo medio: sería
+    /// cobrar dos veces la misma operación.</summary>
+    private async Task ComprobanteLibre(string? comprobante, string medio)
+    {
+        if (string.IsNullOrWhiteSpace(comprobante))
+            return;
+        var c = comprobante.Trim();
+        var m = medio.Trim();
+        var previo = await db.Pagos.AsNoTracking().Where(x => !x.Anulado && x.Comprobante == c && x.Medio == m)
+            .Select(x => x.ReferenciaUnica).FirstOrDefaultAsync();
+        if (previo is not null)
+            throw ReglaException.EnCampo("COMPROBANTE_REPETIDO",
+                $"El comprobante {c} ({m}) ya está registrado en el recibo {previo}. Revisa que no sea el mismo pago.", "Comprobante", c, 409);
+    }
+
+    /// <summary>Reparte un importe entre los cargos con saldo, del más antiguo al más nuevo (dentro de un pedido, primero los
+    /// productos y después los servicios).</summary>
+    public static List<AplicacionPeticion> Repartir(IEnumerable<SaldoCargo> saldos, decimal importe)
+    {
+        var aplicaciones = new List<AplicacionPeticion>();
+        var resto = importe;
+        foreach (var c in saldos.Where(x => x.Saldo > 0).OrderBy(x => x.Fecha).ThenBy(x => x.PedidoId).ThenBy(x => x.Tipo).ThenBy(x => x.Concepto))
+        {
+            if (resto <= 0)
+                break;
+            var parte = Math.Min(c.Saldo, resto);
+            aplicaciones.Add(new AplicacionPeticion(c.CargoId, parte));
+            resto -= parte;
+        }
+        return aplicaciones;
+    }
+
+    public Task<SenaRegistrada> Sena(SenaPeticion p) => unidad.Ejecutar(async () =>
     {
         Validar.Dinero(p.Importe);
         Validar.FechaReal(p.Fecha);
+        if (p.ClaveOperacion is { } clave && clave != Guid.Empty
+            && await (from pg in db.Pagos.AsNoTracking() join sn in db.Senas on pg.Id equals sn.PagoId
+                      where pg.ClaveOperacion == clave select new { sn.Id, sn.PedidoId, pg.Importe, PagoId = pg.Id, pg.ReferenciaUnica }).FirstOrDefaultAsync() is { } previa)
+        {
+            if (previa.PedidoId != p.PedidoId || previa.Importe != p.Importe)
+                throw new ReglaException("CLAVE_REUTILIZADA", "Este formulario ya registró otra seña. Vuelve a abrirlo para registrar una nueva.", 409);
+            return new SenaRegistrada(previa.Id, previa.PagoId, previa.ReferenciaUnica, true);
+        }
         var pedido = await PedidoVigente(p.PedidoId);
         // H-07 (decisión del equipo): la seña no supera el saldo del pedido, descontadas las señas que aún esperan aplicarse.
         var saldo = (await Saldos(pedidoId: pedido.Id)).Sum(x => x.Saldo);
@@ -269,10 +445,13 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         if (p.Importe > disponible)
             throw new ReglaException("SENA_MAYOR_AL_SALDO",
                 $"La seña (Bs {p.Importe.ToString("N2", Bolivia)}) no puede superar el saldo del pedido sin señas pendientes (Bs {Math.Max(disponible, 0).ToString("N2", Bolivia)}).", 400).ConDetalle("Importe", p.Importe, "Pedido " + pedido.Codigo);
+        await ComprobanteLibre(p.Comprobante, p.Medio);
         var pago = new Pago
         {
             ClienteId = pedido.ClienteId,
-            ReferenciaUnica = p.ReferenciaUnica.Trim(),
+            ReferenciaUnica = await codigos.SiguienteAsync("REC"),
+            Comprobante = p.Comprobante?.Trim() ?? "",
+            ClaveOperacion = p.ClaveOperacion == Guid.Empty ? null : p.ClaveOperacion,
             Importe = p.Importe,
             Fecha = p.Fecha,
             Medio = p.Medio.Trim(),
@@ -282,8 +461,8 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         var sena = new Sena { PedidoId = pedido.Id, PagoId = pago.Id };
         db.Pagos.Add(pago);
         db.Senas.Add(sena);
-        auditoria.Registrar("RECIBIR_SENA", "Sena", sena.Id);
-        return sena.Id;
+        auditoria.Registrar("RECIBIR_SENA " + pago.ReferenciaUnica, "Sena", sena.Id);
+        return new SenaRegistrada(sena.Id, pago.Id, pago.ReferenciaUnica);
     });
 
     public Task<bool> AplicarSena(Guid id, Guid cargoId) => unidad.Ejecutar(async () =>
@@ -478,6 +657,60 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                 409, new { campo = "id", valor = id, motivo = "Abierto con gestiones" });
         return eliminacion.Eliminar(seguimiento, "SeguimientoCobro", id, motivo, ServicioEliminacion.Vinculos((gestiones, "gestiones de cobro")));
     });
+
+    /// <summary>Sprint 6 · Saldo de los créditos vencidos del cliente (sin contar el pedido indicado) y sus códigos de pedido.</summary>
+    public async Task<(decimal Saldo, List<string> Pedidos)> DeudaVencida(Guid clienteId, Guid? excepto = null)
+    {
+        var ahora = DateTime.UtcNow;
+        var vencidos = await (from c in db.CondicionesPago
+                              join pe in db.Pedidos on c.PedidoId equals pe.Id
+                              where c.Activa && c.Modalidad == FormaPago.CREDITO_ACORDADO && c.Vencimiento < ahora
+                                    && pe.ClienteId == clienteId && pe.Id != excepto && pe.EstadoComercial != EstadoComercial.CANCELADO
+                              select new { pe.Id, pe.Codigo }).ToListAsync();
+        if (vencidos.Count == 0)
+            return (0, []);
+        var saldos = (await Saldos(clienteId: clienteId)).Where(s => vencidos.Any(v => v.Id == s.PedidoId)).ToList();
+        var conDeuda = vencidos.Where(v => saldos.Where(s => s.PedidoId == v.Id).Sum(s => s.Saldo) > 0).Select(v => v.Codigo).ToList();
+        return (conDeuda.Count == 0 ? 0 : saldos.Where(s => vencidos.Any(v => v.Id == s.PedidoId && conDeuda.Contains(v.Codigo))).Sum(s => s.Saldo), conDeuda);
+    }
+
+    /// <summary>Sprint 6 · Recordatorios de cobro: créditos con saldo vencidos o que vencen en los próximos días, con el mensaje
+    /// y el enlace de WhatsApp listos para enviar.</summary>
+    public async Task<List<RecordatorioCobro>> Recordatorios(int dias)
+    {
+        var ahora = DateTime.UtcNow;
+        var limite = ahora.AddDays(Math.Clamp(dias, 0, 60));
+        var creditos = await (from c in db.CondicionesPago
+                              join pe in db.Pedidos on c.PedidoId equals pe.Id
+                              join cl in db.Clientes on pe.ClienteId equals cl.Id
+                              where c.Activa && c.Modalidad == FormaPago.CREDITO_ACORDADO && c.Vencimiento != null && c.Vencimiento <= limite
+                                    && pe.EstadoComercial != EstadoComercial.CANCELADO && pe.EliminadoEn == null
+                              select new { CondicionId = c.Id, PedidoId = pe.Id, pe.Codigo, ClienteId = cl.Id, cl.Nombre, cl.Telefono, Vencimiento = c.Vencimiento!.Value }).ToListAsync();
+        var ids = creditos.Select(x => x.PedidoId).ToList();
+        var saldos = (await Saldos()).Where(s => ids.Contains(s.PedidoId)).GroupBy(s => s.PedidoId).ToDictionary(g => g.Key, g => g.Sum(s => s.Saldo));
+        return creditos.Where(c => saldos.GetValueOrDefault(c.PedidoId) > 0).Select(c =>
+        {
+            var saldo = saldos[c.PedidoId];
+            var vencido = c.Vencimiento < ahora;
+            var fecha = HoraBolivia.Local(c.Vencimiento).ToString("dd/MM/yyyy");
+            var mensaje = vencido
+                ? $"Hola {c.Nombre}, le recordamos que el pedido {c.Codigo} venció el {fecha} y tiene un saldo de Bs {saldo.ToString("N2", Bolivia)}. Por favor, regularice su pago. Gracias."
+                : $"Hola {c.Nombre}, le recordamos que el pedido {c.Codigo} vence el {fecha} con un saldo de Bs {saldo.ToString("N2", Bolivia)}. Gracias por su preferencia.";
+            var telefono = TelefonoWhatsApp(c.Telefono);
+            return new RecordatorioCobro(c.CondicionId, c.PedidoId, c.Codigo, c.ClienteId, c.Nombre, c.Telefono, c.Vencimiento, saldo,
+                vencido ? "VENCIDO" : "POR_VENCER", vencido ? (int)(ahora - c.Vencimiento).TotalDays : 0, mensaje,
+                telefono is null ? null : $"https://wa.me/{telefono}?text={Uri.EscapeDataString(mensaje)}");
+        }).OrderByDescending(x => x.Estado == "VENCIDO").ThenBy(x => x.Vencimiento).ToList();
+    }
+
+    /// <summary>Número para wa.me: solo dígitos y con el código de Bolivia (591) si el teléfono es local de 8 dígitos.</summary>
+    public static string? TelefonoWhatsApp(string telefono)
+    {
+        var digitos = new string((telefono ?? "").Where(char.IsDigit).ToArray());
+        if (digitos.Length == 8)
+            return "591" + digitos;
+        return digitos.Length >= 10 && digitos.Length <= 15 ? digitos : null;
+    }
 
     private async Task<decimal> SaldoPedido(Guid pedidoId) => (await Saldos(pedidoId: pedidoId)).Sum(x => x.Saldo);
 

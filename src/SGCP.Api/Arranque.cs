@@ -70,6 +70,10 @@ public static class Arranque
         b.Services.AddScoped<SGCP.Api.Patrones.Comercial.IEstrategiaCondicion, SGCP.Api.Patrones.Comercial.CondicionContado>();
         b.Services.AddScoped<SGCP.Api.Patrones.Comercial.IEstrategiaCondicion, SGCP.Api.Patrones.Comercial.CondicionCredito>();
         b.Services.AddScoped<ServicioInventario>();
+        b.Services.AddScoped<ServicioFidelidad>();
+        b.Services.AddScoped<ServicioNotasVenta>();
+        b.Services.AddScoped<ServicioPortalClientes>();
+        b.Services.AddScoped<ServicioVentaRapida>();
         b.Services.AddScoped<ServicioCamaras>();
         b.Services.AddScoped<SGCP.Api.Patrones.Produccion.SelectorFabrica>();
         b.Services.AddScoped<SGCP.Api.Patrones.Produccion.FabricaResultado, SGCP.Api.Patrones.Produccion.FabricaFaeneo>();

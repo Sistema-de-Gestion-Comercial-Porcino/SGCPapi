@@ -15,7 +15,8 @@ namespace SGCP.Api.Controllers;
 public class PedidosOperativosController(SgcpContext db) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> Listar(int pagina = 1, int tamanoPagina = 20) => Ok(await db.Pedidos.AsNoTracking()
+    public async Task<IActionResult> Listar(Guid? id, int pagina = 1, int tamanoPagina = 20) => Ok(await db.Pedidos.AsNoTracking()
+        .Where(x => id == null || x.Id == id)
         .Where(x => x.EstadoComercial == EstadoComercial.CONFIRMADO && !db.Entregas.Any(e => e.PedidoId == x.Id && e.Estado != EstadoEntrega.PREPARADA))
         .OrderBy(x => x.FechaComprometida).ThenBy(x => x.Id)
         .Select(x => new

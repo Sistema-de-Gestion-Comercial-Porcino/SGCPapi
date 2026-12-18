@@ -108,11 +108,5 @@ public class ErroresMiddleware(RequestDelegate siguiente, ILogger<ErroresMiddlew
     /// SQL Server lo entrega envuelto (InvalidOperationException → DbUpdateException → SqlException); MySQL, directo.
     /// MySQL: 1213 interbloqueo, 1205 espera agotada. SQL Server: 1205 interbloqueo, 1222 espera agotada.
     /// </summary>
-    private static bool EsInterbloqueo(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-            if (e is MySqlException { Number: 1213 or 1205 } || e is Microsoft.Data.SqlClient.SqlException { Number: 1205 or 1222 })
-                return true;
-        return false;
-    }
+    private static bool EsInterbloqueo(Exception? e) => ErroresBaseDatos.EsInterbloqueo(e);
 }

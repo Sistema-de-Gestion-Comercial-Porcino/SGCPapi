@@ -442,6 +442,9 @@ public static class Sprints234
         async Task Reservar(string ped)
         {
             var detalle = Id((await Ok("GET", "pedidos/" + ped))["detalles"]![0]!);
+            // Sprint 6: la confirmación ya reservó sola los 2 kg; aquí se prueba la reserva a mano de la entrada 1.
+            foreach (var r in (await Ok("GET", "reservas?detallePedidoId=" + detalle))["elementos"]!.AsArray().Where(x => x!["estado"]!.ToString() == "ACTIVA"))
+                await Ok("POST", "reservas/" + Id(r!) + "/liberar", new { motivo = "Prueba: reserva a mano de la entrada 1" });
             await Ok("POST", "reservas", new
             {
                 detallePedidoId = detalle,
@@ -485,7 +488,7 @@ public static class Sprints234
         var sena = Id(await Ok("POST", "senas", new
         {
             pedidoId = pedido,
-            referenciaUnica = "SENA234",
+            comprobante = "SENA234",
             importe = 20.25m,
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
@@ -493,7 +496,7 @@ public static class Sprints234
         Check(await Error("SENA_MAYOR_AL_SALDO", "POST", "senas", new
         {
             pedidoId = pedido,
-            referenciaUnica = "SENA-EXCESO",
+            comprobante = "SENA-EXCESO",
             importe = 5000,
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
@@ -501,7 +504,7 @@ public static class Sprints234
         Check(await Error("SENA_MAYOR_AL_SALDO", "POST", "senas", new
         {
             pedidoId = pedido,
-            referenciaUnica = "SENA-EXCESO2",
+            comprobante = "SENA-EXCESO2",
             importe = 80.50m,
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
@@ -514,16 +517,16 @@ public static class Sprints234
         {
             cargoId = Id(cargo)
         }), "Seña se aplica una sola vez");
-        var referenciaRepetida = await Call("POST", "senas", new { pedidoId = pedido, referenciaUnica = "SENA234", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo" });
-        Check(referenciaRepetida.Json?["codigo"]?.ToString() == "REGISTRO_DUPLICADO" && referenciaRepetida.Json?["mensaje"]?.ToString()?.Contains("referencia") == true,
-            "M-04 · Una referencia de seña repetida dice que la referencia está repetida");
+        var referenciaRepetida = await Call("POST", "senas", new { pedidoId = pedido, comprobante = "SENA234", importe = 1, fecha = DateTime.UtcNow, medio = "Efectivo" });
+        Check(referenciaRepetida.Json?["codigo"]?.ToString() == "COMPROBANTE_REPETIDO" && referenciaRepetida.Json?["mensaje"]?.ToString()?.Contains("REC-") == true,
+            "M-04 · Un comprobante de seña repetido dice en qué recibo ya está registrado");
         var senaListada = (await Ok("GET", "senas?pedidoId=" + pedido))["elementos"]!.AsArray().Single(x => Id(x!) == sena)!;
         Check(senaListada["estado"]!.ToString() == "APLICADA" && senaListada["aplicadaA"]!.ToString() == cargo["concepto"]!.ToString(),
             "H-08 · La lista de señas dice que la seña ya se aplicó y a qué cargo");
         await Ok("POST", "pagos", new
         {
             clienteId = cliente,
-            referenciaUnica = "PAGO234",
+            comprobante = "PAGO234",
             importe = 10.25m,
             fecha = DateTime.UtcNow,
             medio = "Transferencia",
@@ -591,12 +594,15 @@ public static class Sprints234
             vencimiento = DateTime.UtcNow.AddDays(10)
         }), "H-06 · Crédito mayor que el saldo del pedido se rechaza");
         foreach (var ped in new[] { pedido, pedido2, pedidoAjeno })
+        {
+            await Ok("POST", "pedidos/" + ped + "/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
             await Ok("POST", "pedidos/" + ped + "/condiciones-pago", new
             {
                 modalidad = "CREDITO_ACORDADO",
                 importeAutorizado = (await Ok("GET", "saldos?pedidoId=" + ped))["total"]!.GetValue<decimal>(),
                 vencimiento = DateTime.UtcNow.AddDays(10)
             });
+        }
         foreach (var e in new[] { entrega, entrega2, entregaAjena })
             await Ok("POST", "entregas/" + e + "/despachar");
         Check((await Ok("GET", "saldos?pedidoId=" + pedido))["total"]!.GetValue<decimal>() == 60.25m, "Autorizar crédito no cobra ni liquida deuda");
@@ -674,6 +680,12 @@ public static class Sprints234
         var recepcion = sincronizada["resultados"]![0]!["recepcionId"]!.ToString();
         var recepcionConsultada = await Ok("GET", "recepciones/" + recepcion);
         Check(recepcionConsultada["recepcion"]!["pesoRecibido"]!.GetValue<decimal>() == 2.000m && recepcionConsultada["recepcion"]!["unidad"]!.ToString() == "kg", "Recepción conserva peso real y unidad");
+        await using (var alcance = app.Services.CreateAsyncScope())
+        {
+            var contexto = alcance.ServiceProvider.GetRequiredService<SgcpContext>();
+            var pedidoEntregado = (await contexto.Entregas.SingleAsync(x => x.Id == Guid.Parse(entrega))).PedidoId;
+            Check(await contexto.NotasVenta.CountAsync(x => x.PedidoId == pedidoEntregado && !x.Anulada) == 1, "Sprint 6 · La recepción conforme emite sola la nota de venta, una sola vez aunque se reintente");
+        }
         Check(!recepcionConsultada.ToJsonString().Contains("saldo", StringComparison.OrdinalIgnoreCase), "Repartidor consulta la evidencia sin saldo comercial");
         using (var suya = await http.GetAsync("entregas/" + entrega + "/constancia"))
             Check(suya.IsSuccessStatusCode && (await suya.Content.ReadAsByteArrayAsync()).AsSpan(0, 4).SequenceEqual("%PDF"u8), "H-14 · El repartidor abre la constancia de su propia entrega");
@@ -869,6 +881,7 @@ public static class Sprints234
         }), "Transporte de ruta pendiente no se desactiva");
         var pedidoRuta = await Pedido(cliente);
         await Reservar(pedidoRuta);
+        await Ok("POST", "pedidos/" + pedidoRuta + "/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
         await Ok("POST", "pedidos/" + pedidoRuta + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
@@ -942,7 +955,7 @@ public static class Sprints234
         var senaCancelacion = Id(await Ok("POST", "senas", new
         {
             pedidoId = pedidoCancelacion,
-            referenciaUnica = "SENA-CANCELAR",
+            comprobante = "SENA-CANCELAR",
             importe = 5.25m,
             fecha = DateTime.UtcNow,
             medio = "Efectivo"
@@ -1050,6 +1063,7 @@ public static class Sprints234
             Console.WriteLine("VOLUMEN: " + volumen["filas"]!.AsArray().Count + " pedidos; " + reloj.ElapsedMilliseconds + " ms (API HTTP + JSON).");
         }
         var pedidoCobro = await Pedido(cliente);
+        await Ok("POST", "pedidos/" + pedidoCobro + "/garantias", new { tipo = "CHEQUE", importe = 100000, descripcion = "Cheque de garantía de prueba" });
         await Ok("POST", "pedidos/" + pedidoCobro + "/condiciones-pago", new
         {
             modalidad = "CREDITO_ACORDADO",
@@ -1084,7 +1098,7 @@ public static class Sprints234
         await Ok("POST", "pagos", new
         {
             clienteId = cliente,
-            referenciaUnica = "PAGO-COBRO-" + Guid.NewGuid().ToString("N")[..12],
+            comprobante = "PAGO-COBRO-" + Guid.NewGuid().ToString("N")[..12],
             importe = saldoCobro,
             fecha = DateTime.UtcNow,
             medio = "Transferencia",

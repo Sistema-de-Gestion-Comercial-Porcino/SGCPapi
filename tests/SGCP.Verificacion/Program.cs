@@ -328,6 +328,7 @@ try
     // Se ejecuta también cuando no se solicita --s234-sqlite.
     await ErroresYTablero.Ejecutar(http);
     await NotasVenta.Ejecutar(http);
+    await ObservacionesDefensa.Ejecutar(http, cadena is not null);
 }
 finally
 {

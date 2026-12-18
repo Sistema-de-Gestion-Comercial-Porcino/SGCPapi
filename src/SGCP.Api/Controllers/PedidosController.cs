@@ -20,6 +20,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     /// <param name="estadoComercial">Estado comercial del pedido.</param>
     /// <param name="clienteId">Identificador del cliente.</param>
     /// <param name="estadoEntrega">Estado de la entrega del pedido (PREPARADA, DESPACHADA, OBSERVADA, ENTREGADA, CANCELADA).</param>
+    /// <param name="ids">Identificadores separados por coma, para traer solo esos pedidos.</param>
+    /// <param name="sinEntrega">Solo los pedidos que todavía no tienen entrega.</param>
     /// <param name="pagina">Número de página desde 1.</param>
     /// <param name="tamanoPagina">Cantidad por página. Admite 10, 20, 50 o 100.</param>
     /// <response code="400">Un filtro o la paginación no tiene un valor válido.</response>
@@ -30,10 +32,17 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             EstadoComercial? estadoComercial,
             Guid? clienteId,
             EstadoEntrega? estadoEntrega,
+            string? ids = null,
+            bool? sinEntrega = null,
             int pagina = 1,
             int tamanoPagina = 20)
     {
         var q = db.Pedidos.AsNoTracking().Vigentes();
+        // Para que una pantalla pida solo los pedidos que muestra (ids) o los que esperan entrega, sin traer el historial completo.
+        if (Consultas.Ids(ids) is { } lista)
+            q = q.Where(x => lista.Contains(x.Id));
+        if (sinEntrega == true)
+            q = q.Where(x => !db.Entregas.Any(e => e.PedidoId == x.Id && e.Estado != EstadoEntrega.CANCELADA && e.EliminadoEn == null));
         if (actor.Comprador)
             q = q.Where(x => x.ClienteId == actor.ClienteId);
         if (clienteId is not null)
@@ -77,6 +86,11 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
         var costos = actor.Tiene("costos.consultar") && !actor.Comprador;
         var entrega = await db.Entregas.AsNoTracking().Where(e => e.PedidoId == id)
             .Select(e => new { e.Id, e.Estado, e.Version, e.ObservacionRecepcion, e.ResolucionComercial, e.ResueltaEn }).FirstOrDefaultAsync();
+        // Sprint 6: cuánto de cada línea ya está reservado y cuánto falta producir.
+        var detalleIds = p.Detalles.Select(x => x.Id).ToArray();
+        var reservas = await db.Reservas.AsNoTracking()
+            .Where(r => detalleIds.Contains(r.DetallePedidoId) && (r.Estado == EstadoReserva.ACTIVA || r.Estado == EstadoReserva.CONSUMIDA))
+            .Select(r => new { r.DetallePedidoId, r.Cantidad }).ToListAsync();
         return Ok(new
         {
             p.Id,
@@ -100,6 +114,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             p.MotivoCancelacion,
             CostoEstimadoConfirmado = costos ? (decimal?)p.CostoEstimadoConfirmado : null,
             MargenEstimadoConfirmado = costos ? (decimal?)p.MargenEstimadoConfirmado : null,
+            p.DescuentoFidelidad,
             Total = Consultas.Dinero(p.Detalles.Sum(x => x.CantidadConfirmada * x.PrecioAcordado)),
             Detalles = p.Detalles.Select(x => new
             {
@@ -108,6 +123,9 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
                 Producto = x.Producto.Nombre,
                 x.CantidadSolicitada,
                 x.CantidadConfirmada,
+                x.CantidadAcordada,
+                Reservado = reservas.Where(r => r.DetallePedidoId == x.Id).Sum(r => r.Cantidad),
+                Falta = x.Estado == EstadoDetalle.CANCELADO ? 0 : Math.Max(0, x.CantidadConfirmada - reservas.Where(r => r.DetallePedidoId == x.Id).Sum(r => r.Cantidad)),
                 x.Unidad,
                 x.PrecioAcordado,
                 CostoReferenciaAcordado = costos ? (decimal?)x.CostoReferenciaAcordado : null,
@@ -128,11 +146,30 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> Confirmar(PedidoPeticion p) => StatusCode(201,
-            new
-            {
-                Id = await servicio.ConfirmarAsync(p)
-            });
+    public async Task<IActionResult> Confirmar(PedidoPeticion p)
+    {
+        // Sprint 6: además del Id, qué se reservó solo y qué falta producir de cada línea.
+        var r = await servicio.Confirmar(p);
+        return StatusCode(201, new { r.Id, r.Codigo, Lineas = r.Lineas, r.DescuentoFidelidad });
+    }
+    /// <summary>Sprint 6 · Ajusta un pedido confirmado antes de prepararlo, con acuerdo del cliente: cada línea baja a su nueva
+    /// cantidad o sale del pedido (0). Libera y vuelve a reservar, y el cargo pasa a lo que se entrega.</summary>
+    /// <response code="400">Cantidades inválidas, sin cambios, o el ajuste quitaría todo el pedido.</response>
+    /// <response code="409">El pedido no está confirmado, ya tiene entrega o la línea tiene pagos por más de lo que quedaría.</response>
+    [HttpPost("{id:guid}/ajustar"), Authorize(Policy = "pedidos.administrar")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Ajustar(Guid id, AjustePedidoPeticion p) => Ok(await servicio.Ajustar(id, p));
+
+    /// <summary>Sprint 6 · Con acuerdo del cliente, cada línea incompleta baja a lo ya reservado (las que no tienen nada salen),
+    /// para entregar lo que hay sin esperar la producción.</summary>
+    [HttpPost("{id:guid}/entregar-lo-reservado"), Authorize(Policy = "pedidos.administrar")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> EntregarLoReservado(Guid id, MotivoPeticion p) => Ok(await servicio.EntregarLoReservado(id, p.Motivo));
+
     /// <summary>Cancela un pedido confirmado y registra el motivo.</summary>
     /// <param name="id">Identificador del pedido.</param>
     /// <param name="p">Motivo de la cancelación.</param>

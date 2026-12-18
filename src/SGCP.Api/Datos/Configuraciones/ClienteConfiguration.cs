@@ -12,6 +12,7 @@ public class ClienteConfiguration : IEntityTypeConfiguration<Cliente>
         b.Property(x => x.Nombre).HasMaxLength(120).IsRequired();
         b.Property(x => x.Tipo).HasMaxLength(60);
         b.Property(x => x.Telefono).HasMaxLength(30);
+        b.Property(x => x.Correo).HasMaxLength(180).HasDefaultValue("");
         b.Property(x => x.Direccion).HasMaxLength(250);
         b.Property(x => x.IdentificacionFiscal).HasMaxLength(40);
         b.Property(x => x.TipoDocumento).HasMaxLength(20).HasDefaultValue("SIN_ESPECIFICAR");

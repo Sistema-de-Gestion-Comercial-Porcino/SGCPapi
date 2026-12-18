@@ -121,9 +121,33 @@ public static class DatosIniciales
             }
         }
         await db.SaveChangesAsync();
+        await TiposCliente(db);
         await CorregirCargosAnteriores(db);
         await CamarasDesdeUbicaciones(db);
         await tx.CommitAsync();
+    }
+
+    /// <summary>Catálogo de tipos de cliente: los que el sistema ofrecía fijos hasta el Sprint 6 y los que ya usan los clientes
+    /// registrados. Idempotente: solo agrega los que faltan.</summary>
+    private static async Task TiposCliente(SgcpContext db)
+    {
+        (string Nombre, string Descripcion)[] base_ =
+        [
+            ("Consumidor final", "Familias y personas que compran para su casa"),
+            ("Restaurante", "Restaurantes y parrilladas"),
+            ("Pensión", "Pensiones y comedores que sirven almuerzos"),
+            ("Chicharronería", "Negocios de chicharrón y comida de cerdo"),
+            ("Snack", "Snacks, puestos de comida rápida y salteñerías"),
+            ("Carnicería", "Carnicerías y frigoríficos que revenden al público"),
+            ("Revendedor", "Comerciantes de mercado que revenden por mayor"),
+            ("Eventos y catering", "Fiestas, prestes y servicios de catering")
+        ];
+        var existentes = (await db.TiposCliente.Select(x => x.Nombre).ToListAsync()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var usados = await db.Clientes.Where(x => x.Tipo != "").Select(x => x.Tipo).Distinct().ToListAsync();
+        foreach (var (nombre, descripcion) in base_.Concat(usados.Select(x => (x, ""))))
+            if (existentes.Add(nombre))
+                db.TiposCliente.Add(new TipoCliente { Nombre = nombre, Descripcion = descripcion, CreadoEn = DateTime.UtcNow });
+        await db.SaveChangesAsync();
     }
 
     // Corrección de datos de los pedidos registrados antes de H-02 y M-06 (v5.1.22). Es idempotente: una

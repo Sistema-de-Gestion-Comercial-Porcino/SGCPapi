@@ -68,7 +68,8 @@ public static class AlertasCamarasVerificacion
             await Ok("POST", $"cotizaciones/{cotizacion}/aceptar");
             var pedido = (await Ok("POST", "pedidos", new { cotizacionId = cotizacion, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CONTADO" }))["id"]!.ToString();
             var detalle = (await Ok("GET", "pedidos/" + pedido))["detalles"]!.AsArray().Single()!["id"]!.ToString();
-            await Ok("POST", "reservas", new { detallePedidoId = detalle, existenciaId = fisica.Existencia, cantidad = 10 });
+            // Sprint 6: con stock en la cámara, la confirmación reserva sola los 10 kg.
+            Check((await Ok("GET", "pedidos/" + pedido))["detalles"]!.AsArray().Single()!["reservado"]!.GetValue<decimal>() == 10, "La confirmación reserva sola el stock que hay");
             Check(Alerta(await Ok("GET", "tablero"), mixta, ocupacion) is not null, "Reservar stock no libera espacio físico de una cámara");
 
             var fecha = DateTime.UtcNow.AddMinutes(-10);

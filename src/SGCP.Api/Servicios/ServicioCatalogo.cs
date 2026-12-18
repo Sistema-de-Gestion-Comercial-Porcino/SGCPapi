@@ -85,7 +85,8 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
             throw new ReglaException("CLASIFICACION_NO_ACTIVA", "Activa primero su clasificación.").ConDetalle("ClasificacionProductoId", null, c.Codigo + " · " + c.Nombre);
         if (!activo && await db.Existencias.AnyAsync(x => x.ProductoId == id && x.CantidadFisica > 0))
             throw new ReglaException("PRODUCTO_CON_EXISTENCIA", "Resuelve las existencias físicas antes de desactivar el producto.").ConDetalle("Activo", null, c.Codigo + " · " + c.Nombre);
-        if (!activo && (await db.DetallesPedido.AnyAsync(x => x.ProductoId == id && x.Pedido.EstadoComercial != EstadoComercial.CANCELADO && x.Pedido.EstadoComercial != EstadoComercial.CERRADO) || await db.DetallesCotizacion.AnyAsync(x => x.ProductoId == id && (x.Cotizacion.Estado == EstadoCotizacion.BORRADOR || ((x.Cotizacion.Estado == EstadoCotizacion.PRESENTADA || x.Cotizacion.Estado == EstadoCotizacion.ACEPTADA) && x.Cotizacion.VigenteHasta > DateTime.UtcNow)))))
+        if (!activo && (await db.DetallesPedido.AnyAsync(x => x.ProductoId == id && x.Pedido.EstadoComercial != EstadoComercial.CANCELADO && x.Pedido.EstadoComercial != EstadoComercial.CERRADO
+            && !db.Entregas.Any(e => e.PedidoId == x.PedidoId && e.Estado == EstadoEntrega.ENTREGADA)) || await db.DetallesCotizacion.AnyAsync(x => x.ProductoId == id && (x.Cotizacion.Estado == EstadoCotizacion.BORRADOR || ((x.Cotizacion.Estado == EstadoCotizacion.PRESENTADA || x.Cotizacion.Estado == EstadoCotizacion.ACEPTADA) && x.Cotizacion.VigenteHasta > DateTime.UtcNow)))))
             throw new ReglaException("PRODUCTO_EN_USO", "El producto tiene operaciones comerciales pendientes.").ConDetalle("Activo", null, c.Codigo + " · " + c.Nombre);
         c.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "Producto", id);
@@ -121,7 +122,8 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
                 $"«{c.Nombre}» tiene {fisica:0.###} {c.UnidadVenta} en existencia. Despáchalos o da de baja el stock antes de eliminarlo.",
                 409, new { campo = "id", valor = c.Codigo, motivo = "Tiene existencia física" });
         var abiertos = await db.DetallesPedido.Where(x => x.ProductoId == id && x.Pedido.EstadoComercial != EstadoComercial.CANCELADO
-                && x.Pedido.EstadoComercial != EstadoComercial.CERRADO).Select(x => x.Pedido.Codigo).Distinct().ToArrayAsync();
+                && x.Pedido.EstadoComercial != EstadoComercial.CERRADO
+                && !db.Entregas.Any(e => e.PedidoId == x.PedidoId && e.Estado == EstadoEntrega.ENTREGADA)).Select(x => x.Pedido.Codigo).Distinct().ToArrayAsync();
         if (abiertos.Length > 0)
             throw new ReglaException("PRODUCTO_CON_PEDIDOS",
                 $"«{c.Nombre}» está en pedidos abiertos: {string.Join(", ", abiertos.Take(5))}. Ciérralos o cancélalos antes de eliminarlo.",

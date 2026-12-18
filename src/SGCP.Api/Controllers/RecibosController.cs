@@ -39,7 +39,8 @@ public class RecibosController(SgcpContext db, ActorActual actor, ServicioFinanz
             ImporteEnLetras.Bolivianos(pago.Importe), pago.Tipo == TipoPago.SENA ? "SENA" : "PAGO",
             cliente.Nombre, cliente.IdentificacionFiscal, pago.ResponsableId, pago.Anulado, pago.MotivoAnulacion,
             aplicaciones, saldo, sena?.PedidoId, sena?.ImporteDevuelto, sena?.FechaDevolucion,
-            sena?.MedioDevolucion, sena?.ReferenciaDevolucion, pedidoSena);
+            sena?.MedioDevolucion, sena?.ReferenciaDevolucion, pedidoSena,
+            string.IsNullOrWhiteSpace(pago.Comprobante) ? null : pago.Comprobante);
         return Ok(r);
     }
 

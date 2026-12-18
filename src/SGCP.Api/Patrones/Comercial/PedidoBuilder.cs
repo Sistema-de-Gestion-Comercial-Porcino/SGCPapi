@@ -33,6 +33,7 @@ public class PedidoBuilder
             ProductoId = productoId,
             CantidadSolicitada = cantidad,
             CantidadConfirmada = cantidad,
+            CantidadAcordada = cantidad,
             Unidad = unidad,
             PrecioAcordado = precioAcordado,
             CostoReferenciaAcordado = costoReferenciaAcordado
