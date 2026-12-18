@@ -5,7 +5,7 @@ using SGCP.Api.Servicios;
 
 namespace SGCP.Api.Controllers;
 
-/// <summary>Sprint 6 · Venta rápida: cotización, aceptación, pedido, reserva, garantía, pago y condición en un solo paso.</summary>
+/// <summary>Sprint 6 · Venta directa: cotización, aceptación, pedido, reserva, garantía, pago y condición en un solo paso.</summary>
 [ApiController, Route("api/v1/ventas-rapidas"), Authorize(Policy = "pedidos.administrar")]
 public class VentasRapidasController(ServicioVentaRapida servicio) : ControllerBase
 {

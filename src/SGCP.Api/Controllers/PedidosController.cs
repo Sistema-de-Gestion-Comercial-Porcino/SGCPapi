@@ -115,6 +115,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             CostoEstimadoConfirmado = costos ? (decimal?)p.CostoEstimadoConfirmado : null,
             MargenEstimadoConfirmado = costos ? (decimal?)p.MargenEstimadoConfirmado : null,
             p.DescuentoFidelidad,
+            p.CodigoSeguimiento,
             Total = Consultas.Dinero(p.Detalles.Sum(x => x.CantidadConfirmada * x.PrecioAcordado)),
             Detalles = p.Detalles.Select(x => new
             {

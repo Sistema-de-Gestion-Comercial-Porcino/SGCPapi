@@ -5,7 +5,7 @@ Carga, a través de la API y con sus mismas reglas, un negocio pequeño listo
 para mostrar en cinco minutos lo que el sistema hace solo:
 
   - stock en cámara y un producto sin stock («por producir»)
-  - ventas rápidas al contado y a crédito, con pago inicial y garantía
+  - ventas directas al contado y a crédito, con pago inicial y garantía
   - un cliente frecuente al que el próximo pedido le descuenta la fidelidad
   - un crédito que vence a los 2 minutos: aparece en los recordatorios de
     WhatsApp, bloquea un nuevo crédito y permite ejecutar la garantía
@@ -131,7 +131,7 @@ def main():
         return llamar("POST", "ventas-rapidas", {"clienteId": clientes[cliente], "modalidad": modalidad, "pago": pago, "garantia": garantia,
                                                  "vencimiento": vence, "lineas": [{"productoId": productos[p], "cantidad": c} for p, c in lineas]})
 
-    paso("Restaurante Don Cerdo: tres ventas rápidas pagadas (su cuarto pedido lleva 5 % de fidelidad)")
+    paso("Restaurante Don Cerdo: tres ventas directas pagadas (su cuarto pedido lleva 5 % de fidelidad)")
     for costilla, chorizo in [(3, 10), (2, 12), (4, 8)]:
         v = venta("Restaurante Don Cerdo", [("DEMO-COS", costilla), ("DEMO-CHO", chorizo)])
         llamar("POST", "pagos", {"clienteId": clientes["Restaurante Don Cerdo"], "comprobante": "DEMO-" + v["pedido"], "importe": v["total"],
@@ -151,7 +151,7 @@ def main():
     print()
     print("Escenario cargado. Qué mostrar:")
     print(f"  1. Por producir: el pedido {pendiente['pedido']} espera 10 kg de pierna; registra su producción o «Entregar solo lo reservado».")
-    print("  2. Venta rápida para Restaurante Don Cerdo: el cuarto pedido sale con «Descuento por fidelización (5 %)».")
+    print("  2. Venta directa para Restaurante Don Cerdo: el cuarto pedido sale con «Descuento por fidelización (5 %)».")
     print("  3. En 2 minutos, el crédito de Snack El Paraíso vence: sale en «Recordatorios de cobro» con su enlace de WhatsApp,")
     print("     no se le puede dar otro crédito y su depósito de garantía se puede ejecutar.")
     print("  4. Entrega un pedido: la nota de venta sale sola.")

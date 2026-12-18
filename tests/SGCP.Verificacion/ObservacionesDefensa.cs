@@ -1,10 +1,11 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using SGCP.Api.Dominio.Enumeraciones;
 
 /// <summary>
 /// Sprint 6 · Observaciones de la defensa. Cada sección prueba con datos propios una de las mejoras: reserva automática,
-/// «Por producir» y tolerancia de peso; venta rápida; ajuste del pedido; garantía del crédito; descuento por fidelidad;
+/// «Por producir» y tolerancia de peso; venta directa; ajuste del pedido; garantía del crédito; descuento por fidelidad;
 /// nota automática y bloqueo por deuda vencida.
 /// </summary>
 public static class ObservacionesDefensa
@@ -39,6 +40,7 @@ public static class ObservacionesDefensa
         await VentaRapida();
         await NumeracionAutomatica();
         await MostradorYClientes();
+        await Seguimiento();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -49,7 +51,7 @@ public static class ObservacionesDefensa
         for (var intento = 0; ; intento++)
         {
             using var req = new HttpRequestMessage(new HttpMethod(metodo), ruta);
-            if (!ruta.StartsWith("auth/", StringComparison.Ordinal))
+            if (!ruta.StartsWith("auth/", StringComparison.Ordinal) && !ruta.StartsWith("seguimiento/", StringComparison.Ordinal))
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sesion ?? token);
             if (cuerpo is not null)
                 req.Content = JsonContent.Create(cuerpo);
@@ -432,10 +434,10 @@ public static class ObservacionesDefensa
         }
     }
 
-    // ---------- E · Venta rápida ----------
+    // ---------- E · Venta directa ----------
     private static async Task VentaRapida()
     {
-        var cliente = await Cliente("Cliente S6 venta rápida");
+        var cliente = await Cliente("Cliente S6 venta directa");
         var costilla = await Producto("Costilla VR S6", "kg", 60);
         var chorizo = await Producto("Chorizo VR S6", "unidad", 5);
         await Stock(costilla, 5, "kg", 9);
@@ -449,7 +451,7 @@ public static class ObservacionesDefensa
         var condiciones = (await Ok("GET", $"pedidos/{pedido}/condiciones-pago")).AsArray();
         Check(Dec(simple["total"]) == 230 && simple["completo"]!.GetValue<bool>() && simple["modalidad"]!.ToString() == "CONTADO"
             && (await Ok("GET", $"pedidos/{pedido}"))["estadoComercial"]!.ToString() == "CONFIRMADO" && condiciones.Single()!["modalidad"]!.ToString() == "CONTADO",
-            "Venta rápida al contado: un paso deja el pedido confirmado, reservado (Bs 230) y con su condición");
+            "Venta directa al contado: un paso deja el pedido confirmado, reservado (Bs 230) y con su condición");
         var parcial = await Ok("POST", "ventas-rapidas", Venta([new { productoId = costilla, cantidad = 4m }], pago: new { importe = 100m, medio = "QR" }));
         var linea = parcial["lineas"]!.AsArray().Single()!;
         Check(!parcial["completo"]!.GetValue<bool>() && Dec(linea["reservado"]) == 2 && Dec(linea["falta"]) == 2 && Dec(parcial["pagado"]) == 100 && Dec(parcial["saldo"]) == 140,
@@ -562,7 +564,7 @@ public static class ObservacionesDefensa
             })).ToList();
             var estados = (await Task.WhenAll(tareas)).Select(x => x.Estado).ToList();
             var codigos = (await Task.WhenAll(tareas)).Select(x => x.Json?["pedido"]?.ToString()).Distinct().Count();
-            Check(estados.All(x => x == 201) && codigos == 6, "Seis ventas rápidas al mismo tiempo se registran todas, cada una con su número");
+            Check(estados.All(x => x == 201) && codigos == 6, "Seis ventas directas al mismo tiempo se registran todas, cada una con su número");
         }
     }
 
@@ -660,5 +662,74 @@ public static class ObservacionesDefensa
             await Llamar("POST", "auth/activar-cliente", Activar("AAAA-AAA" + i, "pension.s6", "72233445"));
         Check(await Codigo("POST", "auth/activar-cliente", Activar(bueno, "pension.s6", "72233445")) == "ACTIVACION_INVALIDA",
             "Tras 5 intentos fallidos el código se anula: hay que pedir uno nuevo");
+    }
+
+    /// <summary>Sprint 6 · Código de seguimiento por pedido y su página pública (sin sesión).</summary>
+    private static async Task Seguimiento()
+    {
+        var cliente = await Cliente("Cliente S6 seguimiento");
+        var lomo = await Producto("Lomo seguimiento S6", "kg", 60);
+        await Stock(lomo, 5, "kg", 9);
+        object Venta(bool lleva) => new { clienteId = cliente, lineas = new[] { new { productoId = lomo, cantidad = 1m } }, modalidad = "CONTADO",
+            pago = new { importe = 0m, medio = "Efectivo", todo = true }, seLlevaAhora = lleva };
+
+        var porRecoger = await Ok("POST", "ventas-rapidas", Venta(false));
+        var entregado = await Ok("POST", "ventas-rapidas", Venta(true));
+        var pedido = await Ok("GET", $"pedidos/{porRecoger["pedidoId"]}");
+        var codigo = pedido["codigoSeguimiento"]!.ToString();
+        var otro = (await Ok("GET", $"pedidos/{entregado["pedidoId"]}"))["codigoSeguimiento"]!.ToString();
+        Check(codigo.Length == 10 && otro.Length == 10 && codigo != otro && !codigo.Contains("PED"),
+            $"Cada pedido nace con su código de seguimiento al azar ({codigo}), distinto del número correlativo");
+
+        var (estado, json) = await Llamar("GET", $"seguimiento/{codigo}");
+        var pasos = json!["pasos"]!.AsArray();
+        string Clave(int i) => pasos[i]!["clave"]!.ToString();
+        string Estado(int i) => pasos[i]!["estado"]!.ToString();
+        Check(estado == 200 && json["pedido"]!.ToString() == pedido["codigo"]!.ToString() && Clave(0) == "CONFIRMADO" && Estado(0) == "HECHO"
+            && Clave(1) == "PREPARACION" && Estado(1) == "ACTUAL" && pasos.Skip(2).All(x => x!["estado"]!.ToString() == "PENDIENTE")
+            && json["estado"]!.ToString() == "En preparación",
+            "La página de seguimiento se abre sin iniciar sesión y muestra la barra de estado: confirmado, en preparación (actual) y lo que falta");
+        var texto = json.ToJsonString();
+        Check(!texto.Contains("precio", StringComparison.OrdinalIgnoreCase) && !texto.Contains("total", StringComparison.OrdinalIgnoreCase)
+            && !texto.Contains("telefono", StringComparison.OrdinalIgnoreCase) && !texto.Contains("direccion", StringComparison.OrdinalIgnoreCase)
+            && json["lineas"]!.AsArray().Count == 1,
+            "La página pública muestra qué se pidió, pero no precios, teléfono ni dirección");
+
+        var hecho = (await Ok("GET", $"seguimiento/{otro.ToLowerInvariant().Insert(5, "-")}"))["pasos"]!.AsArray();
+        Check(hecho.All(x => x!["estado"]!.ToString() == "HECHO") && hecho.Last()!["clave"]!.ToString() == "ENTREGADO"
+            && hecho.Any(x => x!["clave"]!.ToString() == "LISTO"),
+            "La venta que se lleva en el acto aparece entregada; el código se acepta en minúsculas o con guion");
+        Check((await Llamar("GET", "seguimiento/ABCDEFGHJK")).Json?["codigo"]?.ToString() == "NO_ENCONTRADO"
+            && (await Llamar("GET", "seguimiento/" + pedido["codigo"])).Estado == 404,
+            "Un código inexistente, o el número correlativo del pedido, no muestra nada");
+
+        var ahora = DateTime.UtcNow;
+        var reparto = SGCP.Api.Controllers.SeguimientoController.Pasos(ahora, EstadoComercial.CONFIRMADO, true, ModalidadEntrega.DOMICILIO,
+            EstadoEntrega.DESPACHADA, ahora, ahora, null);
+        Check(string.Join(",", reparto.Select(x => x.Clave)) == "CONFIRMADO,PREPARACION,PREPARADO,EN_CAMINO,ENTREGADO"
+            && reparto[3].Estado == "ACTUAL" && reparto[4].Estado == "PENDIENTE",
+            "A domicilio la barra pasa por Preparado y En camino antes de Entregado");
+
+        // Venta directa a quien compra por primera vez: se registra en la misma venta.
+        var telefono = "7" + Random.Shared.Next(1000000, 9999999);
+        object Nuevo(string nombre, string tel) => new { nombre, tipo = "Consumidor final", telefono = tel, condicionHabitual = "CONTADO" };
+        int Clientes(JsonNode lista) => lista["elementos"]!.AsArray().Count;
+        var antes = Clientes(await Ok("GET", $"clientes?busqueda={telefono}&tamanoPagina=100"));
+        var sinStock = await Codigo("POST", "ventas-rapidas", new { clienteNuevo = Nuevo("Juana Primera Vez S6", telefono),
+            lineas = new[] { new { productoId = lomo, cantidad = 50m } }, modalidad = "CONTADO", pago = new { importe = 0m, medio = "Efectivo", todo = true }, seLlevaAhora = true });
+        Check(sinStock == "FALTA_STOCK" && Clientes(await Ok("GET", $"clientes?busqueda={telefono}&tamanoPagina=100")) == antes,
+            "Si la venta directa no se puede hacer, el cliente nuevo tampoco queda registrado (todo o nada)");
+        var primera = await Ok("POST", "ventas-rapidas", new { clienteNuevo = Nuevo("Juana Primera Vez S6", telefono),
+            lineas = new[] { new { productoId = lomo, cantidad = 1m } }, modalidad = "CONTADO", pago = new { importe = 0m, medio = "Efectivo", todo = true }, seLlevaAhora = true });
+        var juana = await Ok("GET", $"clientes/{primera["clienteId"]}");
+        Check(juana["nombre"]!.ToString() == "Juana Primera Vez S6" && juana["tipo"]!.ToString() == "Consumidor final" && primera["notaVenta"] is not null
+            && primera["codigoSeguimiento"]!.ToString().Length == 10,
+            "Venta directa a un cliente que llega por primera vez: se registra con nombre, teléfono y tipo en la misma venta, sale su nota y su código de seguimiento");
+        Check(await Codigo("POST", "ventas-rapidas", new { clienteNuevo = Nuevo("Juana otra vez", "+591 " + telefono),
+                lineas = new[] { new { productoId = lomo, cantidad = 1m } }, modalidad = "CONTADO" }) == "CLIENTE_YA_REGISTRADO"
+            && await Codigo("POST", "ventas-rapidas", new { lineas = new[] { new { productoId = lomo, cantidad = 1m } }, modalidad = "CONTADO" }) == "CLIENTE_REQUERIDO"
+            && await Codigo("POST", "ventas-rapidas", new { clienteId = cliente, clienteNuevo = Nuevo("Doble", "79999991"),
+                lineas = new[] { new { productoId = lomo, cantidad = 1m } }, modalidad = "CONTADO" }) == "VENTA_INVALIDA",
+            "Si su teléfono ya está registrado, se pide elegirlo de la lista; sin cliente, o con los dos, se rechaza");
     }
 }

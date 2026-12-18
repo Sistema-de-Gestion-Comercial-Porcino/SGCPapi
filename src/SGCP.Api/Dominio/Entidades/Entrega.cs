@@ -34,6 +34,10 @@ public class Entrega : IEliminable
     {
         get; set;
     }
+    /// <summary>Sprint 6 · Cuándo quedó preparada (lista para salir o para recoger), para el seguimiento del cliente.</summary>
+    public DateTime? PreparadaEn { get; set; }
+    /// <summary>Sprint 6 · Cuándo salió a reparto.</summary>
+    public DateTime? DespachadaEn { get; set; }
     public DateTime? FechaReal
     {
         get; set;

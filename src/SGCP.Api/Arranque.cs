@@ -172,6 +172,14 @@ public static class Arranque
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));
+            // Sprint 6 · Página pública de seguimiento: más holgada que el acceso (la abren muchos clientes, a veces desde la web,
+            // que llega con una sola IP). El código tiene 32^10 combinaciones: adivinarlo a este ritmo no es posible.
+            o.AddPolicy("seguimiento", c => RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "local", _ => new()
+            {
+                PermitLimit = 300,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
         });
         b.Services.AddEndpointsApiExplorer();
         b.Services.AddSwaggerGen(o =>

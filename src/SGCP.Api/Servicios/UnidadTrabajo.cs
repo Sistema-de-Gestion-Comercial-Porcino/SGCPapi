@@ -9,7 +9,7 @@ public class UnidadTrabajo(SgcpContext db)
     private const int Intentos = 6;
 
     /// <summary>Ejecuta la acción en una transacción serializable. Si ya hay una abierta (una operación compuesta, como la
-    /// venta rápida, que llama a otras), la acción corre dentro de ella: guarda sus cambios y deja la confirmación a quien abrió.
+    /// venta directa, que llama a otras), la acción corre dentro de ella: guarda sus cambios y deja la confirmación a quien abrió.
     /// Si la base la cancela porque otra persona tocaba los mismos datos al mismo tiempo (interbloqueo), la repite sola hasta
     /// cinco veces más en lugar de pedirle al usuario que vuelva a intentar. La espera crece y es al azar, para que las
     /// operaciones que chocaron no vuelvan a chocar al mismo tiempo (entre todas, a lo sumo unos 2,5 s).</summary>

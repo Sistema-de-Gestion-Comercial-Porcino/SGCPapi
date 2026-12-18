@@ -166,6 +166,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             ResponsableId = p.ResponsableId,
             Modalidad = p.Modalidad,
             Estado = EstadoEntrega.PREPARADA,
+            PreparadaEn = DateTime.UtcNow,
             Version = 1,
             FechaPrevista = p.FechaPrevista,
             OrdenEnRuta = p.OrdenEnRuta
@@ -180,7 +181,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
     });
 
     /// <summary>Venta en mostrador: el cliente se lleva el producto en el momento. Prepara, despacha y da por entregado el
-    /// pedido en un paso (retiro en el local, responde quien vende) y emite la nota de venta. Corre dentro de la venta rápida.</summary>
+    /// pedido en un paso (retiro en el local, responde quien vende) y emite la nota de venta. Corre dentro de la venta directa.</summary>
     public async Task<Guid?> EntregarEnMostrador(Guid pedidoId)
     {
         var pedido = await db.Pedidos.Include(x => x.Detalles).Include(x => x.Cliente).SingleAsync(x => x.Id == pedidoId);
@@ -197,6 +198,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             Estado = EstadoEntrega.ENTREGADA,
             Version = 1,
             FechaPrevista = ahora,
+            PreparadaEn = ahora,
             FechaReal = ahora,
             FechaConfirmacion = ahora,
             Receptor = pedido.Cliente.Nombre,
@@ -265,6 +267,7 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             r.Estado = EstadoReserva.CONSUMIDA;
         }
         entrega.Estado = EstadoEntrega.DESPACHADA;
+        entrega.DespachadaEn = DateTime.UtcNow;
         entrega.Version++;
         if (entrega.RutaId is Guid rutaId)
         {

@@ -864,6 +864,9 @@ namespace SGCP.Api.Datos.Migraciones
                         .ValueGeneratedOnAdd()
                         .HasColumnType("char(36)");
 
+                    b.Property<DateTime?>("DespachadaEn")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<DateTime?>("EliminadoEn")
                         .HasColumnType("datetime(6)");
 
@@ -904,6 +907,9 @@ namespace SGCP.Api.Datos.Migraciones
 
                     b.Property<Guid>("PedidoId")
                         .HasColumnType("char(36)");
+
+                    b.Property<DateTime?>("PreparadaEn")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<string>("Receptor")
                         .IsRequired()
@@ -1640,6 +1646,10 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasMaxLength(20)
                         .HasColumnType("varchar(20)");
 
+                    b.Property<string>("CodigoSeguimiento")
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
                     b.Property<string>("CondicionPago")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -1698,6 +1708,9 @@ namespace SGCP.Api.Datos.Migraciones
                     b.HasIndex("ClienteId");
 
                     b.HasIndex("Codigo")
+                        .IsUnique();
+
+                    b.HasIndex("CodigoSeguimiento")
                         .IsUnique();
 
                     b.HasIndex("CotizacionId")
