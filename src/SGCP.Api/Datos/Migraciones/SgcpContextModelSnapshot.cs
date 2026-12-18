@@ -1647,8 +1647,8 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasColumnType("varchar(20)");
 
                     b.Property<string>("CodigoSeguimiento")
-                        .HasMaxLength(12)
-                        .HasColumnType("varchar(12)");
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
 
                     b.Property<string>("CondicionPago")
                         .IsRequired()

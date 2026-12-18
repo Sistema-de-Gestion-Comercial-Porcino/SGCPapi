@@ -54,6 +54,9 @@ public class ServicioConfirmarPedido(SgcpContext db,
             builder.AgregarDetalle(d.ProductoId, d.Cantidad, d.Unidad, d.PrecioUnitario, precio.CostoReferencia);
         }
         var pedido = builder.Construir();
+        // El código de seguimiento es al azar: que se repita es prácticamente imposible, pero se comprueba igual.
+        while (await db.Pedidos.AnyAsync(x => x.CodigoSeguimiento == pedido.CodigoSeguimiento))
+            pedido.CodigoSeguimiento = CodigoSeguimiento.Nuevo();
         db.Pedidos.Add(pedido);
         decimal acumulado = 0;
         foreach (var detalle in pedido.Detalles.OrderBy(x => x.Id))

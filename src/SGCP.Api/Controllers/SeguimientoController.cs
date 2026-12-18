@@ -28,7 +28,7 @@ public class SeguimientoController(SgcpContext db) : ControllerBase
     public async Task<ActionResult<SeguimientoRespuesta>> Ver(string codigo)
     {
         var normalizado = CodigoSeguimiento.Normalizar(codigo);
-        var p = normalizado.Length != 10 ? null : await db.Pedidos.AsNoTracking().Vigentes()
+        var p = !CodigoSeguimiento.Valido(normalizado) ? null : await db.Pedidos.AsNoTracking().Vigentes()
             .Include(x => x.Cliente).Include(x => x.Detalles).ThenInclude(x => x.Producto)
             .SingleOrDefaultAsync(x => x.CodigoSeguimiento == normalizado);
         if (p is null)

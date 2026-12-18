@@ -678,8 +678,8 @@ public static class ObservacionesDefensa
         var pedido = await Ok("GET", $"pedidos/{porRecoger["pedidoId"]}");
         var codigo = pedido["codigoSeguimiento"]!.ToString();
         var otro = (await Ok("GET", $"pedidos/{entregado["pedidoId"]}"))["codigoSeguimiento"]!.ToString();
-        Check(codigo.Length == 10 && otro.Length == 10 && codigo != otro && !codigo.Contains("PED"),
-            $"Cada pedido nace con su código de seguimiento al azar ({codigo}), distinto del número correlativo");
+        Check(codigo.Length == 16 && otro.Length == 16 && codigo != otro && !codigo.Contains("PED"),
+            $"Cada pedido nace con su código de seguimiento de 16 caracteres al azar ({codigo}), distinto del número correlativo");
 
         var (estado, json) = await Llamar("GET", $"seguimiento/{codigo}");
         var pasos = json!["pasos"]!.AsArray();
@@ -695,13 +695,14 @@ public static class ObservacionesDefensa
             && json["lineas"]!.AsArray().Count == 1,
             "La página pública muestra qué se pidió, pero no precios, teléfono ni dirección");
 
-        var hecho = (await Ok("GET", $"seguimiento/{otro.ToLowerInvariant().Insert(5, "-")}"))["pasos"]!.AsArray();
+        var hecho = (await Ok("GET", $"seguimiento/{string.Join("-", otro.ToLowerInvariant().Chunk(4).Select(x => new string(x)))}"))["pasos"]!.AsArray();
         Check(hecho.All(x => x!["estado"]!.ToString() == "HECHO") && hecho.Last()!["clave"]!.ToString() == "ENTREGADO"
             && hecho.Any(x => x!["clave"]!.ToString() == "LISTO"),
             "La venta que se lleva en el acto aparece entregada; el código se acepta en minúsculas o con guion");
-        Check((await Llamar("GET", "seguimiento/ABCDEFGHJK")).Json?["codigo"]?.ToString() == "NO_ENCONTRADO"
+        Check((await Llamar("GET", "seguimiento/ABCDEFGHJKLMNPQR")).Json?["codigo"]?.ToString() == "NO_ENCONTRADO"
+            && (await Llamar("GET", "seguimiento/" + codigo[..8])).Estado == 404
             && (await Llamar("GET", "seguimiento/" + pedido["codigo"])).Estado == 404,
-            "Un código inexistente, o el número correlativo del pedido, no muestra nada");
+            "Un código inexistente, la mitad de un código o el número correlativo del pedido no muestran nada");
 
         var ahora = DateTime.UtcNow;
         var reparto = SGCP.Api.Controllers.SeguimientoController.Pasos(ahora, EstadoComercial.CONFIRMADO, true, ModalidadEntrega.DOMICILIO,
@@ -709,6 +710,9 @@ public static class ObservacionesDefensa
         Check(string.Join(",", reparto.Select(x => x.Clave)) == "CONFIRMADO,PREPARACION,PREPARADO,EN_CAMINO,ENTREGADO"
             && reparto[3].Estado == "ACTUAL" && reparto[4].Estado == "PENDIENTE",
             "A domicilio la barra pasa por Preparado y En camino antes de Entregado");
+        Check(SGCP.Api.Comun.CodigoSeguimiento.Valido("ABCDEFGHJK") && !SGCP.Api.Comun.CodigoSeguimiento.Valido("ABCDEFGHJ")
+            && !SGCP.Api.Comun.CodigoSeguimiento.Valido(new string('A', 17)) && SGCP.Api.Comun.CodigoSeguimiento.Normalizar("ab2c-de3f o0 i1") == "AB2CDE3F",
+            "Los códigos de 10 caracteres de los primeros pedidos siguen valiendo; se ignoran guiones, espacios y las letras que se confunden");
 
         // Venta directa a quien compra por primera vez: se registra en la misma venta.
         var telefono = "7" + Random.Shared.Next(1000000, 9999999);
@@ -723,7 +727,7 @@ public static class ObservacionesDefensa
             lineas = new[] { new { productoId = lomo, cantidad = 1m } }, modalidad = "CONTADO", pago = new { importe = 0m, medio = "Efectivo", todo = true }, seLlevaAhora = true });
         var juana = await Ok("GET", $"clientes/{primera["clienteId"]}");
         Check(juana["nombre"]!.ToString() == "Juana Primera Vez S6" && juana["tipo"]!.ToString() == "Consumidor final" && primera["notaVenta"] is not null
-            && primera["codigoSeguimiento"]!.ToString().Length == 10,
+            && primera["codigoSeguimiento"]!.ToString().Length == 16,
             "Venta directa a un cliente que llega por primera vez: se registra con nombre, teléfono y tipo en la misma venta, sale su nota y su código de seguimiento");
         Check(await Codigo("POST", "ventas-rapidas", new { clienteNuevo = Nuevo("Juana otra vez", "+591 " + telefono),
                 lineas = new[] { new { productoId = lomo, cantidad = 1m } }, modalidad = "CONTADO" }) == "CLIENTE_YA_REGISTRADO"

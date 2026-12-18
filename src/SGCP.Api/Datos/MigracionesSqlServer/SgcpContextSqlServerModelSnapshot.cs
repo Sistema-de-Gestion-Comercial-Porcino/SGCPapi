@@ -1655,8 +1655,8 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("CodigoSeguimiento")
-                        .HasMaxLength(12)
-                        .HasColumnType("nvarchar(12)");
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("CondicionPago")
                         .IsRequired()

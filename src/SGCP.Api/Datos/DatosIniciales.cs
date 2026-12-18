@@ -133,8 +133,15 @@ public static class DatosIniciales
     private static async Task CodigosSeguimiento(SgcpContext db)
     {
         var sinCodigo = await db.Pedidos.Where(x => x.CodigoSeguimiento == null).ToListAsync();
+        if (sinCodigo.Count == 0)
+            return;
+        var usados = (await db.Pedidos.Where(x => x.CodigoSeguimiento != null).Select(x => x.CodigoSeguimiento!).ToListAsync()).ToHashSet();
         foreach (var pedido in sinCodigo)
-            pedido.CodigoSeguimiento = CodigoSeguimiento.Nuevo();
+        {
+            string codigo;
+            do codigo = CodigoSeguimiento.Nuevo(); while (!usados.Add(codigo));
+            pedido.CodigoSeguimiento = codigo;
+        }
         if (sinCodigo.Count > 0)
             await db.SaveChangesAsync();
     }
