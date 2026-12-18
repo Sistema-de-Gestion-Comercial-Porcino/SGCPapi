@@ -139,14 +139,17 @@ public class FinanzasController(SgcpContext db, ServicioFinanzas servicio) : Con
         return NoContent();
     }
 
+    /// <summary>Sprint 6 · Créditos vencidos o por vencer (en <paramref name="dias"/> días) con el recordatorio de WhatsApp listo.</summary>
+    /// <param name="dias">Días hacia adelante para incluir los créditos que están por vencer.</param>
+    [HttpGet("recordatorios-cobro"), Authorize(Policy = "saldos.consultar")]
+    public async Task<IActionResult> Recordatorios(int dias = 3) => Ok(await servicio.Recordatorios(dias));
+
     /// <summary>Lista seguimientos de cobro, filtrados por cliente y estado.</summary>
     /// <param name="clienteId">Cliente dueño del pedido de la condición.</param>
     /// <param name="estado">PENDIENTE, REALIZADO o CERRADO.</param>
+    /// <param name="id">Un seguimiento en particular.</param>
     /// <param name="pagina">Página desde 1.</param>
     /// <param name="tamanoPagina">10, 20, 50 o 100.</param>
-    /// <summary>Sprint 6 · Créditos vencidos o por vencer (en <paramref name="dias"/> días) con el recordatorio de WhatsApp listo.</summary>
-    [HttpGet("recordatorios-cobro"), Authorize(Policy = "saldos.consultar")]
-    public async Task<IActionResult> Recordatorios(int dias = 3) => Ok(await servicio.Recordatorios(dias));
     [HttpGet("seguimientos-cobro"), Authorize(Policy = "saldos.consultar")]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Seguimientos(Guid? clienteId, EstadoSeguimiento? estado, Guid? id, int pagina = 1, int tamanoPagina = 20)

@@ -104,9 +104,11 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
     private async Task VerificarPendientesAsync(Guid id, string quien, string accion)
     {
         var ahora = DateTime.UtcNow;
+        // Un pedido entregado ya no está abierto: lo que se deba se revisa como saldo (CLIENTE_CON_SALDO).
         var pedidos = await db.Pedidos.Where(x => x.ClienteId == id
             && x.EstadoComercial != EstadoComercial.CANCELADO
-            && x.EstadoComercial != EstadoComercial.CERRADO).Select(x => x.Codigo).ToArrayAsync();
+            && x.EstadoComercial != EstadoComercial.CERRADO
+            && !db.Entregas.Any(e => e.PedidoId == x.Id && e.Estado == EstadoEntrega.ENTREGADA)).Select(x => x.Codigo).ToArrayAsync();
         if (pedidos.Length > 0)
             throw new ReglaException("CLIENTE_CON_PEDIDOS",
                 accion == "desactivar" ? "Resuelve los pedidos pendientes antes de desactivar."

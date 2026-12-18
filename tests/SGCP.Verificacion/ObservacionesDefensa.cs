@@ -409,7 +409,7 @@ public static class ObservacionesDefensa
             var pedido = Id(tercero);
             var cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
             var descuento = cargos.Single(x => x!["tipo"]!.ToString() == "AJUSTE")!;
-            Check(Dec(tercero["descuentoFidelidad"]) == 10 && Dec(descuento["importe"]) == -20 && descuento["concepto"]!.ToString().StartsWith("Descuento de casero (10 %)")
+            Check(Dec(tercero["descuentoFidelidad"]) == 10 && Dec(descuento["importe"]) == -20 && descuento["concepto"]!.ToString().StartsWith("Descuento por fidelización (10 %)")
                 && Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 180,
                 "El tercer pedido (Bs 200) lleva 10 % de descuento: debe Bs 180");
             Check(Dec((await Ok("GET", $"pedidos/{pedido}"))["descuentoFidelidad"]) == 10, "La ficha del pedido muestra el descuento");
@@ -605,6 +605,12 @@ public static class ObservacionesDefensa
         var sinLlevar = await Ok("POST", "ventas-rapidas", Venta(1, pago: new { importe = 10m, medio = "Efectivo" }, lleva: false));
         Check(sinLlevar["notaVenta"] is null && (await Llamar("GET", $"pedidos/{sinLlevar["pedidoId"]}/nota-venta")).Estado == 404,
             "Si se entrega después, la nota todavía no existe: sale al entregar");
+        var pagado = await Cliente("Cliente S6 mostrador pagado");
+        await Ok("POST", "ventas-rapidas", new { clienteId = pagado, lineas = new[] { new { productoId = costilla, cantidad = 1m } }, modalidad = "CONTADO",
+            pago = new { importe = 0m, medio = "Efectivo", todo = true }, seLlevaAhora = true });
+        var abierto = await Codigo("POST", $"clientes/{cliente}/desactivar");
+        Check((await Llamar("POST", $"clientes/{pagado}/desactivar")).Estado == 204 && abierto is "CLIENTE_CON_PEDIDOS" or "CLIENTE_CON_SALDO",
+            "Un pedido pagado y entregado ya no está abierto: el cliente se puede desactivar; con un pedido por entregar o saldo, no");
 
         // Tipos de cliente: catálogo editable.
         var tipos = (await Ok("GET", "tipos-cliente")).AsArray();

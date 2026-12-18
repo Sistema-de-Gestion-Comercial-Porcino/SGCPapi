@@ -106,9 +106,14 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
     [HttpDelete("entradas-inventario/{id:guid}"), Authorize(Policy = "registros.eliminar")]
     public async Task<IActionResult> EliminarEntrada(Guid id, string? motivo) => Ok(await servicio.EliminarEntrada(id, motivo));
 
-    [HttpGet("reservas")]
+    /// <summary>Lista las reservas de stock vigentes.</summary>
+    /// <param name="detallePedidoId">Línea del pedido que reservó.</param>
+    /// <param name="id">Una reserva en particular.</param>
     /// <param name="pedidosEnCurso">Solo las reservas de pedidos confirmados que todavía no salieron (los de «Pedidos por preparar»),
     /// no las de toda la historia.</param>
+    /// <param name="pagina">Página desde 1.</param>
+    /// <param name="tamanoPagina">10, 20, 50 o 100.</param>
+    [HttpGet("reservas")]
     public async Task<IActionResult> Reservas(Guid? detallePedidoId, Guid? id, bool? pedidosEnCurso, int pagina = 1, int tamanoPagina = 20) =>
         Ok(await db.Reservas.AsNoTracking().Vigentes().Where(x => (detallePedidoId == null || x.DetallePedidoId == detallePedidoId) && (id == null || x.Id == id))
             .Where(x => pedidosEnCurso != true || db.DetallesPedido.Any(d => d.Id == x.DetallePedidoId && db.Pedidos.Any(p => p.Id == d.PedidoId
@@ -135,6 +140,7 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio) :
 
     /// <summary>Lista incidencias. El filtro resuelta es opcional.</summary>
     /// <param name="resuelta">Si se indica, solo devuelve las resueltas o las pendientes.</param>
+    /// <param name="id">Una incidencia en particular.</param>
     /// <param name="pagina">Página desde 1.</param>
     /// <param name="tamanoPagina">10, 20, 50 o 100.</param>
     [HttpGet("incidencias")]

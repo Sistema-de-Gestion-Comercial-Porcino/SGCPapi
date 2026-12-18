@@ -151,7 +151,7 @@ def main():
     print()
     print("Escenario cargado. Qué mostrar:")
     print(f"  1. Por producir: el pedido {pendiente['pedido']} espera 10 kg de pierna; registra su producción o «Entregar solo lo reservado».")
-    print("  2. Venta rápida para Restaurante Don Cerdo: el cuarto pedido sale con «Descuento de casero (5 %)».")
+    print("  2. Venta rápida para Restaurante Don Cerdo: el cuarto pedido sale con «Descuento por fidelización (5 %)».")
     print("  3. En 2 minutos, el crédito de Snack El Paraíso vence: sale en «Recordatorios de cobro» con su enlace de WhatsApp,")
     print("     no se le puede dar otro crédito y su depósito de garantía se puede ejecutar.")
     print("  4. Entrega un pedido: la nota de venta sale sola.")
