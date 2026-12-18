@@ -100,11 +100,11 @@ public static class Perfiles
         var autorizado = await Login("administrador.perfil");
         Check(autorizado["usuario"]!["permisos"]!.AsArray().Any(p=>p!.ToString()=="costos.consultar"), "Autorización financiera explícita del propietario");
         http.DefaultRequestHeaders.Authorization = new("Bearer", rootToken);
-        var cliente = await Ok("POST", "clientes", new { nombre="Cliente documentos", tipo="Persona", telefono="70000000", identificacionFiscal=" CI 123 ", tipoDocumento="CI", condicionHabitual="CONTADO", direccion="", observaciones="" });
+        var cliente = await Ok("POST", "clientes", new { nombre="Cliente documentos", tipo="Consumidor final", telefono="70000000", identificacionFiscal=" CI 123 ", tipoDocumento="CI", condicionHabitual="CONTADO", direccion="", observaciones="" });
         var cid = cliente["id"]!.ToString();
         Check(cliente["identificacionFiscal"]!.ToString()=="CI123", "Documento normalizado");
         await Ok("POST", $"clientes/{cid}/desactivar");
-        Check((await Call("POST", "clientes", new { nombre="Duplicado", tipo="Persona", telefono="70000000", identificacionFiscal="CI123", condicionHabitual="CONTADO", direccion="", observaciones="" })).Estado == 409, "Documento único también para cliente desactivado");
+        Check((await Call("POST", "clientes", new { nombre="Duplicado", tipo="Consumidor final", telefono="70000000", identificacionFiscal="CI123", condicionHabitual="CONTADO", direccion="", observaciones="" })).Estado == 409, "Documento único también para cliente desactivado");
         var tabla = await Ok("GET", "reportes/CLIENTES");
         Check(tabla["columnas"]!.AsArray().All(c=>c!.ToString()!="Id") && !tabla["filas"]!.ToJsonString().Contains(cid), "Reporte clientes no muestra GUID");
         foreach(var f in new[]{"pdf","xlsx"}) { using var res=await http.GetAsync("reportes/CLIENTES/exportar/"+f); Check(res.IsSuccessStatusCode, "Exportación " + f + " autorizada"); }

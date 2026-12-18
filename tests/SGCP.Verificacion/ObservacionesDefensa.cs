@@ -38,6 +38,7 @@ public static class ObservacionesDefensa
         await Fidelidad();
         await VentaRapida();
         await NumeracionAutomatica();
+        await MostradorYClientes();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -408,7 +409,7 @@ public static class ObservacionesDefensa
             var pedido = Id(tercero);
             var cargos = (await Ok("GET", $"cargos?pedidoId={pedido}"))["elementos"]!.AsArray();
             var descuento = cargos.Single(x => x!["tipo"]!.ToString() == "AJUSTE")!;
-            Check(Dec(tercero["descuentoFidelidad"]) == 10 && Dec(descuento["importe"]) == -20 && descuento["concepto"]!.ToString().StartsWith("Descuento por fidelidad (10 %)")
+            Check(Dec(tercero["descuentoFidelidad"]) == 10 && Dec(descuento["importe"]) == -20 && descuento["concepto"]!.ToString().StartsWith("Descuento de casero (10 %)")
                 && Dec((await Ok("GET", $"saldos?pedidoId={pedido}"))["total"]) == 180,
                 "El tercer pedido (Bs 200) lleva 10 % de descuento: debe Bs 180");
             Check(Dec((await Ok("GET", $"pedidos/{pedido}"))["descuentoFidelidad"]) == 10, "La ficha del pedido muestra el descuento");
@@ -563,5 +564,95 @@ public static class ObservacionesDefensa
             var codigos = (await Task.WhenAll(tareas)).Select(x => x.Json?["pedido"]?.ToString()).Distinct().Count();
             Check(estados.All(x => x == 201) && codigos == 6, "Seis ventas rápidas al mismo tiempo se registran todas, cada una con su número");
         }
+    }
+
+    // ---------- G · Venta en mostrador, nota de venta al contado y al crédito, tipos de cliente y portal ----------
+
+    private static async Task MostradorYClientes()
+    {
+        var cliente = await Cliente("Cliente S6 mostrador");
+        var costilla = await Producto("Costilla mostrador S6", "kg", 50);
+        await Stock(costilla, 6, "kg", 9);
+        async Task<decimal> Fisico() => Dec((await Ok("GET", $"disponibilidad?productoId={costilla}")).AsArray().Single()!["fisico"]);
+        async Task<int> Pedidos() => (await Ok("GET", $"pedidos?clienteId={cliente}&tamanoPagina=100"))["elementos"]!.AsArray().Count;
+        object Venta(decimal kg, string modalidad = "CONTADO", object? pago = null, object? garantia = null, DateTime? vence = null, bool lleva = true) =>
+            new { clienteId = cliente, lineas = new[] { new { productoId = costilla, cantidad = kg } }, modalidad, pago, garantia, vencimiento = vence, seLlevaAhora = lleva };
+
+        var contado = await Ok("POST", "ventas-rapidas", Venta(2, pago: new { importe = 0m, medio = "Efectivo", todo = true }));
+        var nota = await Ok("GET", $"pedidos/{contado["pedidoId"]}/nota-venta");
+        var entrega = (await Ok("GET", $"entregas?pedidoId={contado["pedidoId"]}"))["elementos"]!.AsArray().Single()!;
+        Check(contado["notaVenta"]!.ToString() == nota["codigo"]!.ToString() && nota["condicion"]!.ToString() == "CONTADO"
+            && Dec(nota["pagadoAlEmitir"]) == 100 && Dec(nota["saldoAlEmitir"]) == 0 && Dec(contado["pagado"]) == 100
+            && entrega["estado"]!.ToString() == "ENTREGADA" && entrega["modalidad"]!.ToString() == "RETIRO_LOCAL" && await Fisico() == 4,
+            $"Venta de mostrador al contado: paga todo, se lleva el producto y la nota {nota["codigo"]} sale en el acto (sale de la cámara)");
+
+        var antes = await Pedidos();
+        var falta = await Llamar("POST", "ventas-rapidas", Venta(9, pago: new { importe = 0m, medio = "Efectivo", todo = true }));
+        Check(falta.Estado == 409 && falta.Json?["codigo"]?.ToString() == "FALTA_STOCK" && falta.Json?["mensaje"]?.ToString().Contains("5 kg") == true
+            && await Pedidos() == antes && await Fisico() == 4,
+            "Si no hay en cámara todo lo que se lleva, se rechaza diciendo cuánto falta y no queda nada registrado");
+        Check(await Codigo("POST", "ventas-rapidas", Venta(1, pago: new { importe = 20m, medio = "Efectivo" })) == "PAGO_PENDIENTE" && await Pedidos() == antes,
+            "Al contado no se lleva el producto sin pagar todo");
+
+        var credito = await Ok("POST", "ventas-rapidas", Venta(2, "CREDITO_ACORDADO", new { importe = 30m, medio = "Efectivo" },
+            new { tipo = "PAGARE", importe = 30m, descripcion = "Pagaré de prueba" }, DateTime.UtcNow.AddDays(15)));
+        var notaCredito = await Ok("GET", $"pedidos/{credito["pedidoId"]}/nota-venta");
+        Check(notaCredito["condicion"]!.ToString() == "CREDITO_ACORDADO" && Dec(notaCredito["total"]) == 100 && Dec(notaCredito["pagadoAlEmitir"]) == 30
+            && Dec(notaCredito["saldoAlEmitir"]) == 70 && notaCredito["vencimiento"] is not null && await Fisico() == 2,
+            "Venta al crédito de mostrador: la nota sale al entregar con Bs 100, a cuenta Bs 30, saldo a crédito Bs 70 y su vencimiento");
+        var pdf = await Llamar("GET", $"notas-venta/{Id(notaCredito)}/pdf");
+        Check(pdf.Estado == 200, "La nota al crédito se imprime (con el reconocimiento de la deuda para la firma del cliente)");
+        var sinLlevar = await Ok("POST", "ventas-rapidas", Venta(1, pago: new { importe = 10m, medio = "Efectivo" }, lleva: false));
+        Check(sinLlevar["notaVenta"] is null && (await Llamar("GET", $"pedidos/{sinLlevar["pedidoId"]}/nota-venta")).Estado == 404,
+            "Si se entrega después, la nota todavía no existe: sale al entregar");
+
+        // Tipos de cliente: catálogo editable.
+        var tipos = (await Ok("GET", "tipos-cliente")).AsArray();
+        Check(tipos.Any(x => x!["nombre"]!.ToString() == "Consumidor final") && tipos.Any(x => x!["nombre"]!.ToString() == "Restaurante"),
+            "Los tipos de cliente vienen en un catálogo (Consumidor final, Restaurante…)");
+        var nombreTipo = "Panadería S6 " + secuencia;
+        var tipo = Id(await Ok("POST", "tipos-cliente", new { nombre = nombreTipo, descripcion = "Panaderías que hacen empanadas de cerdo" }));
+        var panaderia = Id(await Ok("POST", "clientes", new { nombre = "Panadería La Espiga S6", tipo = nombreTipo, telefono = "+591 711-22334",
+            direccion = "", identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "", correo = "espiga@prueba.local" }));
+        Check(await Codigo("POST", "clientes", new { nombre = "Tipo inventado", tipo = "Marciano", telefono = "70000000", direccion = "", identificacionFiscal = "",
+                condicionHabitual = "CONTADO", observaciones = "" }) == "TIPO_CLIENTE_INVALIDO"
+            && await Codigo("POST", "tipos-cliente", new { nombre = nombreTipo.ToUpperInvariant(), descripcion = "" }) == "TIPO_DUPLICADO",
+            "Se agrega un tipo nuevo y se usa; un tipo que no está en el catálogo o repetido se rechaza");
+        await Ok("PUT", $"tipos-cliente/{tipo}", new { nombre = nombreTipo + " y pastelería", descripcion = "" });
+        var ficha = await Ok("GET", $"clientes/{panaderia}");
+        var restaurantes = (await Ok("GET", "tipos-cliente")).AsArray().Single(x => x!["nombre"]!.ToString() == "Restaurante")!;
+        Check(ficha["tipo"]!.ToString() == nombreTipo + " y pastelería" && ficha["correo"]!.ToString() == "espiga@prueba.local"
+            && Dec(restaurantes["vendidoUltimoAnio"]) > 0 && Dec(restaurantes["participacion"]) > 0,
+            "Renombrar un tipo actualiza a sus clientes; cada tipo muestra cuánto se le vendió y su parte del total");
+
+        // Portal: el cliente que registró el personal termina su registro con su teléfono y un código.
+        Check(ficha["cuentaPortal"] is null, "Un cliente registrado en el local todavía no tiene cuenta en el portal");
+        var invitacion = await Ok("POST", $"clientes/{panaderia}/invitacion-portal");
+        var codigo = invitacion["codigo"]!.ToString();
+        object Activar(string cod, string login, string telefono = "71122334") =>
+            new { telefono, codigo = cod, login, correo = login + "@prueba.local", clave = "Panaderia-S6-2026!" };
+        var errado = await Llamar("POST", "auth/activar-cliente", Activar("ZZZZ-ZZZZ", "espiga.s6"));
+        var otroTelefono = await Llamar("POST", "auth/activar-cliente", Activar(codigo, "espiga.s6", "79999999"));
+        Check(codigo.Length == 9 && errado.Json?["codigo"]?.ToString() == "ACTIVACION_INVALIDA" && otroTelefono.Json?["codigo"]?.ToString() == "ACTIVACION_INVALIDA"
+            && errado.Json?["mensaje"]?.ToString() == otroTelefono.Json?["mensaje"]?.ToString(),
+            "Con un código o un teléfono que no coinciden no se activa, y el mensaje no revela cuál falló");
+        var activada = await Llamar("POST", "auth/activar-cliente", Activar(codigo.ToLowerInvariant().Replace("-", " "), "espiga.s6", "+591 711 22334"));
+        var sesion = (await Ok("POST", "auth/login", new { login = "espiga.s6", clave = "Panaderia-S6-2026!" }))["token"]!.ToString();
+        await Ok("POST", "ventas-rapidas", new { clienteId = panaderia, lineas = new[] { new { productoId = costilla, cantidad = 1m } },
+            modalidad = "CONTADO", seLlevaAhora = false });
+        var suyos = (await Ok("GET", "pedidos?tamanoPagina=100", sesion: sesion))["elementos"]!.AsArray();
+        Check(activada.Estado == 201 && suyos.Count == 1 && (await Ok("GET", $"clientes/{panaderia}"))["cuentaPortal"]!.ToString() == "espiga.s6",
+            "Con su teléfono (escrito como sea) y el código, el cliente activa su cuenta, entra y ve sus pedidos");
+        Check(await Codigo("POST", "auth/activar-cliente", Activar(codigo, "espiga.otra")) == "ACTIVACION_INVALIDA"
+            && await Codigo("POST", $"clientes/{panaderia}/invitacion-portal") == "CLIENTE_CON_CUENTA",
+            "El código sirve una sola vez y no se invita a quien ya tiene cuenta");
+
+        var otro = Id(await Ok("POST", "clientes", new { nombre = "Pensión S6 intentos", tipo = "Pensión", telefono = "72233445", direccion = "", identificacionFiscal = "",
+            tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" }));
+        var bueno = (await Ok("POST", $"clientes/{otro}/invitacion-portal"))["codigo"]!.ToString();
+        for (var i = 0; i < 5; i++)
+            await Llamar("POST", "auth/activar-cliente", Activar("AAAA-AAA" + i, "pension.s6", "72233445"));
+        Check(await Codigo("POST", "auth/activar-cliente", Activar(bueno, "pension.s6", "72233445")) == "ACTIVACION_INVALIDA",
+            "Tras 5 intentos fallidos el código se anula: hay que pedir uno nuevo");
     }
 }

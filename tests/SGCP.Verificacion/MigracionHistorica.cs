@@ -116,5 +116,7 @@ internal sealed class ContextoSprint1(DbContextOptions<SgcpContext> opciones) : 
         // Sprint 6: número automático del pago y comprobante del banco.
         modelBuilder.Entity<Pago>().Ignore(x => x.Comprobante);
         modelBuilder.Entity<Pago>().Ignore(x => x.ClaveOperacion);
+        // Sprint 6: correo del cliente (para su cuenta del portal).
+        modelBuilder.Entity<Cliente>().Ignore(x => x.Correo);
     }
 }

@@ -120,7 +120,7 @@ estado, _ = llamar("POST", f"/productos/{producto_id}/precios", {
 paso(4, "Registrar costo Bs 28,00 y precio Bs 35,00", estado in (200, 201), f"HTTP {estado}")
 
 estado, cliente = llamar("POST", "/clientes", {
-    "nombre": f"Cliente de prueba {sello}", "tipo": "MINORISTA",
+    "nombre": f"Cliente de prueba {sello}", "tipo": "Consumidor final",
     "telefono": "70000000", "direccion": "Direccion de prueba",
     "identificacionFiscal": f"100{sello}", "condicionHabitual": "CONTADO"})
 cliente_id = (cliente or {}).get("id")

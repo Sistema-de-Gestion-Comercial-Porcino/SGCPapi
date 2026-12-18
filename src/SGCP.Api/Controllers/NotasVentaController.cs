@@ -76,10 +76,7 @@ public class NotasVentaController(SgcpContext db, ActorActual actor, IConfigurat
         var pedido = await db.Pedidos.AsNoTracking().SingleAsync(x => x.Id == nota.PedidoId);
         var entrega = await db.Entregas.AsNoTracking().Where(x => x.PedidoId == nota.PedidoId && x.Estado == EstadoEntrega.ENTREGADA)
             .OrderByDescending(x => x.FechaReal ?? x.ResueltaEn).FirstOrDefaultAsync();
-        var pagado = await (from a in db.AplicacionesPago join p in db.Pagos on a.PagoId equals p.Id
-                            join c in db.Cargos on a.CargoId equals c.Id
-                            where c.PedidoId == nota.PedidoId && !p.Anulado && p.EliminadoEn == null
-                            select a.Importe).SumAsync();
+        var pagado = await ServicioNotasVenta.Pagado(db, nota.PedidoId);
         var saldo = nota.Total - pagado;
         Response.Headers["Cache-Control"] = "no-store";
         return File(PdfNotaVenta.Crear(nota, pedido.Codigo, entrega?.FechaReal ?? entrega?.ResueltaEn, pagado, saldo, DatosNegocio.Desde(config)), "application/pdf", $"NotaVenta_{nota.Codigo}.pdf");
@@ -88,13 +85,10 @@ public class NotasVentaController(SgcpContext db, ActorActual actor, IConfigurat
     private async Task<object> Respuesta(Guid id)
     {
         var n = await db.NotasVenta.AsNoTracking().Include(x => x.Lineas).SingleAsync(x => x.Id == id);
-        var pagado = await (from a in db.AplicacionesPago join p in db.Pagos on a.PagoId equals p.Id
-                            join c in db.Cargos on a.CargoId equals c.Id
-                            where c.PedidoId == n.PedidoId && !p.Anulado && p.EliminadoEn == null
-                            select a.Importe).SumAsync();
+        var pagado = await ServicioNotasVenta.Pagado(db, n.PedidoId);
         return new { n.Id, n.Numero, n.Codigo, n.PedidoId, n.ClienteId, n.NombreCliente, n.DocumentoCliente,
             n.DireccionCliente, n.Fecha, n.Total, ImporteEnLetras = ImporteEnLetras.Bolivianos(n.Total),
-            Pagado = pagado, Saldo = n.Total - pagado, n.Anulada, n.MotivoAnulacion, n.AnuladaEn,
+            Pagado = pagado, Saldo = n.Total - pagado, n.Condicion, n.Vencimiento, n.PagadoAlEmitir, n.SaldoAlEmitir, n.Anulada, n.MotivoAnulacion, n.AnuladaEn,
             Lineas = n.Lineas.OrderBy(x => x.Orden).Select(x => new { x.Id, x.Orden, x.Cantidad, x.Unidad, x.Concepto, x.PrecioUnitario, x.Subtotal }) };
     }
 }

@@ -15,6 +15,9 @@ public class NotaVentaConfiguration : IEntityTypeConfiguration<NotaVenta>
         b.Property(x => x.DocumentoCliente).HasMaxLength(40);
         b.Property(x => x.DireccionCliente).HasMaxLength(300);
         b.Property(x => x.Total).HasPrecision(12, 2);
+        b.Property(x => x.Condicion).HasMaxLength(20);
+        b.Property(x => x.PagadoAlEmitir).HasPrecision(12, 2);
+        b.Property(x => x.SaldoAlEmitir).HasPrecision(12, 2);
         b.Property(x => x.MotivoAnulacion).HasMaxLength(1000);
         b.HasIndex(x => x.Numero).IsUnique();
         b.HasIndex(x => x.Codigo).IsUnique();

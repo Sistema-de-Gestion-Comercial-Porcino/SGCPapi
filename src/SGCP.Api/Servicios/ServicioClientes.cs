@@ -15,7 +15,13 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
                 "Cliente no encontrado.",
                 404).ConDetalle("ClienteId", null, "Registro " + p.Nombre);
         c.Nombre = p.Nombre.Trim();
-        c.Tipo = p.Tipo.Trim();
+        // El tipo sale del catálogo de tipos de cliente. Un cliente que ya tenía un tipo que luego se desactivó lo conserva.
+        var tipo = p.Tipo.Trim();
+        var delCatalogo = await db.TiposCliente.AsNoTracking().Where(x => x.Nombre == tipo).Select(x => new { x.Nombre, x.Activo }).FirstOrDefaultAsync();
+        if (delCatalogo is null || (!delCatalogo.Activo && c.Tipo != delCatalogo.Nombre))
+            throw ReglaException.EnCampo("TIPO_CLIENTE_INVALIDO", "Elige un tipo de cliente de la lista. Si falta uno, agrégalo en «Tipos de cliente».", "Tipo", p.Tipo);
+        c.Tipo = delCatalogo.Nombre;
+        c.Correo = p.Correo?.Trim().ToLowerInvariant() ?? "";
         c.Telefono = p.Telefono.Trim();
         c.Direccion = p.Direccion?.Trim() ?? "";
         var documento = System.Text.RegularExpressions.Regex.Replace(p.IdentificacionFiscal?.Trim().ToUpperInvariant() ?? "", @"\s+", "");

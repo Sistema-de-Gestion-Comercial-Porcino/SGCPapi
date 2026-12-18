@@ -122,7 +122,7 @@ public class ServicioFidelidad(SgcpContext db, UnidadTrabajo unidad, ActorActual
             {
                 PedidoId = pedidoId,
                 Tipo = TipoCargo.AJUSTE,
-                Concepto = $"Descuento por fidelidad ({pedido.DescuentoFidelidad:0.##} %) · pedido {codigo}",
+                Concepto = $"Descuento de casero ({pedido.DescuentoFidelidad:0.##} %) · pedido {codigo}",
                 AcuerdoServicio = Marca,
                 Importe = -descuento,
                 Fecha = DateTime.UtcNow,
@@ -136,7 +136,7 @@ public class ServicioFidelidad(SgcpContext db, UnidadTrabajo unidad, ActorActual
     private static (bool Elegible, string Motivo) Evaluar(ConfiguracionFidelidad c, int meses, int pedidos)
     {
         if (!c.Activa)
-            return (false, "El descuento por fidelidad está desactivado.");
+            return (false, "El descuento de casero está desactivado.");
         if (meses < c.MesesAntiguedad)
             return (false, $"Le faltan {c.MesesAntiguedad - meses} meses de antigüedad.");
         if (pedidos < c.PedidosMinimos)

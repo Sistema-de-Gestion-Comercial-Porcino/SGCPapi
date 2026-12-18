@@ -307,6 +307,13 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasMaxLength(20)
                         .HasColumnType("varchar(20)");
 
+                    b.Property<string>("Correo")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(180)
+                        .HasColumnType("varchar(180)")
+                        .HasDefaultValue("");
+
                     b.Property<string>("Direccion")
                         .IsRequired()
                         .HasMaxLength(250)
@@ -1175,6 +1182,53 @@ namespace SGCP.Api.Datos.Migraciones
                     b.ToTable("InsumosProduccion", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.InvitacionPortal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<bool>("Anulada")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<Guid>("ClienteId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("CodigoHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<DateTime>("CreadaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("CreadaPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("ExpiraEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("IntentosFallidos")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UsadaEn")
+                        .IsConcurrencyToken()
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("UsuarioId")
+                        .HasColumnType("char(36)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreadaPorId");
+
+                    b.HasIndex("UsuarioId");
+
+                    b.HasIndex("ClienteId", "UsadaEn");
+
+                    b.ToTable("InvitacionesPortal", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Lote", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1308,6 +1362,10 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasMaxLength(20)
                         .HasColumnType("varchar(20)");
 
+                    b.Property<string>("Condicion")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
                     b.Property<string>("DireccionCliente")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -1337,12 +1395,23 @@ namespace SGCP.Api.Datos.Migraciones
                     b.Property<int>("Numero")
                         .HasColumnType("int");
 
+                    b.Property<decimal?>("PagadoAlEmitir")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
                     b.Property<Guid>("PedidoId")
                         .HasColumnType("char(36)");
+
+                    b.Property<decimal?>("SaldoAlEmitir")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
 
                     b.Property<decimal>("Total")
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)");
+
+                    b.Property<DateTime?>("Vencimiento")
+                        .HasColumnType("datetime(6)");
 
                     b.HasKey("Id");
 
@@ -2362,6 +2431,36 @@ namespace SGCP.Api.Datos.Migraciones
                     b.ToTable("Sesiones", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.TipoCliente", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime>("CreadoEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasMaxLength(250)
+                        .HasColumnType("varchar(250)");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Nombre")
+                        .IsUnique();
+
+                    b.ToTable("TiposCliente", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Transporte", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2854,6 +2953,26 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasForeignKey("ResponsableId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.InvitacionPortal", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Cliente", null)
+                        .WithMany()
+                        .HasForeignKey("ClienteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("CreadaPorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Lote", b =>

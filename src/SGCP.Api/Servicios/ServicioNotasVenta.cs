@@ -66,6 +66,11 @@ public class ServicioNotasVenta(SgcpContext db, UnidadTrabajo unidad, ActorActua
         var total = lineas.Sum(x => x.Subtotal);
         if (total <= 0)
             return Fallar("NOTA_SIN_IMPORTE", "La suma de los cargos vigentes debe ser mayor que cero.");
+        // Cómo quedó la venta al entregar: al contado (ya pagada) o al crédito (a cuenta, saldo y vencimiento).
+        var pagado = await Pagado(db, pedidoId);
+        var condicion = await db.CondicionesPago.AsNoTracking().Where(x => x.PedidoId == pedidoId && x.Activa)
+            .Select(x => new { x.Modalidad, x.Vencimiento }).FirstOrDefaultAsync();
+        var credito = condicion?.Modalidad == FormaPago.CREDITO_ACORDADO;
         var numero = (await db.NotasVenta.Select(x => (int?)x.Numero).MaxAsync() ?? 0) + 1;
         var nota = new NotaVenta
         {
@@ -78,16 +83,28 @@ public class ServicioNotasVenta(SgcpContext db, UnidadTrabajo unidad, ActorActua
             DireccionCliente = pedido.Cliente.Direccion,
             Fecha = DateTime.UtcNow,
             Total = total,
+            Condicion = credito ? nameof(FormaPago.CREDITO_ACORDADO) : nameof(FormaPago.CONTADO),
+            Vencimiento = credito ? condicion!.Vencimiento : null,
+            PagadoAlEmitir = Math.Min(pagado, total),
+            SaldoAlEmitir = Math.Max(0, total - pagado),
             EmitidaPorId = actor.Id,
             Lineas = lineas
         };
         db.NotasVenta.Add(nota);
         db.RegistrosAuditoria.Add(new RegistroAuditoria
         {
-            Operacion = automatica ? "EMITIR_NOTA_VENTA_AUTOMATICA al entregar el pedido " + pedido.Codigo : "EMITIR_NOTA_VENTA",
+            Operacion = (automatica ? "EMITIR_NOTA_VENTA_AUTOMATICA al entregar el pedido " + pedido.Codigo : "EMITIR_NOTA_VENTA")
+                + (credito ? $" · al crédito, saldo Bs {total - pagado:0.00}" : " · al contado"),
             Entidad = "NotaVenta", EntidadId = nota.Id, Fecha = DateTime.UtcNow, UsuarioId = actor.Id
         });
         await db.SaveChangesAsync();
         return nota.Id;
     }
+
+    /// <summary>Lo pagado (pagos no anulados) a los cargos del pedido.</summary>
+    public static Task<decimal> Pagado(SgcpContext db, Guid pedidoId) =>
+        (from a in db.AplicacionesPago join p in db.Pagos on a.PagoId equals p.Id
+         join c in db.Cargos on a.CargoId equals c.Id
+         where c.PedidoId == pedidoId && !p.Anulado && p.EliminadoEn == null
+         select a.Importe).SumAsync();
 }

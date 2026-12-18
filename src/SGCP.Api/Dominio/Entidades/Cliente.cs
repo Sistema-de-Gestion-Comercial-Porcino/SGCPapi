@@ -8,6 +8,8 @@ public class Cliente : IEliminable
     public string Nombre { get; set; } = string.Empty;
     public string Tipo { get; set; } = string.Empty;
     public string Telefono { get; set; } = string.Empty;
+    /// <summary>Correo del cliente (opcional): para avisos y para su cuenta del portal.</summary>
+    public string Correo { get; set; } = string.Empty;
     public string Direccion { get; set; } = string.Empty;
     public string IdentificacionFiscal { get; set; } = string.Empty;
     public string TipoDocumento { get; set; } = "SIN_ESPECIFICAR";

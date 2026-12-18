@@ -52,6 +52,8 @@ public class SgcpContext : DbContext
     public DbSet<PrevisionProducto> PrevisionesProducto => Set<PrevisionProducto>();
     public DbSet<Camara> Camaras => Set<Camara>();
     public DbSet<NotaVenta> NotasVenta => Set<NotaVenta>();
+    public DbSet<TipoCliente> TiposCliente => Set<TipoCliente>();
+    public DbSet<InvitacionPortal> InvitacionesPortal => Set<InvitacionPortal>();
     public DbSet<NotaVentaLinea> NotasVentaLineas => Set<NotaVentaLinea>();
     private void ValidarHistoria()
     {

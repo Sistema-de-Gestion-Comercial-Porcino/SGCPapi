@@ -8,13 +8,15 @@ using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
 public record VentaRapidaRealizada(Guid PedidoId, string Pedido, Guid CotizacionId, decimal Total, decimal DescuentoFidelidad,
-    decimal Pagado, decimal Saldo, FormaPago Modalidad, bool Completo, List<LineaReservada> Lineas, string? Recibo = null);
+    decimal Pagado, decimal Saldo, FormaPago Modalidad, bool Completo, List<LineaReservada> Lineas, string? Recibo = null,
+    Guid? NotaVentaId = null, string? NotaVenta = null);
 
 /// <summary>Sprint 6 · Venta rápida (observación de la defensa: «flujo simple, registrar rápido»). En una sola operación:
 /// arma la cotización con el precio vigente, la presenta y la acepta, confirma el pedido (que reserva solo el stock que hay),
 /// registra la garantía, el pago inicial y la condición de pago. Si algo falla, no queda nada a medias.</summary>
 public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
-    ServicioCotizaciones cotizaciones, ServicioPrecios precios, ServicioConfirmarPedido confirmar, ServicioFinanzas finanzas)
+    ServicioCotizaciones cotizaciones, ServicioPrecios precios, ServicioConfirmarPedido confirmar, ServicioFinanzas finanzas,
+    ServicioEntregas entregas)
 {
     public Task<VentaRapidaRealizada> Vender(VentaRapidaPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -39,7 +41,9 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
         var cotizacion = await cotizaciones.Guardar(null, new CotizacionPeticion(p.ClienteId, p.Canal, DateTime.UtcNow.AddDays(1), detalles));
         await cotizaciones.Cambiar(cotizacion, EstadoCotizacion.PRESENTADA);
         await cotizaciones.Cambiar(cotizacion, EstadoCotizacion.ACEPTADA, "Venta rápida");
-        var entrega = p.FechaEntrega is null ? DateTime.UtcNow.AddHours(2) : Consultas.Utc(p.FechaEntrega.Value);
+        // En mostrador se entrega ya: la fecha comprometida es este momento (el pedido exige una fecha futura, de ahí el minuto).
+        var entrega = p.SeLlevaAhora ? DateTime.UtcNow.AddMinutes(1)
+            : p.FechaEntrega is null ? DateTime.UtcNow.AddHours(2) : Consultas.Utc(p.FechaEntrega.Value);
         var pedido = await confirmar.Confirmar(new PedidoPeticion(cotizacion, entrega, p.Modalidad));
         await db.SaveChangesAsync();
 
@@ -47,13 +51,14 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
         string? recibo = null;
         if (p.Pago is not null)
         {
-            Validar.Dinero(p.Pago.Importe);
             var deuda = (await finanzas.Saldos(pedidoId: pedido.Id)).Sum(x => x.Saldo);
-            if (p.Pago.Importe > deuda)
+            var importe = p.Pago.Todo ? deuda : p.Pago.Importe;
+            Validar.Dinero(importe);
+            if (importe > deuda)
                 throw ReglaException.EnCampo("PAGO_MAYOR_AL_SALDO", $"El pedido suma Bs {deuda:0.00}; el pago no puede ser mayor.", "Pago.Importe", p.Pago.Importe);
-            recibo = (await finanzas.Pago(new PagoPeticion(p.ClienteId, p.Pago.Importe, DateTime.UtcNow, p.Pago.Medio,
+            recibo = (await finanzas.Pago(new PagoPeticion(p.ClienteId, importe, DateTime.UtcNow, p.Pago.Medio,
                 Comprobante: p.Pago.Comprobante, PedidoId: pedido.Id))).Referencia;
-            pagado = p.Pago.Importe;
+            pagado = importe;
         }
         if (p.Garantia is not null)
             await finanzas.RegistrarGarantia(pedido.Id, p.Garantia);
@@ -65,10 +70,26 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
                 p.Vencimiento is null ? null : Consultas.Utc(p.Vencimiento.Value)));
         else
             await finanzas.Condicion(pedido.Id, new CondicionPeticion(FormaPago.CONTADO, 0, null));
+        // Venta en mostrador: si el cliente se lleva el producto ahora, se entrega en el acto y la nota de venta sale ya.
+        Guid? notaId = null;
+        string? nota = null;
+        if (p.SeLlevaAhora)
+        {
+            var faltan = pedido.Lineas.Where(x => x.Falta > 0).Select(x => $"{x.Producto} {x.Falta:0.###} {x.Unidad}").ToList();
+            if (faltan.Count > 0)
+                throw ReglaException.EnCampo("FALTA_STOCK", "No hay en cámara todo lo que se lleva: falta " + string.Join(", ", faltan)
+                    + ". Quita esa cantidad o desmarca «Se lo lleva ahora» para que quede por producir.", "SeLlevaAhora", true, 409);
+            if (modalidad == FormaPago.CONTADO && saldo > 0)
+                throw ReglaException.EnCampo("PAGO_PENDIENTE", $"Al contado, para llevárselo ahora debe pagar todo (Bs {saldo + pagado:0.00}). "
+                    + "Registra el pago completo o véndelo al crédito.", "Pago.Importe", pagado, 409);
+            notaId = await entregas.EntregarEnMostrador(pedido.Id);
+            if (notaId is Guid id)
+                nota = await db.NotasVenta.Where(x => x.Id == id).Select(x => x.Codigo).SingleAsync();
+        }
         var ficha = await db.Pedidos.AsNoTracking().SingleAsync(x => x.Id == pedido.Id);
         var total = (await db.Cargos.AsNoTracking().Vigentes().Where(x => x.PedidoId == pedido.Id && !x.Anulado).Select(x => x.Importe).ToListAsync()).Sum();
-        auditoria.Registrar($"VENTA_RAPIDA {modalidad} · pagado Bs {pagado:0.00}", "Pedido", pedido.Id);
+        auditoria.Registrar($"VENTA_RAPIDA {modalidad} · pagado Bs {pagado:0.00}" + (p.SeLlevaAhora ? " · entregada en mostrador" : ""), "Pedido", pedido.Id);
         return new VentaRapidaRealizada(pedido.Id, pedido.Codigo, cotizacion, total, ficha.DescuentoFidelidad, pagado, saldo, modalidad,
-            pedido.Lineas.All(x => x.Falta == 0), pedido.Lineas, recibo);
+            pedido.Lineas.All(x => x.Falta == 0), pedido.Lineas, recibo, notaId, nota);
     });
 }

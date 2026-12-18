@@ -5,6 +5,7 @@ using SGCP.Api.Comun;
 using SGCP.Api.Contratos.Peticiones;
 using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
+using SGCP.Api.Dominio.Enumeraciones;
 using SGCP.Api.Seguridad;
 using SGCP.Api.Servicios;
 namespace SGCP.Api.Controllers;
@@ -16,7 +17,7 @@ namespace SGCP.Api.Controllers;
 [ApiController, Route("api/v1/clientes"), Authorize, Produces("application/json")]
 [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status401Unauthorized)]
 [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status403Forbidden)]
-public class ClientesController(SgcpContext db, ServicioClientes servicio, ActorActual actor) : ControllerBase
+public class ClientesController(SgcpContext db, ServicioClientes servicio, ActorActual actor, ServicioPortalClientes portal) : ControllerBase
 {
     /// <summary>Lista los clientes con búsqueda por nombre, teléfono o identificación, y filtros por estado y tipo.</summary>
     /// <param name="busqueda">Texto que se busca en el nombre, el teléfono o la identificación fiscal.</param>
@@ -37,7 +38,8 @@ public class ClientesController(SgcpContext db, ServicioClientes servicio, Actor
         if (!string.IsNullOrWhiteSpace(tipo))
             q = q.Where(x => x.Tipo == tipo);
         return Ok(await q.OrderBy(x => x.Nombre).ThenBy(x => x.Id)
-            .Select(x => new ClienteRespuesta(x.Id, x.Nombre, x.Tipo, x.IdentificacionFiscal, x.Telefono, x.Direccion, x.CondicionHabitual, x.Activo, x.FechaAlta, x.Observaciones, x.TipoDocumento))
+            .Select(x => new ClienteRespuesta(x.Id, x.Nombre, x.Tipo, x.IdentificacionFiscal, x.Telefono, x.Direccion, x.CondicionHabitual, x.Activo, x.FechaAlta, x.Observaciones, x.TipoDocumento,
+                x.Correo, db.Usuarios.Where(u => u.ClienteId == x.Id && u.Estado == EstadoUsuario.ACTIVO).Select(u => u.Login).FirstOrDefault()))
             .Paginar(pagina, tamanoPagina));
     }
 
@@ -47,7 +49,13 @@ public class ClientesController(SgcpContext db, ServicioClientes servicio, Actor
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ClienteRespuesta>> Ver(Guid id) =>
         ClienteRespuesta.Desde(await db.Clientes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id)
-            ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", null, "Cliente seleccionado"));
+            ?? throw new ReglaException("NO_ENCONTRADO", "Cliente no encontrado.", 404).ConDetalle("ClienteId", null, "Cliente seleccionado"),
+            await portal.CuentaActiva(id));
+
+    /// <summary>Invita al cliente a su cuenta del portal: devuelve un código de un solo uso (vence en 7 días) para enviarle por
+    /// WhatsApp. El cliente lo usa en «Activar mi cuenta» con el teléfono de su ficha. Solo se muestra esta vez.</summary>
+    [HttpPost("{id:guid}/invitacion-portal"), Authorize(Policy = "clientes.administrar")]
+    public async Task<ActionResult<InvitacionCreada>> Invitar(Guid id) => Ok(await portal.Invitar(id));
 
     /// <summary>Registra un cliente. Responde 201 con la cabecera Location apuntando a GET clientes/{id}.</summary>
     /// <response code="201">Cliente creado; Location lleva su URL.</response>

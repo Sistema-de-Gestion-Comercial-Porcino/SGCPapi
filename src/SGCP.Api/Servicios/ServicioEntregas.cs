@@ -179,6 +179,44 @@ public class ServicioEntregas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
         return entrega.Id;
     });
 
+    /// <summary>Venta en mostrador: el cliente se lleva el producto en el momento. Prepara, despacha y da por entregado el
+    /// pedido en un paso (retiro en el local, responde quien vende) y emite la nota de venta. Corre dentro de la venta rápida.</summary>
+    public async Task<Guid?> EntregarEnMostrador(Guid pedidoId)
+    {
+        var pedido = await db.Pedidos.Include(x => x.Detalles).Include(x => x.Cliente).SingleAsync(x => x.Id == pedidoId);
+        if (await db.Entregas.AnyAsync(e => e.PedidoId == pedido.Id))
+            throw new ReglaException("PEDIDO_CON_ENTREGA", "El pedido ya tiene su entrega.").ConDetalle("PedidoId", pedidoId, "Pedido " + pedido.Codigo);
+        var reservas = await ReservasCompletas(pedido);
+        await finanzas.AutorizarDespacho(pedido.Id);
+        var ahora = DateTime.UtcNow;
+        var entrega = new Entrega
+        {
+            PedidoId = pedido.Id,
+            ResponsableId = actor.Id,
+            Modalidad = ModalidadEntrega.RETIRO_LOCAL,
+            Estado = EstadoEntrega.ENTREGADA,
+            Version = 1,
+            FechaPrevista = ahora,
+            FechaReal = ahora,
+            FechaConfirmacion = ahora,
+            Receptor = pedido.Cliente.Nombre,
+            ObservacionRecepcion = "Venta en mostrador: el cliente se llevó el producto en el momento.",
+            OrdenEnRuta = 1
+        };
+        foreach (var r in reservas)
+        {
+            var existencia = (await db.Existencias.FindAsync(r.ExistenciaId))!;
+            inventario.Movimiento(existencia, -r.Cantidad, "DESPACHO", r.Id);
+            r.Estado = EstadoReserva.CONSUMIDA;
+        }
+        pedido.EstadoPreparacion = EstadoPreparacion.PREPARADO;
+        foreach (var detalle in pedido.Detalles.Where(d => d.Estado != EstadoDetalle.CANCELADO))
+            detalle.Estado = EstadoDetalle.PREPARADO;
+        db.Entregas.Add(entrega);
+        auditoria.Registrar("ENTREGAR_EN_MOSTRADOR " + pedido.Codigo, "Entrega", entrega.Id);
+        return await notas.EmitirAutomatica(pedido.Id);
+    }
+
     private async Task ValidarRuta(Guid? rutaId, Guid responsable, ModalidadEntrega modalidad)
     {
         if (modalidad == ModalidadEntrega.DOMICILIO && rutaId is null)
