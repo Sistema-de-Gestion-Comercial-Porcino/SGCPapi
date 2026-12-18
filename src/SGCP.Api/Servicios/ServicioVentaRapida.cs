@@ -9,14 +9,15 @@ namespace SGCP.Api.Servicios;
 
 public record VentaRapidaRealizada(Guid PedidoId, string Pedido, Guid CotizacionId, decimal Total, decimal DescuentoFidelidad,
     decimal Pagado, decimal Saldo, FormaPago Modalidad, bool Completo, List<LineaReservada> Lineas, string? Recibo = null,
-    Guid? NotaVentaId = null, string? NotaVenta = null);
+    Guid? NotaVentaId = null, string? NotaVenta = null, Guid? ClienteId = null, string? CodigoSeguimiento = null);
 
-/// <summary>Sprint 6 · Venta rápida (observación de la defensa: «flujo simple, registrar rápido»). En una sola operación:
+/// <summary>Sprint 6 · Venta directa (observación de la defensa: «flujo simple, registrar rápido»): el personal toma la venta
+/// de quien llega al local o llama, aunque sea su primera compra (se registra al cliente en la misma operación). En una sola operación:
 /// arma la cotización con el precio vigente, la presenta y la acepta, confirma el pedido (que reserva solo el stock que hay),
 /// registra la garantía, el pago inicial y la condición de pago. Si algo falla, no queda nada a medias.</summary>
 public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
     ServicioCotizaciones cotizaciones, ServicioPrecios precios, ServicioConfirmarPedido confirmar, ServicioFinanzas finanzas,
-    ServicioEntregas entregas)
+    ServicioEntregas entregas, ServicioClientes clientes)
 {
     public Task<VentaRapidaRealizada> Vender(VentaRapidaPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -27,6 +28,9 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
                 throw new ReglaException("SIN_PERMISO", "Tu perfil no registra pagos ni créditos; vende al contado sin pago o pide a Finanzas.", 403);
         if (p.Modalidad == FormaPago.CONTADO && (p.Vencimiento is not null || p.Garantia is not null))
             throw ReglaException.EnCampo("VENTA_INVALIDA", "La venta al contado no lleva vencimiento ni garantía.", "Modalidad", p.Modalidad);
+        if (p.ClienteId is not null && p.ClienteNuevo is not null)
+            throw ReglaException.EnCampo("VENTA_INVALIDA", "Elige un cliente registrado o registra uno nuevo, no los dos.", "ClienteNuevo", null);
+        var clienteId = p.ClienteId ?? await RegistrarCliente(p.ClienteNuevo);
 
         var detalles = new List<DetalleCotizacionPeticion>();
         foreach (var l in p.Lineas)
@@ -38,9 +42,9 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
                 ?? throw ReglaException.EnCampo("SIN_PRECIO_VIGENTE", $"{producto.Nombre} no tiene precio vigente.", "Lineas", l.ProductoId, 409);
             detalles.Add(new DetalleCotizacionPeticion(l.ProductoId, l.Cantidad, producto.UnidadVenta, precio.PrecioVenta));
         }
-        var cotizacion = await cotizaciones.Guardar(null, new CotizacionPeticion(p.ClienteId, p.Canal, DateTime.UtcNow.AddDays(1), detalles));
+        var cotizacion = await cotizaciones.Guardar(null, new CotizacionPeticion(clienteId, p.Canal, DateTime.UtcNow.AddDays(1), detalles));
         await cotizaciones.Cambiar(cotizacion, EstadoCotizacion.PRESENTADA);
-        await cotizaciones.Cambiar(cotizacion, EstadoCotizacion.ACEPTADA, "Venta rápida");
+        await cotizaciones.Cambiar(cotizacion, EstadoCotizacion.ACEPTADA, "Venta directa");
         // En mostrador se entrega ya: la fecha comprometida es este momento (el pedido exige una fecha futura, de ahí el minuto).
         var entrega = p.SeLlevaAhora ? DateTime.UtcNow.AddMinutes(1)
             : p.FechaEntrega is null ? DateTime.UtcNow.AddHours(2) : Consultas.Utc(p.FechaEntrega.Value);
@@ -56,7 +60,7 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
             Validar.Dinero(importe);
             if (importe > deuda)
                 throw ReglaException.EnCampo("PAGO_MAYOR_AL_SALDO", $"El pedido suma Bs {deuda:0.00}; el pago no puede ser mayor.", "Pago.Importe", p.Pago.Importe);
-            recibo = (await finanzas.Pago(new PagoPeticion(p.ClienteId, importe, DateTime.UtcNow, p.Pago.Medio,
+            recibo = (await finanzas.Pago(new PagoPeticion(clienteId, importe, DateTime.UtcNow, p.Pago.Medio,
                 Comprobante: p.Pago.Comprobante, PedidoId: pedido.Id))).Referencia;
             pagado = importe;
         }
@@ -88,8 +92,30 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
         }
         var ficha = await db.Pedidos.AsNoTracking().SingleAsync(x => x.Id == pedido.Id);
         var total = (await db.Cargos.AsNoTracking().Vigentes().Where(x => x.PedidoId == pedido.Id && !x.Anulado).Select(x => x.Importe).ToListAsync()).Sum();
-        auditoria.Registrar($"VENTA_RAPIDA {modalidad} · pagado Bs {pagado:0.00}" + (p.SeLlevaAhora ? " · entregada en mostrador" : ""), "Pedido", pedido.Id);
+        auditoria.Registrar($"VENTA_DIRECTA {modalidad}" + (p.ClienteNuevo is null ? "" : " · cliente nuevo") + $" · pagado Bs {pagado:0.00}" + (p.SeLlevaAhora ? " · entregada en mostrador" : ""), "Pedido", pedido.Id);
         return new VentaRapidaRealizada(pedido.Id, pedido.Codigo, cotizacion, total, ficha.DescuentoFidelidad, pagado, saldo, modalidad,
-            pedido.Lineas.All(x => x.Falta == 0), pedido.Lineas, recibo, notaId, nota);
+            pedido.Lineas.All(x => x.Falta == 0), pedido.Lineas, recibo, notaId, nota, clienteId, ficha.CodigoSeguimiento);
     });
+
+    /// <summary>Cliente que compra por primera vez: se registra con lo mínimo (nombre, teléfono y tipo). Si su teléfono ya está
+    /// en una ficha activa, se avisa para no duplicarlo.</summary>
+    private async Task<Guid> RegistrarCliente(ClientePeticion? nuevo)
+    {
+        if (nuevo is null)
+            throw ReglaException.EnCampo("CLIENTE_REQUERIDO", "Elige el cliente o regístralo como cliente nuevo.", "ClienteId", null);
+        if (!actor.Tiene("clientes.administrar"))
+            throw new ReglaException("SIN_PERMISO", "Tu perfil no registra clientes; pide que lo registren o elige uno de la lista.", 403);
+        var digitos = new string(nuevo.Telefono.Where(char.IsDigit).ToArray());
+        if (digitos.Length >= 7)
+        {
+            var final = digitos[^7..];
+            var existente = (await db.Clientes.AsNoTracking().Where(x => x.Activo).Select(x => new { x.Nombre, x.Telefono }).ToListAsync())
+                .FirstOrDefault(x => new string(x.Telefono.Where(char.IsDigit).ToArray()).EndsWith(final));
+            if (existente is not null)
+                throw ReglaException.EnCampo("CLIENTE_YA_REGISTRADO", $"Ese teléfono ya es de {existente.Nombre}. Elígelo en «Cliente registrado».",
+                    "ClienteNuevo.Telefono", nuevo.Telefono, 409);
+        }
+        return (await clientes.Guardar(null, nuevo with { Direccion = nuevo.Direccion ?? "", IdentificacionFiscal = nuevo.IdentificacionFiscal ?? "",
+            Observaciones = nuevo.Observaciones ?? "" })).Id;
+    }
 }

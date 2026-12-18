@@ -15,6 +15,9 @@ public class Pedido : IEliminable
     public decimal MargenEstimadoConfirmado { get; set; }
     /// <summary>Sprint 6 · Porcentaje de descuento por fidelidad aplicado al confirmar (0 = sin descuento).</summary>
     public decimal DescuentoFidelidad { get; set; }
+    /// <summary>Sprint 6 · Código de seguimiento para el cliente (enlace público, sin sesión). Al azar, no se adivina como el PED-…;
+    /// null solo en pedidos anteriores hasta que el arranque se lo asigna.</summary>
+    public string? CodigoSeguimiento { get; set; }
     public string MotivoCancelacion { get; set; } = string.Empty;
     public Guid ClienteId { get; set; }
     public Guid CotizacionId { get; set; }

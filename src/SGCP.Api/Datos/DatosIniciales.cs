@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
 using SGCP.Api.Seguridad;
+using SGCP.Api.Comun;
 namespace SGCP.Api.Datos;
 
 public static class DatosIniciales
@@ -122,9 +123,27 @@ public static class DatosIniciales
         }
         await db.SaveChangesAsync();
         await TiposCliente(db);
+        await CodigosSeguimiento(db);
         await CorregirCargosAnteriores(db);
         await CamarasDesdeUbicaciones(db);
         await tx.CommitAsync();
+    }
+
+    /// <summary>Sprint 6 · Los pedidos anteriores al seguimiento reciben su código al azar. Idempotente.</summary>
+    private static async Task CodigosSeguimiento(SgcpContext db)
+    {
+        var sinCodigo = await db.Pedidos.Where(x => x.CodigoSeguimiento == null).ToListAsync();
+        if (sinCodigo.Count == 0)
+            return;
+        var usados = (await db.Pedidos.Where(x => x.CodigoSeguimiento != null).Select(x => x.CodigoSeguimiento!).ToListAsync()).ToHashSet();
+        foreach (var pedido in sinCodigo)
+        {
+            string codigo;
+            do codigo = CodigoSeguimiento.Nuevo(); while (!usados.Add(codigo));
+            pedido.CodigoSeguimiento = codigo;
+        }
+        if (sinCodigo.Count > 0)
+            await db.SaveChangesAsync();
     }
 
     /// <summary>Catálogo de tipos de cliente: los que el sistema ofrecía fijos hasta el Sprint 6 y los que ya usan los clientes

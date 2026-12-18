@@ -118,5 +118,9 @@ internal sealed class ContextoSprint1(DbContextOptions<SgcpContext> opciones) : 
         modelBuilder.Entity<Pago>().Ignore(x => x.ClaveOperacion);
         // Sprint 6: correo del cliente (para su cuenta del portal).
         modelBuilder.Entity<Cliente>().Ignore(x => x.Correo);
+        // Sprint 6: seguimiento del pedido.
+        modelBuilder.Entity<Pedido>().Ignore(x => x.CodigoSeguimiento);
+        modelBuilder.Entity<Entrega>().Ignore(x => x.PreparadaEn);
+        modelBuilder.Entity<Entrega>().Ignore(x => x.DespachadaEn);
     }
 }

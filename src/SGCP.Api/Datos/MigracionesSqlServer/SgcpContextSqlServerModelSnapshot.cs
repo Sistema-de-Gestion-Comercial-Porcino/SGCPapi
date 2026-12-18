@@ -872,6 +872,9 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("DespachadaEn")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime?>("EliminadoEn")
                         .HasColumnType("datetime2");
 
@@ -912,6 +915,9 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.Property<Guid>("PedidoId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("PreparadaEn")
+                        .HasColumnType("datetime2");
 
                     b.Property<string>("Receptor")
                         .IsRequired()
@@ -1648,6 +1654,10 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<string>("CodigoSeguimiento")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("CondicionPago")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -1707,6 +1717,10 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
 
                     b.HasIndex("Codigo")
                         .IsUnique();
+
+                    b.HasIndex("CodigoSeguimiento")
+                        .IsUnique()
+                        .HasFilter("[CodigoSeguimiento] IS NOT NULL");
 
                     b.HasIndex("CotizacionId")
                         .IsUnique();

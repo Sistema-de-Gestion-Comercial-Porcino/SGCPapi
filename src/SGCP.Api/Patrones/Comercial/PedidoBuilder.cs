@@ -51,6 +51,7 @@ public class PedidoBuilder
             throw new ReglaException("PEDIDO_INCOMPLETO", "Revisa el cliente, cotización, fecha y detalles.", 400).ConDetalle("FechaComprometida", null, "Pedido " + pedido.Codigo);
         construido = true;
         pedido.Fecha = DateTime.UtcNow;
+        pedido.CodigoSeguimiento ??= CodigoSeguimiento.Nuevo();
         pedido.EstadoComercial = EstadoComercial.CONFIRMADO;
         pedido.EstadoPreparacion = EstadoPreparacion.PENDIENTE;
         pedido.CostoEstimadoConfirmado = Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * d.CostoReferenciaAcordado));

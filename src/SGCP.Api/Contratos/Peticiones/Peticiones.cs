@@ -83,13 +83,15 @@ public record AjusteLineaPeticion(Guid DetallePedidoId, decimal Cantidad);
 public record AjustePedidoPeticion([Required, MinLength(1), MaxLength(100)] List<AjusteLineaPeticion> Lineas, [Required, MaxLength(500)] string Motivo);
 /// <summary>Sprint 6 · Regla del descuento por fidelidad.</summary>
 public record FidelidadPeticion(bool Activa, int MesesAntiguedad, int PedidosMinimos, decimal Porcentaje);
-/// <summary>Sprint 6 · Venta rápida: cliente, productos y cómo paga, en un solo paso (precio vigente de cada producto).</summary>
+/// <summary>Sprint 6 · Venta directa: cliente, productos y cómo paga, en un solo paso (precio vigente de cada producto).</summary>
 public record LineaVentaRapida(Guid ProductoId, decimal Cantidad);
 /// <summary>Pago al momento de la venta. Su número (REC-…) lo pone el sistema; <paramref name="Comprobante"/> es el número de la
 /// transferencia, del QR o del cheque, si lo hay.</summary>
-/// <summary>Pago de la venta rápida. Con <c>Todo</c>, paga el total exacto (con el descuento que corresponda) y se ignora el importe.</summary>
+/// <summary>Pago de la venta directa. Con <c>Todo</c>, paga el total exacto (con el descuento que corresponda) y se ignora el importe.</summary>
 public record PagoVentaRapida(decimal Importe, [Required, StringLength(80)] string Medio, [StringLength(80)] string? Comprobante = null, bool Todo = false);
-public record VentaRapidaPeticion(Guid ClienteId,
+/// <summary>Venta directa. El cliente es uno registrado (<paramref name="ClienteId"/>) o uno que llega por primera vez
+/// (<paramref name="ClienteNuevo"/>), que se registra en la misma operación.</summary>
+public record VentaRapidaPeticion(Guid? ClienteId,
     [Required, MinLength(1), MaxLength(100)] List<LineaVentaRapida> Lineas,
     FormaPago Modalidad,
     DateTime? FechaEntrega,
@@ -97,4 +99,5 @@ public record VentaRapidaPeticion(Guid ClienteId,
     PagoVentaRapida? Pago,
     GarantiaPeticion? Garantia,
     CanalSolicitud Canal = CanalSolicitud.LOCAL,
-    bool SeLlevaAhora = false);
+    bool SeLlevaAhora = false,
+    ClientePeticion? ClienteNuevo = null);
