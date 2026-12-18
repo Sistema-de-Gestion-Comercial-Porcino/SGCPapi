@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using SGCP.Api.Dominio.Enumeraciones;
 
 /// <summary>
@@ -713,6 +714,23 @@ public static class ObservacionesDefensa
         Check(SGCP.Api.Comun.CodigoSeguimiento.Valido("ABCDEFGHJK") && !SGCP.Api.Comun.CodigoSeguimiento.Valido("ABCDEFGHJ")
             && !SGCP.Api.Comun.CodigoSeguimiento.Valido(new string('A', 17)) && SGCP.Api.Comun.CodigoSeguimiento.Normalizar("ab2c-de3f o0 i1") == "AB2CDE3F",
             "Los códigos de 10 caracteres de los primeros pedidos siguen valiendo; se ignoran guiones, espacios y las letras que se confunden");
+
+        // QR del seguimiento en la nota de venta y «Avisar al cliente» desde Entregas.
+        var notaQr = await Ok("GET", $"pedidos/{entregado["pedidoId"]}/nota-venta");
+        var pdfQr = await Llamar("GET", $"notas-venta/{Id(notaQr)}/pdf");
+        Check(notaQr["codigoSeguimiento"]?.ToString() == otro && pdfQr.Estado == 200,
+            "La nota de venta trae el código de seguimiento del pedido y su PDF se emite con el QR");
+        var entregaAviso = (await Ok("GET", $"entregas?pedidoId={entregado["pedidoId"]}"))["elementos"]!.AsArray().Single()!;
+        Check(entregaAviso["codigoSeguimiento"]?.ToString() == otro && entregaAviso["clienteId"]?.ToString() == cliente,
+            "Cada entrega trae el código de seguimiento: quien prepara o despacha avisa al cliente sin consultar pedidos");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Recuperacion:UrlWeb"] = "https://sgcp.bo/" }).Build();
+        var enlace = SGCP.Api.Comun.CodigoSeguimiento.Enlace(config, "7KQ2MX9PRDTA4HZW");
+        var matriz = SGCP.Api.Comun.CodigoQr.Matriz(enlace);
+        bool Buscador(int fila, int columna) => Enumerable.Range(0, 7).All(i => matriz[fila, columna + i] && matriz[fila + 6, columna + i] && matriz[fila + i, columna] && matriz[fila + i, columna + 6]);
+        var lado = matriz.GetLength(0);
+        Check(enlace == "https://sgcp.bo/Seguimiento/7KQ2MX9PRDTA4HZW" && SGCP.Api.Comun.CodigoSeguimiento.Mostrar("7KQ2MX9PRDTA4HZW") == "7KQ2-MX9P-RDTA-4HZW"
+            && lado >= 21 && (lado - 17) % 4 == 0 && Buscador(0, 0) && Buscador(0, lado - 7) && Buscador(lado - 7, 0) && !matriz[7, 7],
+            "El QR lleva el enlace público de seguimiento (dirección web configurada) con sus tres marcas de esquina");
 
         // Venta directa a quien compra por primera vez: se registra en la misma venta.
         var telefono = "7" + Random.Shared.Next(1000000, 9999999);
