@@ -82,6 +82,8 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         {
             x.Id, x.PedidoId, x.RutaId, x.ResponsableId, x.Modalidad, x.Estado, x.Version, x.FechaPrevista, x.FechaReal,
             x.FechaConfirmacion, x.Receptor, x.ObservacionRecepcion, x.ResolucionComercial, x.ResueltaEn, x.OrdenEnRuta, PedidoCodigo = p.Codigo, Cliente = c.Nombre,
+            // Sprint 6: con el código de seguimiento quien prepara o despacha avisa al cliente sin consultar pedidos.
+            p.CodigoSeguimiento, p.ClienteId,
             // H-10: el repartidor no consulta rutas; el código y la zona de la ruta de su entrega vienen aquí.
             RutaCodigo = db.Rutas.Where(r => r.Id == x.RutaId).Select(r => r.Codigo).FirstOrDefault(),
             RutaZona = db.Rutas.Where(r => r.Id == x.RutaId).Select(r => r.Zona).FirstOrDefault()

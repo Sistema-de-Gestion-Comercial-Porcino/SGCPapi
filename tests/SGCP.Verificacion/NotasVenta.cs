@@ -323,10 +323,17 @@ public static class NotasVenta
         nota.Total = nota.Lineas.Sum(x => x.Subtotal);
         var tipo = typeof(SGCP.Api.Comun.HoraBolivia).Assembly.GetType("SGCP.Api.Servicios.PdfNotaVenta")!;
         var negocio = new SGCP.Api.Servicios.DatosNegocio("", "", "");
-        var bytes = (byte[])tipo.GetMethod("Crear")!.Invoke(null, [nota, "PED-000123", DateTime.UtcNow, 0m, nota.Total, negocio])!;
+        // El último argumento es el seguimiento (código y enlace) para el QR; por reflexión los opcionales se pasan explícitos.
+        var bytes = (byte[])tipo.GetMethod("Crear")!.Invoke(null, [nota, "PED-000123", DateTime.UtcNow, 0m, nota.Total, negocio, null])!;
         var paginas = System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(bytes), @"/Type\s*/Page[^s]").Count;
         if (Environment.GetEnvironmentVariable("SGCP_PDF_NOTA_LARGA") is { Length: > 0 } salida) File.WriteAllBytes(salida, bytes);
         Check(bytes.AsSpan(0, 5).SequenceEqual("%PDF-"u8) && paginas >= 2, $"Una nota de 60 líneas sigue en otra hoja en lugar de cortarse ({paginas} hojas)");
+        nota.Anulada = false;
+        (string, string)? seguimiento = ("7KQ2MX9PRDTA4HZW", "https://sgcp.bo/Seguimiento/7KQ2MX9PRDTA4HZW");
+        var conQr = (byte[])tipo.GetMethod("Crear")!.Invoke(null, [nota, "PED-000123", DateTime.UtcNow, 0m, nota.Total, negocio, seguimiento])!;
+        var paginasQr = System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(conQr), @"/Type\s*/Page[^s]").Count;
+        Check(conQr.AsSpan(0, 5).SequenceEqual("%PDF-"u8) && paginasQr == paginas && conQr.Length > bytes.Length,
+            "Con el seguimiento, la nota larga lleva el QR al pie de la última hoja sin agregar hojas");
     }
 
     private static void ImporteEnLetrasCasos()

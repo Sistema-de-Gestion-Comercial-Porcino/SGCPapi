@@ -10,13 +10,15 @@ namespace SGCP.Api.Servicios;
 /// <summary>
 /// Nota de venta en carta vertical, blanco y negro. Documento sin valor fiscal: no representa ni sustituye una factura.
 /// Si las líneas no caben, sigue en otra hoja repitiendo el encabezado de la tabla; el total y las firmas van al final.
+/// Sprint 6: entre las firmas, el QR del seguimiento del pedido con su código, para que el cliente lo escanee.
 /// </summary>
 internal static class PdfNotaVenta
 {
     private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("es-BO");
     static PdfNotaVenta() { if (GlobalFontSettings.FontResolver is null) GlobalFontSettings.FontResolver = new FuenteReportes(); }
 
-    public static byte[] Crear(NotaVenta nota, string pedido, DateTime? entregado, decimal pagado, decimal saldo, DatosNegocio negocio)
+    public static byte[] Crear(NotaVenta nota, string pedido, DateTime? entregado, decimal pagado, decimal saldo, DatosNegocio negocio,
+        (string Codigo, string Enlace)? seguimiento = null)
     {
         var credito = nota.Condicion == "CREDITO_ACORDADO";
         using var doc = new PdfDocument();
@@ -209,6 +211,17 @@ internal static class PdfNotaVenta
         g.DrawString("Entregué conforme", small, negro, new XRect(izq + 25, firmaY + 4, 165, 12), XStringFormats.TopCenter);
         g.DrawString(credito ? "Recibí conforme y reconozco la deuda" : "Recibí conforme", small, negro, new XRect(der - 210, firmaY + 4, 205, 12), XStringFormats.TopCenter);
 
+        // QR del seguimiento entre las dos firmas: lleva a la página pública del pedido, sin precios ni datos de contacto.
+        if (seguimiento is { } s && !nota.Anulada)
+        {
+            const double lado = 64;
+            var centro = (izq + der) / 2;
+            DibujarQr(g, CodigoQr.Matriz(s.Enlace), centro - lado / 2, firmaY - 50, lado);
+            g.DrawString("Sigue tu pedido", small, negro, new XRect(centro - 80, firmaY + 18, 160, 10), XStringFormats.TopCenter);
+            g.DrawString(CodigoSeguimiento.Mostrar(s.Codigo), new XFont("SGCP-Reporte", 7, XFontStyleEx.Bold), negro,
+                new XRect(centro - 80, firmaY + 28, 160, 10), XStringFormats.TopCenter);
+        }
+
         // Número de hoja cuando hay más de una (la última hoja aún tiene su XGraphics abierto).
         g.Dispose();
         if (paginas > 1)
@@ -218,5 +231,22 @@ internal static class PdfNotaVenta
                 gp.DrawString($"Hoja {i + 1} de {paginas}", small, negro, new XRect(izq, doc.Pages[i].Height.Point - 33, der - izq, 12), XStringFormats.TopRight);
             }
         using var ms = new MemoryStream(); doc.Save(ms); return ms.ToArray();
+    }
+
+    /// <summary>Dibuja el QR con cuadros negros (los módulos seguidos de una fila van en un solo rectángulo) sobre fondo blanco.</summary>
+    private static void DibujarQr(XGraphics g, bool[,] m, double x, double y, double lado)
+    {
+        var n = m.GetLength(0);
+        var modulo = lado / n;
+        g.DrawRectangle(XBrushes.White, x - 2 * modulo, y - 2 * modulo, lado + 4 * modulo, lado + 4 * modulo);
+        for (var fila = 0; fila < n; fila++)
+            for (var col = 0; col < n; col++)
+            {
+                if (!m[fila, col]) continue;
+                var inicio = col;
+                while (col + 1 < n && m[fila, col + 1]) col++;
+                // Un poco de solape evita líneas blancas finas entre módulos al imprimir.
+                g.DrawRectangle(XBrushes.Black, x + inicio * modulo, y + fila * modulo, (col - inicio + 1) * modulo + 0.05, modulo + 0.05);
+            }
     }
 }
