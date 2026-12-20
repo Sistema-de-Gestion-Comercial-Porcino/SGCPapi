@@ -20,5 +20,7 @@ public static class CodigoSeguimiento
     public static string Enlace(IConfiguration config, string codigo) =>
         (config["Recuperacion:UrlWeb"] ?? "http://localhost:5080").TrimEnd('/') + "/Seguimiento/" + codigo;
     /// <summary>El código en grupos de cuatro (7D5M-WX6J-FARW-NRNW), como se imprime y se dicta.</summary>
-    public static string Mostrar(string codigo) => string.Join("-", codigo.Chunk(4).Select(x => new string(x)));
+    /// Los primeros, de 10 caracteres, van en dos grupos de cinco (E8THG-DWZYD), como los muestra la web.
+    public static string Mostrar(string codigo) => codigo.Length == LargoMinimo ? codigo[..5] + "-" + codigo[5..]
+        : string.Join("-", codigo.Chunk(4).Select(x => new string(x)));
 }

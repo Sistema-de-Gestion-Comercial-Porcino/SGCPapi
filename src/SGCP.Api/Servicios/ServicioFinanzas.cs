@@ -20,7 +20,7 @@ public record PagoRegistrado(Guid Id, string Referencia, decimal Importe, List<A
 
 public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual actor,
     ServicioAuditoria auditoria, SelectorCondicion estrategias, ServicioEliminacion eliminacion, ServicioNotasVenta notas,
-    GeneradorCodigo codigos)
+    GeneradorCodigo codigos, ServicioPlantillas plantillas)
 {
     private static readonly System.Globalization.CultureInfo Bolivia = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
     public async Task<List<SaldoCargo>> Saldos(Guid? clienteId = null, Guid? pedidoId = null)
@@ -688,14 +688,16 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                               select new { CondicionId = c.Id, PedidoId = pe.Id, pe.Codigo, ClienteId = cl.Id, cl.Nombre, cl.Telefono, Vencimiento = c.Vencimiento!.Value }).ToListAsync();
         var ids = creditos.Select(x => x.PedidoId).ToList();
         var saldos = (await Saldos()).Where(s => ids.Contains(s.PedidoId)).GroupBy(s => s.PedidoId).ToDictionary(g => g.Key, g => g.Sum(s => s.Saldo));
+        var textoVencido = await plantillas.Texto("COBRO_VENCIDO");
+        var textoPorVencer = await plantillas.Texto("COBRO_POR_VENCER");
         return creditos.Where(c => saldos.GetValueOrDefault(c.PedidoId) > 0).Select(c =>
         {
             var saldo = saldos[c.PedidoId];
             var vencido = c.Vencimiento < ahora;
             var fecha = HoraBolivia.Local(c.Vencimiento).ToString("dd/MM/yyyy");
-            var mensaje = vencido
-                ? $"Hola {c.Nombre}, le recordamos que el pedido {c.Codigo} venció el {fecha} y tiene un saldo de Bs {saldo.ToString("N2", Bolivia)}. Por favor, regularice su pago. Gracias."
-                : $"Hola {c.Nombre}, le recordamos que el pedido {c.Codigo} vence el {fecha} con un saldo de Bs {saldo.ToString("N2", Bolivia)}. Gracias por su preferencia.";
+            // Sprint 6 · El texto sale de las plantillas de WhatsApp, que el negocio puede cambiar.
+            var mensaje = ServicioPlantillas.Aplicar(vencido ? textoVencido : textoPorVencer, new Dictionary<string, string>
+                { ["cliente"] = c.Nombre, ["pedido"] = c.Codigo, ["fecha"] = fecha, ["saldo"] = saldo.ToString("N2", Bolivia) });
             var telefono = TelefonoWhatsApp(c.Telefono);
             return new RecordatorioCobro(c.CondicionId, c.PedidoId, c.Codigo, c.ClienteId, c.Nombre, c.Telefono, c.Vencimiento, saldo,
                 vencido ? "VENCIDO" : "POR_VENCER", vencido ? (int)(ahora - c.Vencimiento).TotalDays : 0, mensaje,

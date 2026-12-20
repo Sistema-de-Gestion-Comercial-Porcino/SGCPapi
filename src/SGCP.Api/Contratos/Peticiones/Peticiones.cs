@@ -125,3 +125,8 @@ public record SolicitudAtencionPeticion([Required, StringLength(20)] string Tema
 /// <summary>Sprint 6 · Qué se hizo con la solicitud de atención.</summary>
 public record AtenderPeticion([Required, StringLength(500, MinimumLength = 3)] string Respuesta);
 public record EstadoPromocionPeticion(bool Activa);
+
+/// <summary>Sprint 6 · Nuevo texto de una plantilla de WhatsApp. Las variables van entre llaves: {cliente}, {pedido}…</summary>
+public record PlantillaPeticion([Required, StringLength(1000, MinimumLength = 10)] string Texto);
+/// <summary>Sprint 6 · Un mensaje que se envió por WhatsApp (o que se quitó de «Por avisar» sin enviar, con Omitido).</summary>
+public record MensajeEnviadoPeticion([Required, StringLength(40)] string Clave, [Required, StringLength(80)] string Referencia, Guid? ClienteId = null, bool Omitido = false);

@@ -1388,6 +1388,45 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.ToTable("Lotes", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.MensajeEnviado", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Canal")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("Clave")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<Guid?>("ClienteId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("EnviadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EnviadoPorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Referencia")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EnviadoEn");
+
+                    b.HasIndex("Clave", "Referencia", "EnviadoEn");
+
+                    b.ToTable("MensajesEnviados", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.MovimientoStock", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1911,6 +1950,28 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.HasIndex("ResponsableId");
 
                     b.ToTable("Pesajes", (string)null);
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.PlantillaMensaje", b =>
+                {
+                    b.Property<string>("Clave")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime>("ActualizadaEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ActualizadaPorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Texto")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.HasKey("Clave");
+
+                    b.ToTable("PlantillasMensaje", (string)null);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.PrecioProducto", b =>

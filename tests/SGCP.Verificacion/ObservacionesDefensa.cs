@@ -837,7 +837,7 @@ public static class ObservacionesDefensa
             && (await Ok("GET", $"productos/{costilla}/fotos")).AsArray().Count == 6,
             "Se rechaza lo que no es foto, el archivo vacío, la foto de más de 3 MB y la séptima foto");
 
-        using (var req = new HttpRequestMessage(HttpMethod.Get, $"fotos/{primera["id"]}"))
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"fotos/{primera!["id"]}"))
         using (var res = await http.SendAsync(req))
         {
             var bytes = await res.Content.ReadAsByteArrayAsync();
@@ -1010,6 +1010,95 @@ public static class ObservacionesDefensa
             && await Codigo("POST", $"atenciones/{atencion}/atender", new { respuesta = "Otra vez" }, ventas) == "YA_ATENDIDA"
             && (await Llamar("GET", "atenciones", sesion: almacen)).Estado == 403 && (await Llamar("POST", "atenciones", new { tema = "OTRO", mensaje = "Desde el equipo" }, ventas)).Estado == 403,
             "Solicitud de atención: el comprador elige el tema y si prefiere llamada; Ventas la atiende con una respuesta que el comprador ve, una sola vez");
+        await MensajesYNegocio(ventas, almacen, comprador);
+    }
+
+    /// <summary>Plantillas de WhatsApp, «Por avisar» con su registro de enviados y «Cómo va tu negocio».</summary>
+    private static async Task MensajesYNegocio(string ventas, string almacen, string comprador)
+    {
+        var plantillas = (await Ok("GET", "mensajes/plantillas", sesion: almacen)).AsArray();
+        Check(plantillas.Count == 8 && plantillas.Any(x => x!["clave"]!.ToString() == "PEDIDO_ESTADO" && x["ejemplo"]!.ToString().Contains("María Quispe"))
+            && (await Llamar("GET", "mensajes/plantillas", sesion: comprador)).Estado == 403
+            && (await Llamar("PUT", "mensajes/plantillas/COBRO_VENCIDO", new { texto = "Hola {cliente}, debes Bs {saldo}." }, almacen)).Estado == 403
+            && await Codigo("PUT", "mensajes/plantillas/PEDIDO_ESTADO", new { texto = "Hola {cliente}, tu pedido {pedido} {estado}" }, ventas) == "VARIABLE_REQUERIDA"
+            && await Codigo("PUT", "mensajes/plantillas/COBRO_VENCIDO", new { texto = "Hola {cliente}, llama al {telefono}. Saldo {saldo}" }, ventas) == "VARIABLE_DESCONOCIDA"
+            && await Codigo("PUT", "mensajes/plantillas/NO_EXISTE", new { texto = "Hola {cliente}, prueba" }, ventas) == "PLANTILLA_INVALIDA",
+            "Las plantillas de WhatsApp las lee todo el personal y las cambia quien administra clientes; solo admiten sus variables y no pierden las obligatorias");
+
+        // Un crédito que vence en segundos: su recordatorio usa la plantilla cambiada y sale en «Por avisar».
+        var cliente = await Cliente("Cliente S6 mensajes");
+        var tocino = await Producto("Tocino S6 mensajes", "kg", 400);
+        await Stock(tocino, 20, "kg", 9);
+        var vendidoAntes = Dec((await Ok("GET", "negocio", sesion: ventas))["resumen"]!["vendido"]);
+        var credito = Id(await Pedido(cliente, [(tocino, 2, "kg", 400)], condicion: "CREDITO_ACORDADO"));
+        await Ok("POST", $"pedidos/{credito}/garantias", new { tipo = "CHEQUE", importe = 240m, descripcion = "Cheque de prueba" });
+        await Ok("POST", $"pedidos/{credito}/condiciones-pago", new { modalidad = "CREDITO_ACORDADO", importeAutorizado = 800m, vencimiento = DateTime.UtcNow.AddSeconds(2) });
+        await Task.Delay(2500);
+        var propia = await Ok("PUT", "mensajes/plantillas/COBRO_VENCIDO", new { texto = "Estimado {cliente}: el pedido {pedido} tiene Bs {saldo} vencidos desde el {fecha}. Prueba S6." }, ventas);
+        JsonNode? Pendiente(JsonArray lista, string clave, string referencia) => lista.FirstOrDefault(x => x!["clave"]!.ToString() == clave && x["referencia"]!.ToString() == referencia);
+        var recordatorio = (await Ok("GET", "recordatorios-cobro", sesion: ventas)).AsArray().Single(x => x!["pedidoId"]!.ToString() == credito)!;
+        var porAvisar = Pendiente((await Ok("GET", "mensajes/pendientes", sesion: ventas)).AsArray(), "COBRO_VENCIDO", credito);
+        Check(propia["personalizada"]!.GetValue<bool>() && recordatorio["mensaje"]!.ToString().StartsWith("Estimado Cliente S6 mensajes: el pedido") && recordatorio["mensaje"]!.ToString().Contains("Bs 800,00")
+            && porAvisar is not null && porAvisar["mensaje"]!.ToString() == recordatorio["mensaje"]!.ToString() && porAvisar["enlaceWhatsApp"]!.ToString().StartsWith("https://wa.me/59170000060?text=Estimado")
+            && (await Llamar("GET", "mensajes/pendientes", sesion: almacen)).Estado == 403,
+            "El recordatorio de cobro usa el texto que escribió el negocio, y el cobro vencido aparece en «Por avisar» con su enlace de WhatsApp");
+
+        var registro = await Ok("POST", "mensajes/enviados", new { clave = "COBRO_VENCIDO", referencia = credito, clienteId = cliente }, ventas);
+        var otraVez = await Ok("POST", "mensajes/enviados", new { clave = "COBRO_VENCIDO", referencia = credito, clienteId = cliente }, ventas);
+        var restaurada = await Ok("DELETE", "mensajes/plantillas/COBRO_VENCIDO", sesion: ventas);
+        Check(Id(registro) == Id(otraVez) && registro["canal"]!.ToString() == "ENLACE"
+            && Pendiente((await Ok("GET", "mensajes/pendientes", sesion: ventas)).AsArray(), "COBRO_VENCIDO", credito) is null
+            && !restaurada["personalizada"]!.GetValue<bool>() && (await Ok("GET", "recordatorios-cobro", sesion: ventas)).AsArray()
+                .Single(x => x!["pedidoId"]!.ToString() == credito)!["mensaje"]!.ToString().Contains("regularice")
+            && (await Llamar("POST", "mensajes/enviados", new { clave = "COBRO_VENCIDO", referencia = credito }, comprador)).Estado == 403
+            && await Codigo("POST", "mensajes/enviados", new { clave = "NO_EXISTE", referencia = credito }, ventas) == "PLANTILLA_INVALIDA",
+            "Enviado el recordatorio, sale de «Por avisar» (un doble clic no lo registra dos veces); la plantilla vuelve a su texto de fábrica");
+
+        // Pedido listo para recoger: aparece hasta que se avisa o se quita de la lista.
+        var repartidor = Id(await Ok("POST", "usuarios", new { nombre = "Repartidor S6 mensajes", login = "s6.mensajes", correo = "s6.mensajes@prueba.local", telefono = "70000063",
+            clave = "Prueba-S6-2026!", roles = new[] { Id((await Ok("GET", "roles")).AsArray().Single(x => x!["nombre"]!.ToString() == "ENTREGA")!) } }));
+        var listo = Id(await Pedido(cliente, [(tocino, 1, "kg", 400)]));
+        var entrega = Id(await Ok("POST", "entregas", new { pedidoId = listo, responsableId = repartidor, rutaId = (string?)null, modalidad = "RETIRO_LOCAL", fechaPrevista = DateTime.UtcNow.AddDays(1) }));
+        var aviso = Pendiente((await Ok("GET", "mensajes/pendientes", sesion: ventas)).AsArray(), "PEDIDO_ESTADO", entrega + ":PREPARADA");
+        await Ok("POST", "mensajes/enviados", new { clave = "PEDIDO_ESTADO", referencia = entrega + ":PREPARADA", clienteId = cliente, omitido = true }, ventas);
+        Check(aviso is not null && aviso["tipo"]!.ToString() == "Pedido listo para recoger" && aviso["mensaje"]!.ToString().Contains("puedes pasar a recogerlo")
+            && aviso["mensaje"]!.ToString().Contains("/Seguimiento/") && aviso["ir"]!.ToString() == "/Pedidos/Detalle/" + listo
+            && Pendiente((await Ok("GET", "mensajes/pendientes", sesion: ventas)).AsArray(), "PEDIDO_ESTADO", entrega + ":PREPARADA") is null,
+            "Un pedido listo para recoger aparece en «Por avisar» con su enlace de seguimiento; quitado de la lista, ya no aparece");
+
+        // Volvió lo que esperaba: avisar por WhatsApp desde «Por avisar» marca el aviso.
+        var panceta = await Producto("Panceta S6 avísame", "kg", 52);
+        var espera = Id(await Ok("POST", "avisos-disponibilidad", new { productoId = panceta }, comprador));
+        await Stock(panceta, 4, "kg", 9);
+        var volvio = Pendiente((await Ok("GET", "mensajes/pendientes", sesion: ventas)).AsArray(), "PRODUCTO_VOLVIO", espera);
+        await Ok("POST", "mensajes/enviados", new { clave = "PRODUCTO_VOLVIO", referencia = espera }, ventas);
+        Check(volvio is not null && volvio["mensaje"]!.ToString().Contains("Panceta S6 avísame") && volvio["mensaje"]!.ToString().Contains("/p/" + panceta)
+            && (await Ok("GET", "avisos-disponibilidad/mios", sesion: comprador)).AsArray().Single(x => x!["id"]!.ToString() == espera)!["avisadoEn"] is not null
+            && Pendiente((await Ok("GET", "mensajes/pendientes", sesion: ventas)).AsArray(), "PRODUCTO_VOLVIO", espera) is null,
+            "«Volvió lo que esperaba» sale en «Por avisar» con el enlace del producto; al enviarlo, el aviso queda marcado y el comprador lo ve");
+
+        // Cómo va tu negocio.
+        var negocio = await Ok("GET", "negocio", sesion: ventas);
+        var meses = negocio["meses"]!.AsArray();
+        var vendidos = negocio["masVendidos"]!.AsArray().FirstOrDefault(x => x!["productoId"]!.ToString() == tocino);
+        Check(meses.Count == 12 && meses[11]!["mes"]!.ToString() == DateTime.UtcNow.AddHours(-4).ToString("yyyy-MM")
+            && Dec(negocio["resumen"]!["vendido"]) - vendidoAntes == 1200 && negocio["resumen"]!["enCurso"]!.GetValue<bool>()
+            && vendidos is not null && Dec(vendidos["importe"]) == 1200 && Dec(vendidos["cantidad"]) == 3 && vendidos["pedidos"]!.GetValue<int>() == 2
+            && negocio["mejoresClientes"]!.AsArray().Any(x => x!["clienteId"]!.ToString() == cliente && Dec(x["importe"]) == 1200)
+            && negocio["resumen"]!["texto"]!.ToString().StartsWith("Resumen de ") && Dec(negocio["porCobrar"]) >= 800 && negocio["resumen"]!["texto"]!.ToString().Contains("Tocino S6 mensajes (Bs 1.200,00)"),
+            "«Cómo va tu negocio»: 12 meses hasta el actual; lo vendido sube con cada pedido; el tocino figura entre lo más vendido (3 kg, Bs 1.200, 2 pedidos), también en el resumen para WhatsApp, y su cliente entre los mejores");
+        var quieto = await Producto("Manteca S6 quieta", "kg", 15);
+        var loteViejo = "S6V" + Random.Shared.Next(1000, 9999);
+        var lote = Id(await Ok("POST", "lotes/externos", new { productoId = quieto, codigo = loteViejo, referencia = loteViejo, procedencia = "Proveedor de prueba",
+            fechaProduccion = DateTime.UtcNow.AddDays(-30), vencimiento = DateTime.UtcNow.AddDays(60) }));
+        var pesaje = Id(await Ok("POST", "pesajes", new { loteId = lote, pesoBruto = 8m, tara = 0, unidad = "kg", observacion = "Prueba" }));
+        await Ok("POST", "entradas-inventario", new { pesajeId = pesaje, camaraId = camara });
+        var sinMovimiento = (await Ok("GET", "negocio?dias=90", sesion: ventas))["sinMovimiento"]!.AsArray();
+        Check(sinMovimiento.Any(x => x!["productoId"]!.ToString() == quieto && x["ultimaVenta"] is null && Dec(x["stock"]) == 8)
+            && !sinMovimiento.Any(x => x!["productoId"]!.ToString() == tocino || x!["productoId"]!.ToString() == panceta)
+            && await Codigo("GET", "negocio?mes=2020-01", sesion: ventas) == "MES_INVALIDO" && await Codigo("GET", "negocio?dias=3", sesion: ventas) == "DIAS_INVALIDOS"
+            && (await Llamar("GET", "negocio", sesion: almacen)).Estado == 403 && (await Llamar("GET", "negocio", sesion: comprador)).Estado == 403,
+            "Lo que tiene stock hace un mes sin venderse aparece «sin movimiento»; lo vendido o recién llegado no. Solo lo ve quien maneja dinero");
     }
 
     private static async Task TrazabilidadYQr()

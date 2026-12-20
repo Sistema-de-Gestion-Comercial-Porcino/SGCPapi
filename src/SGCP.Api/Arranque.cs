@@ -55,6 +55,9 @@ public static class Arranque
         b.Services.AddScoped<ServicioFotos>();
         b.Services.AddScoped<ServicioPromociones>();
         b.Services.AddScoped<ServicioAtencionClientes>();
+        b.Services.AddScoped<ServicioPlantillas>();
+        b.Services.AddScoped<ServicioMensajes>();
+        b.Services.AddScoped<ServicioNegocio>();
         b.Services.AddScoped<ServicioPrecios>();
         b.Services.AddScoped<GeneradorCodigo>();
         b.Services.AddScoped<ServicioCotizaciones>();
