@@ -42,6 +42,7 @@ public static class ObservacionesDefensa
         await NumeracionAutomatica();
         await MostradorYClientes();
         await Seguimiento();
+        await TrazabilidadYQr();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -52,7 +53,8 @@ public static class ObservacionesDefensa
         for (var intento = 0; ; intento++)
         {
             using var req = new HttpRequestMessage(new HttpMethod(metodo), ruta);
-            if (!ruta.StartsWith("auth/", StringComparison.Ordinal) && !ruta.StartsWith("seguimiento/", StringComparison.Ordinal))
+            if (!ruta.StartsWith("auth/", StringComparison.Ordinal) && !ruta.StartsWith("seguimiento/", StringComparison.Ordinal)
+                && !ruta.StartsWith("catalogo-publico/", StringComparison.Ordinal))
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sesion ?? token);
             if (cuerpo is not null)
                 req.Content = JsonContent.Create(cuerpo);
@@ -753,5 +755,86 @@ public static class ObservacionesDefensa
             && await Codigo("POST", "ventas-rapidas", new { clienteId = cliente, clienteNuevo = Nuevo("Doble", "79999991"),
                 lineas = new[] { new { productoId = lomo, cantidad = 1m } }, modalidad = "CONTADO" }) == "VENTA_INVALIDA",
             "Si su teléfono ya está registrado, se pide elegirlo de la lista; sin cliente, o con los dos, se rechaza");
+    }
+
+    /// <summary>Sprint 6 · QR del producto (vista pública), trazabilidad del lote y del producto, y buscador, cada uno con sus permisos.</summary>
+    private static async Task TrazabilidadYQr()
+    {
+        var telefono = "6" + Random.Shared.Next(1000000, 9999999);
+        var cliente = Id(await Ok("POST", "clientes", new { nombre = "Cliente S6 trazabilidad", tipo = "Restaurante", telefono, direccion = "Calle de prueba",
+            identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" }));
+        var chorizo = await Producto("Chorizo trazable S6", "kg", 40);
+        var (lote, _) = await Stock(chorizo, 6, "kg", 9);
+        var codigoLote = (await Ok("GET", $"lotes?id={lote}"))["elementos"]!.AsArray().Single()!["codigo"]!.ToString();
+        var venta = await Ok("POST", "ventas-rapidas", new { clienteId = cliente, lineas = new[] { new { productoId = chorizo, cantidad = 2m } },
+            modalidad = "CONTADO", pago = new { importe = 0m, medio = "Efectivo", todo = true }, seLlevaAhora = true });
+        var pedido = await Ok("GET", $"pedidos/{venta["pedidoId"]}");
+        var pedidoCodigo = pedido["codigo"]!.ToString();
+
+        // QR del producto: la página pública.
+        var (estado, publico) = await Llamar("GET", $"catalogo-publico/{chorizo}");
+        var textoPublico = publico!.ToJsonString();
+        Check(estado == 200 && publico["nombre"]!.ToString() == "Chorizo trazable S6" && Dec(publico["precio"]) == 40 && publico["disponible"]!.GetValue<bool>()
+            && !textoPublico.Contains("costo", StringComparison.OrdinalIgnoreCase) && !textoPublico.Contains("fisico", StringComparison.OrdinalIgnoreCase)
+            && !textoPublico.Contains("reserv", StringComparison.OrdinalIgnoreCase),
+            "El QR del producto abre su página sin iniciar sesión: nombre, precio de venta y si hay hoy, sin costos ni existencias exactas");
+        var agotado = await Producto("Morcilla sin stock S6", "kg", 30);
+        var sinStock = (await Ok("GET", $"catalogo-publico/{agotado}"))["disponible"]!.GetValue<bool>();
+        await Ok("POST", $"productos/{agotado}/estado", new { activo = false });
+        Check(!sinStock && (await Llamar("GET", $"catalogo-publico/{agotado}")).Estado == 404 && (await Llamar("GET", $"catalogo-publico/{Guid.NewGuid()}")).Estado == 404,
+            "Sin stock la página pública dice que es a pedido; un producto desactivado o inexistente no se muestra");
+
+        // Trazabilidad del lote: hacia atrás y hacia adelante.
+        var traza = await Ok("GET", $"trazabilidad/lotes/{codigoLote.ToLowerInvariant()}");
+        var reserva = traza["reservas"]!.AsArray().Single()!;
+        Check(traza["id"]!.ToString() == lote && traza["producto"]!["id"]!.ToString() == chorizo && traza["orden"] is null
+            && traza["procedencia"]!.ToString() == "Proveedor de prueba" && traza["pesajes"]!.AsArray().Count == 1 && traza["existencias"]!.AsArray().Count == 1
+            && Dec(traza["fisico"]) == 4,
+            "La trazabilidad del lote se busca por su código y dice de qué producto es, de dónde vino, su pesaje y en qué cámara está");
+        Check(reserva["pedido"]!.ToString() == pedidoCodigo && reserva["estado"]!.ToString() == "CONSUMIDA" && reserva["clienteId"]!.ToString() == cliente
+            && reserva["entrega"]!.ToString() == "ENTREGADA" && reserva["notaVenta"]?.ToString().StartsWith("NV-") == true,
+            "Hacia adelante: a qué pedido y cliente fue el lote, si se entregó y con qué nota de venta");
+        var lotesPedido = (await Ok("GET", $"trazabilidad/pedidos/{venta["pedidoId"]}/lotes")).AsArray();
+        Check(lotesPedido.Count == 1 && lotesPedido[0]!["loteId"]!.ToString() == lote && lotesPedido[0]!["lote"]!.ToString() == codigoLote
+            && lotesPedido[0]!["estado"]!.ToString() == "CONSUMIDA" && Dec(lotesPedido[0]!["cantidad"]) == 2,
+            "Desde el pedido se sabe de qué lote salió cada línea, para llegar a su trazabilidad");
+        var almacen = await Sesion("ALMACEN", "s6.almacen.traza");
+        var ventas = await Sesion("VENTAS", "s6.ventas.traza");
+        var vistaAlmacen = (await Ok("GET", $"trazabilidad/lotes/{lote}", sesion: almacen))["reservas"]!.AsArray().Single()!;
+        Check(vistaAlmacen["pedido"]!.ToString() == pedidoCodigo && vistaAlmacen["cliente"] is null && vistaAlmacen["notaVenta"] is null
+            && (await Llamar("GET", $"trazabilidad/lotes/{lote}", sesion: ventas)).Estado == 403
+            && (await Llamar("GET", "trazabilidad/lotes/NO-EXISTE-S6")).Estado == 404,
+            "Almacén ve a qué pedido fue el lote pero no el cliente ni la nota; quien no consulta inventario no abre la trazabilidad");
+
+        // Lo que cada perfil ve de un producto.
+        var deAdmin = await Ok("GET", $"trazabilidad/productos/{chorizo}");
+        var deVentas = await Ok("GET", $"trazabilidad/productos/{chorizo}", sesion: ventas);
+        var deAlmacen = await Ok("GET", $"trazabilidad/productos/{chorizo}", sesion: almacen);
+        Check(deAdmin["lotes"]!.AsArray().Any(x => x!["codigo"]!.ToString() == codigoLote) && Dec(deAdmin["disponible"]) == 4
+            && deAdmin["pedidos"]!.AsArray().Any(x => x!["pedido"]!.ToString() == pedidoCodigo)
+            && deVentas["lotes"] is null && deVentas["disponible"] is null && deVentas["pedidos"]!.AsArray().Count > 0
+            && deAlmacen["lotes"]!.AsArray().Count > 0 && deAlmacen["pedidos"] is null,
+            "En la ficha del producto cada perfil ve su parte: lotes y stock con inventario, pedidos recientes con pedidos");
+
+        // Buscador.
+        var porLote = (await Ok("GET", $"buscar?q={codigoLote}")).AsArray();
+        var porPedido = (await Ok("GET", $"buscar?q={pedidoCodigo}")).AsArray();
+        var porSeguimiento = (await Ok("GET", $"buscar?q={pedido["codigoSeguimiento"]}")).AsArray();
+        Check(porLote[0]!["tipo"]!.ToString() == "LOTE" && porLote[0]!["id"]!.ToString() == lote
+            && porPedido[0]!["tipo"]!.ToString() == "PEDIDO" && porPedido[0]!["codigo"]!.ToString() == pedidoCodigo
+            && porSeguimiento.Any(x => x!["id"]!.ToString() == venta["pedidoId"]!.ToString())
+            && (await Ok("GET", "buscar?q=P")).AsArray().Count == 0,
+            "El buscador encuentra un lote, un pedido o el código de seguimiento, con lo exacto primero; menos de 2 letras no busca");
+        Check(!(await Ok("GET", $"buscar?q={codigoLote}", sesion: ventas)).AsArray().Any(x => x!["tipo"]!.ToString() == "LOTE")
+            && !(await Ok("GET", $"buscar?q={pedidoCodigo}", sesion: almacen)).AsArray().Any(x => x!["tipo"]!.ToString() == "PEDIDO"),
+            "El buscador solo devuelve lo que el perfil puede consultar");
+        var codigoPortal = (await Ok("POST", $"clientes/{cliente}/invitacion-portal"))["codigo"]!.ToString();
+        await Ok("POST", "auth/activar-cliente", new { telefono, codigo = codigoPortal, login = "traza.s6", correo = "traza.s6@prueba.local", clave = "Traza-S6-2026!" });
+        var comprador = (await Ok("POST", "auth/login", new { login = "traza.s6", clave = "Traza-S6-2026!" }))["token"]!.ToString();
+        var suyos = (await Ok("GET", $"buscar?q={pedidoCodigo}", sesion: comprador)).AsArray();
+        Check(suyos.Count == 1 && suyos[0]!["tipo"]!.ToString() == "PEDIDO" && (await Ok("GET", "buscar?q=PED-", sesion: comprador)).AsArray().All(x => x!["tipo"]!.ToString() != "PEDIDO" || x["titulo"]!.ToString().Contains("Cliente S6 trazabilidad"))
+            && (await Ok("GET", $"buscar?q={codigoLote}", sesion: comprador)).AsArray().Count == 0
+            && (await Llamar("GET", $"trazabilidad/productos/{chorizo}", sesion: comprador)).Estado == 403,
+            "El comprador solo encuentra sus propios pedidos y documentos; no ve lotes ni la trazabilidad interna");
     }
 }
