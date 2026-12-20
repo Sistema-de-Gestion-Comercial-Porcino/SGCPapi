@@ -1025,6 +1025,43 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.ToTable("Existencias", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.FotoProducto", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Datos")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ProductoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("SubidaEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("SubidaPorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Tamano")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductoId", "Orden");
+
+                    b.ToTable("FotosProducto", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Garantia", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1953,6 +1990,10 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .IsRequired()
                         .HasMaxLength(60)
                         .HasColumnType("nvarchar(60)");
+
+                    b.Property<decimal?>("StockMinimo")
+                        .HasPrecision(12, 3)
+                        .HasColumnType("decimal(12,3)");
 
                     b.Property<string>("UnidadVenta")
                         .IsRequired()
@@ -2905,6 +2946,15 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .WithMany()
                         .HasForeignKey("ProductoId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.FotoProducto", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Producto", null)
+                        .WithMany()
+                        .HasForeignKey("ProductoId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

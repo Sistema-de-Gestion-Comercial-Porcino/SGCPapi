@@ -1017,6 +1017,43 @@ namespace SGCP.Api.Datos.Migraciones
                     b.ToTable("Existencias", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.FotoProducto", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<byte[]>("Datos")
+                        .IsRequired()
+                        .HasColumnType("longblob");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ProductoId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("SubidaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("SubidaPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<int>("Tamano")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductoId", "Orden");
+
+                    b.ToTable("FotosProducto", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Garantia", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1942,6 +1979,10 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsRequired()
                         .HasMaxLength(60)
                         .HasColumnType("varchar(60)");
+
+                    b.Property<decimal?>("StockMinimo")
+                        .HasPrecision(12, 3)
+                        .HasColumnType("decimal(12,3)");
 
                     b.Property<string>("UnidadVenta")
                         .IsRequired()
@@ -2894,6 +2935,15 @@ namespace SGCP.Api.Datos.Migraciones
                         .WithMany()
                         .HasForeignKey("ProductoId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.FotoProducto", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Producto", null)
+                        .WithMany()
+                        .HasForeignKey("ProductoId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

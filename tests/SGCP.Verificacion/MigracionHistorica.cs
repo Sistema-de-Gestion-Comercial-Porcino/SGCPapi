@@ -122,5 +122,7 @@ internal sealed class ContextoSprint1(DbContextOptions<SgcpContext> opciones) : 
         modelBuilder.Entity<Pedido>().Ignore(x => x.CodigoSeguimiento);
         modelBuilder.Entity<Entrega>().Ignore(x => x.PreparadaEn);
         modelBuilder.Entity<Entrega>().Ignore(x => x.DespachadaEn);
+        // Sprint 6: stock mínimo del producto.
+        modelBuilder.Entity<Producto>().Ignore(x => x.StockMinimo);
     }
 }

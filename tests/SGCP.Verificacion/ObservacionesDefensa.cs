@@ -43,6 +43,8 @@ public static class ObservacionesDefensa
         await MostradorYClientes();
         await Seguimiento();
         await TrazabilidadYQr();
+        await StockMinimo();
+        await FotosYCatalogo();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -758,6 +760,125 @@ public static class ObservacionesDefensa
     }
 
     /// <summary>Sprint 6 · QR del producto (vista pública), trazabilidad del lote y del producto, y buscador, cada uno con sus permisos.</summary>
+    /// <summary>Stock mínimo: el producto aparece en «Stock bajo» y en el tablero cuando su disponible baja del mínimo.</summary>
+    private static async Task StockMinimo()
+    {
+        var lomo = await Producto("Lomo con mínimo S6", "kg", 60);
+        await Stock(lomo, 6, "kg", 9);
+        var pierna = await Producto("Pierna agotada S6", "kg", 38);
+        await Ok("PUT", $"productos/{lomo}/stock-minimo", new { stockMinimo = 10m });
+        await Ok("PUT", $"productos/{pierna}/stock-minimo", new { stockMinimo = 5m });
+        JsonNode? Fila(JsonArray lista, string id) => lista.FirstOrDefault(x => x!["productoId"]!.ToString() == id);
+        var bajo = (await Ok("GET", "inventario/stock-bajo")).AsArray();
+        var deLomo = Fila(bajo, lomo);
+        var dePierna = Fila(bajo, pierna);
+        Check(Dec((await Ok("GET", $"productos/{lomo}"))["stockMinimo"]) == 10 && deLomo is not null && Dec(deLomo["disponible"]) == 6 && Dec(deLomo["falta"]) == 4
+            && !deLomo["agotado"]!.GetValue<bool>() && dePierna is not null && dePierna["agotado"]!.GetValue<bool>()
+            && bajo.IndexOf(dePierna) < bajo.IndexOf(deLomo),
+            "Con 6 kg y un mínimo de 10 el producto aparece en «Stock bajo» con lo que falta; el agotado va primero");
+        var alertas = (await Ok("GET", "tablero"))["alertas"]!.AsArray().Where(x => x!["tipo"]!.ToString() == "STOCK_BAJO").ToArray();
+        Check(alertas.Length > 0 && alertas.All(x => x!["ruta"]!.ToString() == "/Almacen/StockBajo")
+            && alertas.Any(x => x!["titulo"]!.ToString().Contains("Pierna agotada S6") || x!["titulo"]!.ToString().Contains("productos más")),
+            "El tablero avisa del stock bajo y lleva a la lista");
+        var almacen = await Sesion("ALMACEN", "s6.almacen.minimo");
+        var ventas = await Sesion("VENTAS", "s6.ventas.minimo");
+        await Ok("PUT", $"productos/{lomo}/stock-minimo", new { stockMinimo = 5m }, sesion: almacen);
+        var sinLomo = Fila((await Ok("GET", "inventario/stock-bajo")).AsArray(), lomo) is null;
+        await Ok("PUT", $"productos/{pierna}/stock-minimo", new { stockMinimo = (decimal?)null }, sesion: almacen);
+        Check(sinLomo && Fila((await Ok("GET", "inventario/stock-bajo")).AsArray(), pierna) is null
+            && (await Ok("GET", $"productos/{pierna}"))["stockMinimo"] is null,
+            "Almacén cambia el mínimo: con 5 kg el lomo deja de avisar, y sin mínimo la pierna tampoco");
+        Check((await Llamar("PUT", $"productos/{lomo}/stock-minimo", new { stockMinimo = 3m }, sesion: ventas)).Estado == 403
+            && (await Llamar("GET", "inventario/stock-bajo", sesion: ventas)).Estado == 403
+            && (await Llamar("PUT", $"productos/{lomo}/stock-minimo", new { stockMinimo = -1m })).Estado == 400,
+            "Ventas no cambia mínimos ni ve el stock bajo; un mínimo negativo se rechaza");
+    }
+
+    /// <summary>Sube una foto como lo hace la web: multipart, campo «archivo».</summary>
+    private static async Task<(int Estado, JsonNode? Json)> SubirFoto(string producto, byte[] datos, string? sesion = null, bool anonimo = false)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"productos/{producto}/fotos");
+        // El cliente de prueba puede traer una sesión por defecto: «anónimo» manda un token que no vale.
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", anonimo ? "sin-sesion" : sesion ?? token);
+        var contenido = new MultipartFormDataContent();
+        var archivo = new ByteArrayContent(datos);
+        archivo.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        contenido.Add(archivo, "archivo", "foto.bin");
+        req.Content = contenido;
+        using var res = await http.SendAsync(req);
+        var texto = await res.Content.ReadAsStringAsync();
+        if ((int)res.StatusCode >= 500)
+            throw new Exception($"S6 subir foto: {texto}");
+        return ((int)res.StatusCode, texto.TrimStart().StartsWith('{') ? JsonNode.Parse(texto) : null);
+    }
+
+    private static async Task FotosYCatalogo()
+    {
+        byte[] Png(int relleno) => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. Enumerable.Repeat((byte)relleno, 64)];
+        byte[] Jpeg(int relleno) => [0xFF, 0xD8, 0xFF, 0xE0, .. Enumerable.Repeat((byte)relleno, 64)];
+        var costilla = await Producto("Costilla con fotos S6", "kg", 45);
+        await Stock(costilla, 8, "kg", 9);
+        var (estado1, primera) = await SubirFoto(costilla, Png(1));
+        var (estado2, segunda) = await SubirFoto(costilla, Jpeg(2));
+        var lista = (await Ok("GET", $"productos/{costilla}/fotos")).AsArray();
+        Check(estado1 == 201 && estado2 == 201 && lista.Count == 2 && lista[0]!["id"]!.ToString() == primera!["id"]!.ToString()
+            && lista[0]!["tipo"]!.ToString() == "image/png" && lista[1]!["tipo"]!.ToString() == "image/jpeg" && lista[1]!["tamano"]!.GetValue<int>() == 68,
+            "Catálogo sube fotos JPG o PNG al producto; la primera queda de portada");
+
+        string? Codigo((int Estado, JsonNode? Json) r) => r.Estado == 409 ? r.Json?["codigo"]?.ToString() : null;
+        var invalida = Codigo(await SubirFoto(costilla, "esto no es una foto"u8.ToArray()));
+        var vacia = Codigo(await SubirFoto(costilla, []));
+        var grande = Codigo(await SubirFoto(costilla, [0xFF, 0xD8, 0xFF, .. new byte[3 * 1024 * 1024]]));
+        for (var i = 3; i <= 6; i++)
+            await SubirFoto(costilla, Png(i));
+        var septima = Codigo(await SubirFoto(costilla, Png(7)));
+        Check(invalida == "FOTO_INVALIDA" && vacia == "FOTO_VACIA" && grande == "FOTO_GRANDE" && septima == "FOTOS_COMPLETAS"
+            && (await Ok("GET", $"productos/{costilla}/fotos")).AsArray().Count == 6,
+            "Se rechaza lo que no es foto, el archivo vacío, la foto de más de 3 MB y la séptima foto");
+
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"fotos/{primera["id"]}"))
+        using (var res = await http.SendAsync(req))
+        {
+            var bytes = await res.Content.ReadAsByteArrayAsync();
+            Check((int)res.StatusCode == 200 && res.Content.Headers.ContentType?.MediaType == "image/png" && bytes.SequenceEqual(Png(1))
+                && res.Headers.CacheControl?.Public == true && res.Headers.CacheControl.ToString().Contains("immutable"),
+                "La foto se ve sin iniciar sesión y se guarda en caché: su dirección no cambia");
+        }
+
+        await Ok("PUT", $"productos/{costilla}/fotos/orden", new { ids = new[] { segunda!["id"]!.ToString() } });
+        var publico = (await Ok("GET", "catalogo-publico")).AsArray();
+        var enTienda = publico.FirstOrDefault(x => x!["id"]!.ToString() == costilla);
+        Check(enTienda is not null && enTienda["fotos"]!.AsArray().Count == 6 && enTienda["fotos"]![0]!.ToString() == segunda["id"]!.ToString()
+            && enTienda["disponible"]!.GetValue<bool>() && Dec(enTienda["precio"]) == 45 && enTienda["clasificacionId"]!.ToString() == clasificacion,
+            "La tienda pública lista el producto con su precio base, si hay hoy y sus fotos, con la portada elegida primero");
+
+        var insumos = Id(await Ok("POST", "clasificaciones", new { codigo = "S6INS", nombre = "Insumos S6", familia = "INSUMO", descripcion = "No se vende" }));
+        var tripa = Id(await Ok("POST", "productos", new { codigo = "S6P" + ++secuencia, nombre = "Tripa natural S6", presentacion = "Rollo", unidadVenta = "unidad",
+            descripcion = "", clasificacionProductoId = insumos }));
+        var inactivo = await Producto("Producto retirado S6", "kg", 20);
+        await Ok("POST", $"productos/{inactivo}/estado", new { activo = false });
+        using (var req = new HttpRequestMessage(HttpMethod.Get, "catalogo-publico"))
+        using (var res = await http.SendAsync(req))
+        {
+            var texto = await res.Content.ReadAsStringAsync();
+            var anonimo = JsonNode.Parse(texto)!.AsArray();
+            Check((int)res.StatusCode == 200 && anonimo.Any(x => x!["id"]!.ToString() == costilla) && anonimo.All(x => x!["id"]!.ToString() != tripa)
+                && anonimo.All(x => x!["id"]!.ToString() != inactivo) && !texto.Contains("costo", StringComparison.OrdinalIgnoreCase)
+                && !texto.Contains("reserv", StringComparison.OrdinalIgnoreCase),
+                "La tienda se ve sin cuenta y no muestra insumos, productos inactivos, costos ni reservas");
+        }
+
+        await Ok("DELETE", $"productos/{costilla}/fotos/{primera["id"]}");
+        var (estadoBorrada, _) = await Llamar("GET", $"fotos/{primera["id"]}");
+        var ventas = await Sesion("VENTAS", "s6.ventas.fotos");
+        var quedan = (await Ok("GET", $"productos/{costilla}/fotos")).AsArray().Count;
+        var subeVentas = (await SubirFoto(costilla, Png(9), sesion: ventas)).Estado;
+        var subeAnonimo = (await SubirFoto(costilla, Png(9), anonimo: true)).Estado;
+        var quitaVentas = (await Llamar("DELETE", $"productos/{costilla}/fotos/{segunda["id"]}", sesion: ventas)).Estado;
+        Check(estadoBorrada == 404 && quedan == 5 && subeVentas == 403 && subeAnonimo == 401 && quitaVentas == 403,
+            "Quitar una foto la borra; solo quien administra el catálogo sube o quita fotos, y sin sesión no se sube nada");
+    }
+
     private static async Task TrazabilidadYQr()
     {
         var telefono = "6" + Random.Shared.Next(1000000, 9999999);

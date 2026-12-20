@@ -14,7 +14,7 @@ namespace SGCP.Api.Controllers;
 [ApiController, Route("api/v1/productos"), Authorize(Policy = "catalogo.consultar")]
 [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status401Unauthorized)]
 [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status403Forbidden)]
-public class ProductosController(SgcpContext db, ServicioCatalogo servicio, ActorActual actor) : ControllerBase
+public class ProductosController(SgcpContext db, ServicioCatalogo servicio, ServicioFotos fotos, ActorActual actor) : ControllerBase
 {
     private IQueryable<object> Proyectar(IQueryable<Producto> q)
     {
@@ -30,6 +30,7 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Acto
             x.UnidadVenta,
             x.Descripcion,
             x.Activo,
+            x.StockMinimo,
             x.ClasificacionProductoId,
             Clasificacion = new
             {
@@ -114,6 +115,58 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Acto
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Editar(Guid id,
             ProductoPeticion p) => Ok(await servicio.Producto(id, p));
+    /// <summary>Fija el stock mínimo del producto (en su unidad de venta); vacío o 0 lo quita.</summary>
+    /// <response code="404">El producto no existe.</response>
+    [HttpPut("{id:guid}/stock-minimo"), Authorize(Policy = "stock.minimo")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> StockMinimo(Guid id, StockMinimoPeticion p)
+    {
+        await servicio.StockMinimo(id, p.StockMinimo);
+        return NoContent();
+    }
+    /// <summary>Fotos del producto, la portada primero.</summary>
+    [HttpGet("{id:guid}/fotos")]
+    [ProducesResponseType(typeof(IReadOnlyList<FotoRespuesta>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Fotos(Guid id) => Ok(await fotos.Listar(id));
+
+    /// <summary>Sube una foto (JPG, PNG o WebP de hasta 3 MB; hasta 6 por producto). La web la reduce antes de enviarla.</summary>
+    /// <response code="409">FOTO_VACIA, FOTO_GRANDE, FOTO_INVALIDA o FOTOS_COMPLETAS.</response>
+    [HttpPost("{id:guid}/fotos"), Authorize(Policy = "catalogo.administrar"), RequestSizeLimit(ServicioFotos.TamanoMaximo + 64 * 1024)]
+    [ProducesResponseType(typeof(FotoRespuesta), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SubirFoto(Guid id, IFormFile? archivo)
+    {
+        byte[] datos = [];
+        if (archivo is not null && archivo.Length <= ServicioFotos.TamanoMaximo)
+        {
+            using var memoria = new MemoryStream();
+            await archivo.CopyToAsync(memoria);
+            datos = memoria.ToArray();
+        }
+        else if (archivo is not null)
+            datos = new byte[ServicioFotos.TamanoMaximo + 1];
+        var foto = await fotos.Subir(id, datos);
+        return Created($"/api/v1/fotos/{foto.Id}", foto);
+    }
+
+    /// <summary>Quita una foto del producto.</summary>
+    [HttpDelete("{id:guid}/fotos/{fotoId:guid}"), Authorize(Policy = "catalogo.administrar")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> QuitarFoto(Guid id, Guid fotoId)
+    {
+        await fotos.Eliminar(id, fotoId);
+        return NoContent();
+    }
+
+    /// <summary>Ordena las fotos: la primera queda de portada.</summary>
+    [HttpPut("{id:guid}/fotos/orden"), Authorize(Policy = "catalogo.administrar")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> OrdenarFotos(Guid id, OrdenFotosPeticion p)
+    {
+        await fotos.Ordenar(id, p.Ids);
+        return NoContent();
+    }
     /// <summary>Activa o desactiva un producto del catálogo.</summary>
     /// <param name="id">Identificador del producto.</param>
     /// <param name="p">Estado activo que se desea asignar.</param>

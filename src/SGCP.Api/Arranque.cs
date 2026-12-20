@@ -51,6 +51,8 @@ public static class Arranque
         b.Services.AddScoped<ServicioUsuarios>();
         b.Services.AddScoped<ServicioClientes>();
         b.Services.AddScoped<ServicioCatalogo>();
+        b.Services.AddScoped<ServicioStockBajo>();
+        b.Services.AddScoped<ServicioFotos>();
         b.Services.AddScoped<ServicioPrecios>();
         b.Services.AddScoped<GeneradorCodigo>();
         b.Services.AddScoped<ServicioCotizaciones>();
@@ -162,7 +164,8 @@ public static class Arranque
             };
         });
         b.Services.AddAuthorization(o => { foreach (var permiso in Permisos.Todos) o.AddPolicy(permiso, p => p.RequireAuthenticatedUser().RequireClaim("permiso", permiso));
-            o.AddPolicy("rutas.finalizar", p => p.RequireAuthenticatedUser().RequireClaim("permiso", "entregas.administrar", "entregas.repartir")); });
+            o.AddPolicy("rutas.finalizar", p => p.RequireAuthenticatedUser().RequireClaim("permiso", "entregas.administrar", "entregas.repartir"));
+            o.AddPolicy("stock.minimo", p => p.RequireAuthenticatedUser().RequireClaim("permiso", "catalogo.administrar", "inventario.administrar")); });
         b.Services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = 429;

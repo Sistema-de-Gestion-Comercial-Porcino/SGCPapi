@@ -42,7 +42,10 @@ public record ProductoPeticion([Required, RegularExpression(@"[a-zA-Z0-9_-]{1,20
         [Required, MaxLength(60)] string Presentacion,
         [Required, RegularExpression(@"kg|g|unidad")] string UnidadVenta,
         [MaxLength(400)] string Descripcion,
-        Guid ClasificacionProductoId);
+        Guid ClasificacionProductoId,
+        [Range(typeof(decimal), "0", "9999999", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? StockMinimo = null);
+/// <summary>Stock mínimo de un producto, en su unidad de venta. Vacío o null quita el aviso.</summary>
+public record StockMinimoPeticion([Range(typeof(decimal), "0", "9999999", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? StockMinimo);
 public record PrecioPeticion([Range(typeof(decimal),
         "0.01",
         "9999999999.99",
@@ -101,3 +104,6 @@ public record VentaRapidaPeticion(Guid? ClienteId,
     CanalSolicitud Canal = CanalSolicitud.LOCAL,
     bool SeLlevaAhora = false,
     ClientePeticion? ClienteNuevo = null);
+
+/// <summary>Orden de las fotos de un producto; la primera es la portada.</summary>
+public record OrdenFotosPeticion([Required, MaxLength(6)] IReadOnlyList<Guid> Ids);
