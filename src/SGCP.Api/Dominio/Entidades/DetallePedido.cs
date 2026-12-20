@@ -11,6 +11,8 @@ public class DetallePedido
     public decimal CantidadAcordada { get; set; }
     public string Unidad { get; set; } = string.Empty;
     public decimal PrecioAcordado { get; set; }
+    /// <summary>Sprint 6 · Porcentaje de la oferta del producto aplicado al confirmar (0 = sin oferta).</summary>
+    public decimal DescuentoOferta { get; set; }
     public decimal CostoReferenciaAcordado { get; set; }
     public EstadoDetalle Estado { get; set; } = EstadoDetalle.PENDIENTE;
     public Guid PedidoId { get; set; }

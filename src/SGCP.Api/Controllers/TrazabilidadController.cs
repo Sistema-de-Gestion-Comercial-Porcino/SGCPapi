@@ -17,6 +17,8 @@ public record ProductoPublicoRespuesta(Guid Id, string Codigo, string Nombre, st
     /// <summary>Identificadores de las fotos, la portada primero. Se piden a GET fotos/{id}.</summary>
     public IReadOnlyList<Guid> Fotos { get; init; } = [];
     public Guid ClasificacionId { get; init; }
+    /// <summary>Sprint 6 · La mejor oferta vigente del producto, si tiene (el precio sigue siendo el base).</summary>
+    public OfertaVigente? Oferta { get; init; }
 }
 
 /// <summary>
@@ -24,7 +26,7 @@ public record ProductoPublicoRespuesta(Guid Id, string Codigo, string Nombre, st
 /// aunque se edite el código o el nombre, así que una etiqueta impresa sigue sirviendo. Esta consulta es pública y limitada por IP.
 /// </summary>
 [ApiController, Route("api/v1/catalogo-publico"), AllowAnonymous, EnableRateLimiting("seguimiento"), Produces("application/json")]
-public class CatalogoPublicoController(SgcpContext db) : ControllerBase
+public class CatalogoPublicoController(SgcpContext db, ServicioPromociones promociones) : ControllerBase
 {
     /// <summary>
     /// El catálogo de la tienda pública: los productos activos de clasificaciones activas con su precio base vigente, si hay hoy y sus fotos.
@@ -61,10 +63,11 @@ public class CatalogoPublicoController(SgcpContext db) : ControllerBase
         var fotos = (await db.FotosProducto.AsNoTracking().Where(f => ids.Contains(f.ProductoId)).OrderBy(f => f.Orden).ThenBy(f => f.SubidaEn)
                 .Select(f => new { f.ProductoId, f.Id }).ToListAsync())
             .GroupBy(f => f.ProductoId).ToDictionary(g => g.Key, g => (IReadOnlyList<Guid>)g.Select(f => f.Id).ToArray());
+        var ofertas = await promociones.Ofertas(ids);
         return productos.Select(p => new ProductoPublicoRespuesta(p.Id, p.Codigo, p.Nombre, p.Clasificacion,
                 p.Familia switch { TipoProducto.CARNE_FRESCA => "Carne fresca", TipoProducto.DERIVADO => "Derivado", _ => "Insumo" }, p.Presentacion,
                 p.UnidadVenta, p.Descripcion, p.Precio, disponibles.GetValueOrDefault(p.Id) > 0)
-            { Fotos = fotos.GetValueOrDefault(p.Id, []), ClasificacionId = p.ClasificacionProductoId }).ToArray();
+            { Fotos = fotos.GetValueOrDefault(p.Id, []), ClasificacionId = p.ClasificacionProductoId, Oferta = ofertas.GetValueOrDefault(p.Id) }).ToArray();
     }
 }
 

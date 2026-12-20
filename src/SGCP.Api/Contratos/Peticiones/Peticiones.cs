@@ -74,7 +74,8 @@ public record DetalleCotizacionPeticion(Guid ProductoId,
 public record CotizacionPeticion(Guid ClienteId,
         CanalSolicitud Canal,
         DateTime VigenteHasta,
-        [Required, MinLength(1), MaxLength(100)] List<DetalleCotizacionPeticion> Detalles);
+        [Required, MinLength(1), MaxLength(100)] List<DetalleCotizacionPeticion> Detalles,
+        [StringLength(30)] string? Cupon = null);
 public record MotivoPeticion([Required, MaxLength(500)] string Motivo);
 /// <summary>Anulación de una nota de venta: el motivo se valida con Validar.Motivo para responder MOTIVO_REQUERIDO.</summary>
 public record AnularNotaVentaPeticion([MaxLength(500)] string? Motivo);
@@ -103,7 +104,24 @@ public record VentaRapidaPeticion(Guid? ClienteId,
     GarantiaPeticion? Garantia,
     CanalSolicitud Canal = CanalSolicitud.LOCAL,
     bool SeLlevaAhora = false,
-    ClientePeticion? ClienteNuevo = null);
+    ClientePeticion? ClienteNuevo = null,
+    [StringLength(30)] string? Cupon = null);
 
 /// <summary>Orden de las fotos de un producto; la primera es la portada.</summary>
 public record OrdenFotosPeticion([Required, MaxLength(6)] IReadOnlyList<Guid> Ids);
+/// <summary>Sprint 6 · Oferta (con <paramref name="ProductoId"/>) o cupón (con <paramref name="Codigo"/>), con su porcentaje y sus fechas.</summary>
+public record PromocionPeticion(TipoPromocion Tipo,
+    [Required, StringLength(120, MinimumLength = 3)] string Nombre,
+    [StringLength(30)] string? Codigo,
+    Guid? ProductoId,
+    [Range(typeof(decimal), "1", "90", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal Porcentaje,
+    DateTime Desde,
+    DateTime Hasta,
+    [Range(1, 100000)] int? UsosMaximos = null);
+/// <summary>Sprint 6 · «Avísame cuando vuelva».</summary>
+public record AvisoDisponibilidadPeticion(Guid ProductoId);
+/// <summary>Sprint 6 · Solicitud de atención del comprador.</summary>
+public record SolicitudAtencionPeticion([Required, StringLength(20)] string Tema, [Required, StringLength(500, MinimumLength = 5)] string Mensaje, bool PrefiereLlamada = false);
+/// <summary>Sprint 6 · Qué se hizo con la solicitud de atención.</summary>
+public record AtenderPeticion([Required, StringLength(500, MinimumLength = 3)] string Respuesta);
+public record EstadoPromocionPeticion(bool Activa);

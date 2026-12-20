@@ -14,7 +14,7 @@ public record LineaReservada(Guid DetallePedidoId, Guid PedidoId, string Pedido,
     decimal Cantidad, decimal Reservado, decimal Falta, decimal ReservadoAhora, bool PesoAjustado);
 
 public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActual actor, ServicioAuditoria auditoria,
-    ServicioEliminacion eliminacion, ServicioCamaras camaras, ServicioFidelidad fidelidad, GeneradorCodigo codigos)
+    ServicioEliminacion eliminacion, ServicioCamaras camaras, ServicioFidelidad fidelidad, GeneradorCodigo codigos, ServicioPromociones promociones)
 {
     public async Task<Lote> LoteApto(Guid id)
     {
@@ -434,6 +434,7 @@ public class ServicioInventario(SgcpContext db, UnidadTrabajo unidad, ActorActua
         pedido.MargenEstimadoConfirmado = Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * (d.PrecioAcordado - d.CostoReferenciaAcordado)));
         auditoria.Registrar($"AJUSTE_PESO_REAL {anterior:0.###} -> {real:0.###} {detalle.Unidad}", "DetallePedido", detalle.Id);
         await fidelidad.Recalcular(detalle.PedidoId);
+        await promociones.Recalcular(detalle.PedidoId);
         return true;
     }
 

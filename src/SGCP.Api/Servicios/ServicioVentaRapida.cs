@@ -9,7 +9,7 @@ namespace SGCP.Api.Servicios;
 
 public record VentaRapidaRealizada(Guid PedidoId, string Pedido, Guid CotizacionId, decimal Total, decimal DescuentoFidelidad,
     decimal Pagado, decimal Saldo, FormaPago Modalidad, bool Completo, List<LineaReservada> Lineas, string? Recibo = null,
-    Guid? NotaVentaId = null, string? NotaVenta = null, Guid? ClienteId = null, string? CodigoSeguimiento = null);
+    Guid? NotaVentaId = null, string? NotaVenta = null, Guid? ClienteId = null, string? CodigoSeguimiento = null, DescuentoPedido? Descuento = null);
 
 /// <summary>Sprint 6 · Venta directa (observación de la defensa: «flujo simple, registrar rápido»): el personal toma la venta
 /// de quien llega al local o llama, aunque sea su primera compra (se registra al cliente en la misma operación). En una sola operación:
@@ -42,7 +42,7 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
                 ?? throw ReglaException.EnCampo("SIN_PRECIO_VIGENTE", $"{producto.Nombre} no tiene precio vigente.", "Lineas", l.ProductoId, 409);
             detalles.Add(new DetalleCotizacionPeticion(l.ProductoId, l.Cantidad, producto.UnidadVenta, precio.PrecioVenta));
         }
-        var cotizacion = await cotizaciones.Guardar(null, new CotizacionPeticion(clienteId, p.Canal, DateTime.UtcNow.AddDays(1), detalles));
+        var cotizacion = await cotizaciones.Guardar(null, new CotizacionPeticion(clienteId, p.Canal, DateTime.UtcNow.AddDays(1), detalles, p.Cupon ?? ""));
         await cotizaciones.Cambiar(cotizacion, EstadoCotizacion.PRESENTADA);
         await cotizaciones.Cambiar(cotizacion, EstadoCotizacion.ACEPTADA, "Venta directa");
         // En mostrador se entrega ya: la fecha comprometida es este momento (el pedido exige una fecha futura, de ahí el minuto).
@@ -94,7 +94,7 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
         var total = (await db.Cargos.AsNoTracking().Vigentes().Where(x => x.PedidoId == pedido.Id && !x.Anulado).Select(x => x.Importe).ToListAsync()).Sum();
         auditoria.Registrar($"VENTA_DIRECTA {modalidad}" + (p.ClienteNuevo is null ? "" : " · cliente nuevo") + $" · pagado Bs {pagado:0.00}" + (p.SeLlevaAhora ? " · entregada en mostrador" : ""), "Pedido", pedido.Id);
         return new VentaRapidaRealizada(pedido.Id, pedido.Codigo, cotizacion, total, ficha.DescuentoFidelidad, pagado, saldo, modalidad,
-            pedido.Lineas.All(x => x.Falta == 0), pedido.Lineas, recibo, notaId, nota, clienteId, ficha.CodigoSeguimiento);
+            pedido.Lineas.All(x => x.Falta == 0), pedido.Lineas, recibo, notaId, nota, clienteId, ficha.CodigoSeguimiento, pedido.Descuento);
     });
 
     /// <summary>Cliente que compra por primera vez: se registra con lo mínimo (nombre, teléfono y tipo). Si su teléfono ya está

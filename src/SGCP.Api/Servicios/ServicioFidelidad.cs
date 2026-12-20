@@ -76,6 +76,19 @@ public class ServicioFidelidad(SgcpContext db, UnidadTrabajo unidad, ActorActual
     /// <summary>Al confirmar: si el cliente es fiel (sin contar este pedido), fija el porcentaje y crea el cargo de descuento.</summary>
     public async Task<decimal> Aplicar(Pedido pedido)
     {
+        var porcentaje = await PorcentajeElegible(pedido);
+        if (porcentaje <= 0)
+            return 0;
+        var config = await Configuracion();
+        pedido.DescuentoFidelidad = config.Porcentaje;
+        await Recalcular(pedido.Id);
+        auditoria.Registrar($"DESCUENTO_FIDELIDAD {config.Porcentaje:0.##} %", "Pedido", pedido.Id);
+        return config.Porcentaje;
+    }
+
+    /// <summary>Sprint 6 · El porcentaje que le tocaría al cliente del pedido por fidelidad (sin contar este pedido), o 0.</summary>
+    public async Task<decimal> PorcentajeElegible(Pedido pedido)
+    {
         var config = await Configuracion();
         if (!config.Activa)
             return 0;
@@ -86,12 +99,7 @@ public class ServicioFidelidad(SgcpContext db, UnidadTrabajo unidad, ActorActual
             .Where(x => x.ClienteId == pedido.ClienteId && x.Id != pedido.Id && x.EstadoComercial != EstadoComercial.CANCELADO)
             .Select(x => x.Fecha).ToListAsync();
         var desde = anteriores.Count > 0 && anteriores.Min() < cliente.FechaAlta ? anteriores.Min() : cliente.FechaAlta;
-        if (!Evaluar(config, Meses(desde, DateTime.UtcNow), anteriores.Count).Elegible)
-            return 0;
-        pedido.DescuentoFidelidad = config.Porcentaje;
-        await Recalcular(pedido.Id);
-        auditoria.Registrar($"DESCUENTO_FIDELIDAD {config.Porcentaje:0.##} %", "Pedido", pedido.Id);
-        return config.Porcentaje;
+        return Evaluar(config, Meses(desde, DateTime.UtcNow), anteriores.Count).Elegible ? config.Porcentaje : 0;
     }
 
     /// <summary>Deja el cargo de descuento en el porcentaje del pedido sobre sus productos vigentes. Sin productos, lo anula.</summary>

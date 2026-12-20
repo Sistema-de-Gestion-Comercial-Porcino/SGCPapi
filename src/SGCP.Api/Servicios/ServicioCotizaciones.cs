@@ -14,7 +14,8 @@ public class ServicioCotizaciones(SgcpContext db,
         ServicioPrecios precios,
         GeneradorCodigo codigos,
         ActorActual actor,
-        ServicioEliminacion eliminacion)
+        ServicioEliminacion eliminacion,
+        ServicioPromociones promociones)
 {
     public IQueryable<Cotizacion> Consulta() => db.Cotizaciones.Include(x => x.Cliente)
         .Include(x => x.Detalles)
@@ -64,6 +65,8 @@ public class ServicioCotizaciones(SgcpContext db,
                 ?? throw new ReglaException("PRODUCTO_NO_ACTIVO", "Uno de los productos ya no está disponible; revisa tu solicitud.", 400).ConDetalle($"Detalles[{p.Detalles.IndexOf(d)}].ProductoId", d.ProductoId, "Cotización " + c.Codigo + " · fila " + (p.Detalles.IndexOf(d) + 1));
             c.Detalles.Add(new DetalleCotizacion { ProductoId = producto.Id, Cantidad = d.Cantidad, Unidad = producto.UnidadVenta });
         }
+        // Sprint 6: el cupón se revisa al pedir; al confirmar se aplica si es el mayor descuento.
+        c.Cupon = await promociones.ValidarCupon(p.Cupon);
         if (id is null) db.Cotizaciones.Add(c);
         else db.DetallesCotizacion.AddRange(c.Detalles);
         auditoria.Registrar(id is null ? "SOLICITAR" : "EDITAR_SOLICITUD", "Cotizacion", c.Id);
@@ -82,6 +85,9 @@ public class ServicioCotizaciones(SgcpContext db,
         c.ClienteId = p.ClienteId;
         c.Canal = p.Canal;
         c.VigenteHasta = Consultas.Utc(p.VigenteHasta);
+        // Sprint 6: sin cupón en la petición se conserva el que pidió el cliente; "" lo quita.
+        if (p.Cupon is not null)
+            c.Cupon = await promociones.ValidarCupon(p.Cupon);
         if (id is not null)
             db.DetallesCotizacion.RemoveRange(c.Detalles);
         c.Detalles = new List<DetalleCotizacion>();
@@ -152,6 +158,7 @@ public class ServicioCotizaciones(SgcpContext db,
             Version = anterior.Version + 1,
             CotizacionOrigenId = id,
             ClienteId = anterior.ClienteId,
+            Cupon = anterior.Cupon,
             Canal = anterior.Canal,
             Fecha = DateTime.UtcNow,
             VigenteHasta = hasta,

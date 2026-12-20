@@ -7,7 +7,8 @@ using SGCP.Api.Dominio.Enumeraciones;
 using SGCP.Api.Patrones.Comercial;
 namespace SGCP.Api.Servicios;
 
-public record PedidoConfirmado(Guid Id, string Codigo, List<LineaReservada> Lineas, decimal DescuentoFidelidad);
+/// <summary>Sprint 6 · <paramref name="Descuento"/>: el único descuento que quedó (el mayor entre fidelización, ofertas y cupón).</summary>
+public record PedidoConfirmado(Guid Id, string Codigo, List<LineaReservada> Lineas, decimal DescuentoFidelidad, DescuentoPedido? Descuento = null);
 public record AjusteRealizado(Guid Id, string Codigo, int LineasAjustadas, decimal TotalProductos);
 
 public class ServicioConfirmarPedido(SgcpContext db,
@@ -18,7 +19,8 @@ public class ServicioConfirmarPedido(SgcpContext db,
         ServicioAuditoria auditoria,
         ServicioEliminacion eliminacion,
         ServicioInventario inventario,
-        ServicioFidelidad fidelidad)
+        ServicioFidelidad fidelidad,
+        ServicioPromociones promociones)
 {
     public async Task<Guid> ConfirmarAsync(PedidoPeticion p) => (await Confirmar(p)).Id;
 
@@ -77,8 +79,8 @@ public class ServicioConfirmarPedido(SgcpContext db,
         auditoria.Registrar("CONFIRMAR", "Pedido", pedido.Id);
         await db.SaveChangesAsync();
         var lineas = await inventario.ReservarPedido(pedido.Id);
-        var descuento = await fidelidad.Aplicar(pedido);
-        return new PedidoConfirmado(pedido.Id, pedido.Codigo, lineas, descuento);
+        var descuento = await promociones.Aplicar(pedido, c.Cupon);
+        return new PedidoConfirmado(pedido.Id, pedido.Codigo, lineas, pedido.DescuentoFidelidad, descuento);
     });
     /// <summary>Sprint 6 · Ajuste de un pedido confirmado, acordado con el cliente y antes de prepararlo: cada línea baja a su
     /// nueva cantidad o sale del pedido (0). Se liberan y se vuelven a reservar sus kilos, y el cargo pasa a lo que se entrega.
@@ -152,6 +154,7 @@ public class ServicioConfirmarPedido(SgcpContext db,
         auditoria.Registrar("AJUSTAR_PEDIDO: " + motivo, "Pedido", pedido.Id);
         await db.SaveChangesAsync();
         await fidelidad.Recalcular(pedido.Id);
+        await promociones.Recalcular(pedido.Id);
         return new AjusteRealizado(pedido.Id, pedido.Codigo, cambios.Count,
             Consultas.Dinero(pedido.Detalles.Sum(d => d.CantidadConfirmada * d.PrecioAcordado)));
     });

@@ -14,6 +14,7 @@ public class DetallePedidoConfiguration : IEntityTypeConfiguration<DetallePedido
         b.Property(x => x.CantidadAcordada).HasPrecision(12, 3);
         b.Property(x => x.Unidad).HasMaxLength(10).IsRequired();
         b.Property(x => x.PrecioAcordado).HasPrecision(12, 2);
+        b.Property(x => x.DescuentoOferta).HasPrecision(5, 2);
         b.Property(x => x.CostoReferenciaAcordado).HasPrecision(12, 2);
         b.Property(x => x.Estado).HasConversion<string>().HasMaxLength(20);
         b.HasOne(x => x.Pedido).WithMany(x => x.Detalles).HasForeignKey(x => x.PedidoId).OnDelete(DeleteBehavior.Cascade);

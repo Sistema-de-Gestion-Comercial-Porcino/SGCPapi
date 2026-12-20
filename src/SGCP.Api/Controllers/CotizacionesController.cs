@@ -88,6 +88,7 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
             c.VigenteHasta,
             PendienteRevision = c.VigenteHasta == null,
             c.Canal,
+            c.Cupon,
             c.Estado,
             c.MotivoRespuesta,
             c.ClienteId,

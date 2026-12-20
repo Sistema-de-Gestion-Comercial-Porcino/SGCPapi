@@ -45,6 +45,7 @@ public static class ObservacionesDefensa
         await TrazabilidadYQr();
         await StockMinimo();
         await FotosYCatalogo();
+        await PromocionesYAtencion();
         Console.WriteLine($"RESULTADO SPRINT 6: {total} comprobaciones correctas.");
     }
 
@@ -877,6 +878,138 @@ public static class ObservacionesDefensa
         var quitaVentas = (await Llamar("DELETE", $"productos/{costilla}/fotos/{segunda["id"]}", sesion: ventas)).Estado;
         Check(estadoBorrada == 404 && quedan == 5 && subeVentas == 403 && subeAnonimo == 401 && quitaVentas == 403,
             "Quitar una foto la borra; solo quien administra el catálogo sube o quita fotos, y sin sesión no se sube nada");
+    }
+
+    private static async Task PromocionesYAtencion()
+    {
+        var hoy = DateTime.UtcNow;
+        var ventas = await Sesion("VENTAS", "s6.ventas.promo");
+        var almacen = await Sesion("ALMACEN", "s6.almacen.promo");
+        var lomo = await Producto("Lomo en oferta S6", "kg", 60);
+        var arroz = await Producto("Costilla sin oferta S6", "kg", 40);
+        await Stock(lomo, 30, "kg", 9);
+        await Stock(arroz, 30, "kg", 9);
+        object Oferta(string producto, decimal porcentaje) => new { tipo = "OFERTA", nombre = "Oferta de prueba S6", productoId = producto, porcentaje, desde = hoy.AddDays(-1), hasta = hoy.AddDays(5) };
+        object Cupon(string codigo, decimal porcentaje, int? usos) => new { tipo = "CUPON", nombre = "Cupón de prueba S6", codigo, porcentaje, desde = hoy.AddDays(-1), hasta = hoy.AddDays(5), usosMaximos = usos };
+
+        Check((await Llamar("POST", "promociones", Oferta(lomo, 10), ventas)).Estado == 403 && (await Llamar("GET", "promociones", sesion: ventas)).Estado == 200
+            && (await Llamar("GET", "promociones", sesion: almacen)).Estado == 403
+            && await Codigo("POST", "promociones", new { tipo = "OFERTA", nombre = "Al revés", productoId = lomo, porcentaje = 10m, desde = hoy, hasta = hoy.AddDays(-1) }) == "FECHAS_INVALIDAS"
+            && await Codigo("POST", "promociones", Cupon("con espacio", 10, null)) == "CODIGO_INVALIDO"
+            && await Codigo("POST", "promociones", new { tipo = "OFERTA", nombre = "Sin producto", porcentaje = 10m, desde = hoy, hasta = hoy.AddDays(2) }) == "PRODUCTO_REQUERIDO"
+            && await Codigo("POST", "promociones", Oferta(lomo, 95)) is not null,
+            "Las promociones las ve Ventas y las crea quien administra costos; fechas, código, producto y porcentaje se validan");
+
+        var oferta = Id(await Ok("POST", "promociones", Oferta(lomo, 10)));
+        var enTienda = (await Ok("GET", $"catalogo-publico/{lomo}"))["oferta"];
+        var cupon = "S6CUPON" + Random.Shared.Next(1000, 9999);
+        await Ok("POST", "promociones", Cupon(cupon, 20, 1));
+        Check(enTienda is not null && Dec(enTienda["porcentaje"]) == 10 && Dec((await Ok("GET", $"catalogo-publico/{lomo}"))["precio"]) == 60
+            && (await Ok("GET", $"catalogo-publico/{arroz}"))["oferta"] is null
+            && await Codigo("POST", "promociones", Cupon(cupon.ToLowerInvariant(), 5, null)) == "CODIGO_REPETIDO"
+            && Dec((await Ok("GET", $"promociones/cupon/{cupon.ToLowerInvariant()}", sesion: ventas))["porcentaje"]) == 20,
+            "La oferta se ve en la tienda junto al precio base; el código del cupón no se repite y se revisa sin importar mayúsculas");
+
+        async Task<JsonNode> PedidoCon(string cliente, string? codigoCupon, params (string Producto, decimal Cantidad, decimal Precio)[] lineas)
+        {
+            var cot = Id(await Ok("POST", "cotizaciones", new
+            {
+                clienteId = cliente, canal = "WHATSAPP", vigenteHasta = DateTime.UtcNow.AddDays(2), cupon = codigoCupon,
+                detalles = lineas.Select(l => new { productoId = l.Producto, cantidad = l.Cantidad, unidad = "kg", precioUnitario = l.Precio }).ToArray()
+            }));
+            await Ok("POST", $"cotizaciones/{cot}/presentar");
+            await Ok("POST", $"cotizaciones/{cot}/aceptar");
+            return await Ok("POST", "pedidos", new { cotizacionId = cot, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CONTADO" });
+        }
+        async Task<JsonNode?> Ajuste(JsonNode pedido) => (await Ok("GET", $"cargos?pedidoId={Id(pedido)}"))["elementos"]!.AsArray()
+            .SingleOrDefault(x => x!["tipo"]!.ToString() == "AJUSTE" && !x["anulado"]!.GetValue<bool>());
+
+        var clienteOferta = await Cliente("Cliente S6 ofertas");
+        var conOferta = await PedidoCon(clienteOferta, null, (lomo, 2, 60), (arroz, 3, 40));
+        var ajusteOferta = await Ajuste(conOferta);
+        Check(conOferta["descuento"]!["tipo"]!.ToString() == "OFERTAS" && Dec(ajusteOferta!["importe"]) == -12 && ajusteOferta["concepto"]!.ToString().StartsWith("Ofertas")
+            && Dec((await Ok("GET", $"saldos?pedidoId={Id(conOferta)}"))["total"]) == 228,
+            "Pedido de lomo en oferta (Bs 120 al 10 %) y costilla sin oferta (Bs 120): descuenta Bs 12 solo del lomo y debe Bs 228");
+
+        var clienteCupon = await Cliente("Cliente S6 cupón");
+        var conCupon = await PedidoCon(clienteCupon, cupon, (lomo, 2, 60), (arroz, 3, 40));
+        var ajusteCupon = await Ajuste(conCupon);
+        var usos = (await Ok("GET", "promociones")).AsArray().Single(x => x!["codigo"]?.ToString() == cupon)!;
+        Check(conCupon["descuento"]!["tipo"]!.ToString() == "CUPON" && Dec(ajusteCupon!["importe"]) == -48 && ajusteCupon["concepto"]!.ToString().StartsWith("Cupón " + cupon)
+            && usos["usos"]!.GetValue<int>() == 1 && !usos["vigente"]!.GetValue<bool>()
+            && (await Llamar("GET", $"promociones/cupon/{cupon}", sesion: ventas)).Estado == 404
+            && await Codigo("POST", "cotizaciones", new { clienteId = clienteCupon, canal = "LOCAL", vigenteHasta = DateTime.UtcNow.AddDays(2), cupon,
+                detalles = new[] { new { productoId = lomo, cantidad = 1m, unidad = "kg", precioUnitario = 60m } } }) == "CUPON_INVALIDO",
+            "Con el cupón del 20 % (Bs 48) contra las ofertas (Bs 12) se aplica solo el cupón; usado una vez, se agota");
+
+        // Fidelización contra cupón: gana el mayor y el cupón que no hizo falta no se gasta.
+        var cupon5 = "S6CINCO" + Random.Shared.Next(1000, 9999);
+        await Ok("POST", "promociones", Cupon(cupon5, 5, null));
+        await Ok("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 0, pedidosMinimos = 1, porcentaje = 10m });
+        try
+        {
+            var fiel = await Cliente("Cliente S6 fiel con cupón");
+            await PedidoCon(fiel, null, (arroz, 1, 40));
+            var segundo = await PedidoCon(fiel, cupon5, (arroz, 5, 40));
+            var ajustes = (await Ok("GET", $"cargos?pedidoId={Id(segundo)}"))["elementos"]!.AsArray().Where(x => x!["tipo"]!.ToString() == "AJUSTE").ToList();
+            Check(segundo["descuento"]!["tipo"]!.ToString() == "FIDELIDAD" && Dec(segundo["descuentoFidelidad"]) == 10 && ajustes.Count == 1 && Dec(ajustes[0]!["importe"]) == -20
+                && (await Ok("GET", "promociones")).AsArray().Single(x => x!["codigo"]?.ToString() == cupon5)!["usos"]!.GetValue<int>() == 0,
+                "Cliente fiel (10 %) que trae un cupón del 5 %: se aplica solo la fidelización y el cupón queda sin usar");
+        }
+        finally
+        {
+            await Ok("PUT", "fidelidad", new { activa = true, mesesAntiguedad = 6, pedidosMinimos = 5, porcentaje = 5m });
+        }
+        await Ok("POST", $"promociones/{oferta}/estado", new { activa = false });
+        Check((await Ok("GET", $"catalogo-publico/{lomo}"))["oferta"] is null && Dec((await Ajuste(conOferta))!["importe"]) == -12,
+            "Al pausar la oferta deja de verse en la tienda; los pedidos ya confirmados conservan su descuento");
+
+        // Comprador: cupón en su solicitud, «Avísame cuando vuelva» y solicitud de atención.
+        var telefono = "6" + Random.Shared.Next(1000000, 9999999);
+        var cliente = Id(await Ok("POST", "clientes", new { nombre = "Cliente S6 tienda", tipo = "Restaurante", telefono, direccion = "Calle de prueba",
+            identificacionFiscal = "", tipoDocumento = "SIN_ESPECIFICAR", condicionHabitual = "CONTADO", observaciones = "" }));
+        var invitacion = (await Ok("POST", $"clientes/{cliente}/invitacion-portal"))["codigo"]!.ToString();
+        await Ok("POST", "auth/activar-cliente", new { telefono, codigo = invitacion, login = "tienda.s6", correo = "tienda.s6@prueba.local", clave = "Tienda-S6-2026!" });
+        var comprador = (await Ok("POST", "auth/login", new { login = "tienda.s6", clave = "Tienda-S6-2026!" }))["token"]!.ToString();
+        var cupon30 = "S6TREINTA" + Random.Shared.Next(1000, 9999);
+        await Ok("POST", "promociones", Cupon(cupon30, 30, null));
+        var malo = await Codigo("POST", "cotizaciones/solicitudes", new { detalles = new[] { new { productoId = lomo, cantidad = 2m } }, cupon = "NOEXISTE" }, comprador);
+        var solicitud = Id(await Ok("POST", "cotizaciones/solicitudes", new { detalles = new[] { new { productoId = lomo, cantidad = 2m } }, cupon = cupon30.ToLowerInvariant() }, comprador));
+        Check(malo == "CUPON_INVALIDO" && (await Ok("GET", $"cotizaciones/{solicitud}", sesion: comprador))["cupon"]!.ToString() == cupon30
+            && Dec((await Ok("GET", $"promociones/cupon/{cupon30}", sesion: comprador))["porcentaje"]) == 30
+            && (await Llamar("GET", "promociones", sesion: comprador)).Estado == 403,
+            "El comprador escribe su cupón al pedir: si no vale se le dice; si vale queda en su solicitud. No ve la lista de cupones");
+
+        var agotado = await Producto("Chicharrón agotado S6", "kg", 55);
+        var aviso = Id(await Ok("POST", "avisos-disponibilidad", new { productoId = agotado }, comprador));
+        var repetido = Id(await Ok("POST", "avisos-disponibilidad", new { productoId = agotado }, comprador));
+        JsonNode? Fila(JsonArray lista) => lista.FirstOrDefault(x => x!["id"]!.ToString() == aviso);
+        var antes = Fila((await Ok("GET", "avisos-disponibilidad", sesion: ventas)).AsArray());
+        Check(aviso == repetido && (await Ok("GET", "avisos-disponibilidad/mios", sesion: comprador)).AsArray().Count == 1
+            && antes is not null && !antes["disponibleAhora"]!.GetValue<bool>() && antes["telefono"]!.ToString() == telefono
+            && (await Llamar("GET", "avisos-disponibilidad", sesion: almacen)).Estado == 403 && (await Llamar("GET", "avisos-disponibilidad", sesion: comprador)).Estado == 403,
+            "«Avísame cuando vuelva»: el comprador lo pide una vez por producto; Ventas lo ve con el teléfono, otros perfiles no");
+        await Stock(agotado, 5, "kg", 9);
+        var lista = (await Ok("GET", "avisos-disponibilidad", sesion: ventas)).AsArray();
+        var despues = Fila(lista)!;
+        await Ok("POST", $"avisos-disponibilidad/{aviso}/avisado", sesion: ventas);
+        Check(despues["disponibleAhora"]!.GetValue<bool>() && lista[0]!["disponibleAhora"]!.GetValue<bool>()
+            && Fila((await Ok("GET", "avisos-disponibilidad", sesion: ventas)).AsArray()) is null
+            && (await Ok("GET", "avisos-disponibilidad/mios", sesion: comprador)).AsArray().Single()!["avisadoEn"] is not null,
+            "Cuando el producto vuelve, su aviso sube a la lista de «listos para avisar»; al marcarlo avisado sale de pendientes y el comprador lo ve");
+
+        var temaMalo = await Codigo("POST", "atenciones", new { tema = "CHISME", mensaje = "Hola, quiero saber" }, comprador);
+        var atencion = Id(await Ok("POST", "atenciones", new { tema = "pedido_grande", mensaje = "Necesito 40 kg de costilla para el sábado", prefiereLlamada = true }, comprador));
+        var pendiente = (await Ok("GET", "atenciones?estado=PENDIENTE", sesion: ventas)).AsArray().FirstOrDefault(x => x!["id"]!.ToString() == atencion);
+        var sinRespuesta = await Codigo("POST", $"atenciones/{atencion}/atender", new { respuesta = "" }, ventas);
+        await Ok("POST", $"atenciones/{atencion}/atender", new { respuesta = "Lo llamamos y quedó la cotización COT del sábado" }, ventas);
+        var mia = (await Ok("GET", "atenciones/mias", sesion: comprador)).AsArray().Single()!;
+        Check(temaMalo == "TEMA_INVALIDO" && pendiente is not null && pendiente["tema"]!.ToString() == "PEDIDO_GRANDE" && pendiente["prefiereLlamada"]!.GetValue<bool>()
+            && pendiente["telefono"]!.ToString() == telefono && sinRespuesta is not null
+            && mia["estado"]!.ToString() == "ATENDIDA" && mia["respuesta"]!.ToString().StartsWith("Lo llamamos") && mia["telefono"]!.ToString() == ""
+            && await Codigo("POST", $"atenciones/{atencion}/atender", new { respuesta = "Otra vez" }, ventas) == "YA_ATENDIDA"
+            && (await Llamar("GET", "atenciones", sesion: almacen)).Estado == 403 && (await Llamar("POST", "atenciones", new { tema = "OTRO", mensaje = "Desde el equipo" }, ventas)).Estado == 403,
+            "Solicitud de atención: el comprador elige el tema y si prefiere llamada; Ventas la atiende con una respuesta que el comprador ve, una sola vez");
     }
 
     private static async Task TrazabilidadYQr()
