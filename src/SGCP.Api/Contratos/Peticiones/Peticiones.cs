@@ -2,12 +2,13 @@ using System.ComponentModel.DataAnnotations;
 using SGCP.Api.Dominio.Enumeraciones;
 namespace SGCP.Api.Contratos.Peticiones;
 
-public record AccesoPeticion([Required, MaxLength(80)] string Login, [Required, MaxLength(128)] string Clave);
+public record AccesoPeticion([Required, MaxLength(80)] string Login, [Required, MaxLength(128)] string Clave, [MaxLength(400)] string? Dispositivo = null);
 public record RegistroCompradorPeticion([Required, MaxLength(120)] string Nombre,
         [Required, RegularExpression(@"[a-zA-Z0-9._-]{3,80}")] string Login,
         [Required, EmailAddress, MaxLength(180)] string Correo,
         [Required, MinLength(10), MaxLength(128)] string Clave,
-        [MaxLength(30)] string? Telefono);
+        [MaxLength(30)] string? Telefono,
+        bool RecibirOfertas = false);
 public record RecuperarPeticion([Required, EmailAddress, MaxLength(180)] string Correo);
 public record RestablecerPeticion([Required, MaxLength(200)] string Token, [Required, MinLength(10), MaxLength(128)] string Clave);
 public record UsuarioPeticion([Required, MaxLength(120)] string Nombre,
@@ -26,13 +27,15 @@ public record ClientePeticion([Required, MaxLength(120)] string Nombre,
         FormaPago CondicionHabitual,
         [MaxLength(500)] string Observaciones,
         [RegularExpression("CI|NIT|OTRO|SIN_ESPECIFICAR")] string TipoDocumento = "SIN_ESPECIFICAR",
-        [EmailAddress, MaxLength(180)] string? Correo = null);
+        [EmailAddress, MaxLength(180)] string? Correo = null,
+        bool? RecibeOfertas = null);
 public record TipoClientePeticion([Required, MaxLength(60)] string Nombre, [MaxLength(250)] string? Descripcion);
 /// <summary>El cliente activa su cuenta del portal con el teléfono que tiene registrado y el código que le dio la chanchería.</summary>
 public record ActivarClientePeticion([Required, MaxLength(30)] string Telefono, [Required, MaxLength(20)] string Codigo,
         [Required, RegularExpression(@"[a-zA-Z0-9._-]{3,80}")] string Login,
         [Required, EmailAddress, MaxLength(180)] string Correo,
-        [Required, MinLength(10), MaxLength(128)] string Clave);
+        [Required, MinLength(10), MaxLength(128)] string Clave,
+        bool RecibirOfertas = false);
 public record ClasificacionPeticion([Required, RegularExpression(@"[a-zA-Z0-9_-]{1,20}")] string Codigo,
         [Required, MaxLength(100)] string Nombre,
         TipoProducto Familia,
@@ -130,3 +133,12 @@ public record EstadoPromocionPeticion(bool Activa);
 public record PlantillaPeticion([Required, StringLength(1000, MinimumLength = 10)] string Texto);
 /// <summary>Sprint 6 · Un mensaje que se envió por WhatsApp (o que se quitó de «Por avisar» sin enviar, con Omitido).</summary>
 public record MensajeEnviadoPeticion([Required, StringLength(40)] string Clave, [Required, StringLength(80)] string Referencia, Guid? ClienteId = null, bool Omitido = false);
+
+/// <summary>Sprint 6 · Cambiar la contraseña desde «Mi cuenta»: se pide la actual y se cierran las demás sesiones.</summary>
+public record CambiarClavePeticion([Required, MaxLength(128)] string Actual, [Required, MinLength(10), MaxLength(128)] string Nueva);
+/// <summary>Sprint 6 · Preferencias del comprador.</summary>
+public record PreferenciasCuentaPeticion(bool RecibeOfertas);
+/// <summary>Sprint 6 · El comprador elimina su cuenta: confirma con su contraseña.</summary>
+public record EliminarCuentaPeticion([Required, MaxLength(128)] string Clave, [MaxLength(300)] string? Motivo = null);
+/// <summary>Sprint 6 · El comprador cancela una solicitud o cotización que todavía no es pedido.</summary>
+public record CancelarSolicitudPeticion([MaxLength(300)] string? Motivo = null);

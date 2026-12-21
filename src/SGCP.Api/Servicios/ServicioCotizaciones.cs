@@ -142,12 +142,39 @@ public class ServicioCotizaciones(SgcpContext db,
         auditoria.Registrar(estado.ToString(), "Cotizacion", id);
         return true;
     });
+    /// <summary>
+    /// Sprint 6 · El comprador cancela su solicitud o cotización mientras no sea pedido (pendiente de revisión, con la
+    /// oferta presentada o aceptada sin confirmar). Un pedido ya confirmado se cancela hablando con la chanchería.
+    /// </summary>
+    public Task<bool> CancelarPorCliente(Guid id, string? motivo) => unidad.Ejecutar(async () =>
+    {
+        if (!actor.Comprador)
+            throw new ReglaException("COMPRADOR_REQUERIDO", "Solo el comprador cancela su propia solicitud; el personal la rechaza.", 403);
+        var c = await Obtener(id);
+        Validar.NoEliminado(c, $"La cotización {c.Codigo}", "id");
+        if (c.Pedido is not null)
+            throw new ReglaException("COTIZACION_YA_TIENE_PEDIDO", "Esta cotización ya es un pedido confirmado; para cancelarlo comunícate con la chanchería.").ConDetalle("Id", null, "Cotización " + c.Codigo);
+        if (c.Estado is not (EstadoCotizacion.BORRADOR or EstadoCotizacion.PRESENTADA or EstadoCotizacion.ACEPTADA))
+            throw new ReglaException("TRANSICION_INVALIDA", "Esta cotización ya está cerrada.").ConDetalle("Id", null, "Cotización " + c.Codigo);
+        await VerificarVersion(id);
+        var texto = "Cancelada por el cliente" + (string.IsNullOrWhiteSpace(motivo) ? "." : ": " + motivo.Trim());
+        var anterior = c.Estado;
+        // Se escribe solo si sigue en el mismo estado y sin pedido: si Ventas la confirmó en ese momento, no se cancela.
+        var cambiadas = await db.Cotizaciones
+            .Where(x => x.Id == id && x.Estado == anterior && !db.Pedidos.Any(p => p.CotizacionId == id))
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Estado, EstadoCotizacion.CANCELADA).SetProperty(x => x.MotivoRespuesta, texto));
+        if (cambiadas == 0)
+            throw new ReglaException("CONFLICTO_CONCURRENTE", "La chanchería acaba de cambiar esta cotización. Actualiza la página.");
+        db.Entry(c).State = EntityState.Detached;
+        auditoria.Registrar("CANCELAR_SOLICITUD", "Cotizacion", id);
+        return true;
+    });
     public Task<Guid> NuevaVersion(Guid id, DateTime hasta) => unidad.Ejecutar(async () =>
     {
         var anterior = await Obtener(id);
         Validar.NoEliminado(anterior, $"La cotización {anterior.Codigo}", "id");
         await VerificarVersion(id);
-        if (anterior.Pedido is not null || anterior.Estado == EstadoCotizacion.BORRADOR)
+        if (anterior.Pedido is not null || anterior.Estado is EstadoCotizacion.BORRADOR or EstadoCotizacion.CANCELADA)
             throw new ReglaException("VERSION_NO_PERMITIDA", "Edita el borrador o crea una cotización independiente para un pedido ya confirmado.").ConDetalle("Id", null, "Cotización " + anterior.Codigo);
         hasta = Consultas.Utc(hasta);
         if (hasta <= DateTime.UtcNow)

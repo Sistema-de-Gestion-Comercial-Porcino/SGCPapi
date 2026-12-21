@@ -37,6 +37,9 @@ public partial class ServicioPlantillas(SgcpContext db, UnidadTrabajo unidad, Ac
         new("FIDELIDAD", "Descuento de cliente fidelizado", "«Clientes fidelizados» y «Por avisar», para contarle al cliente su descuento.",
             "Hola {cliente}, gracias por su preferencia. Como cliente fidelizado, su próximo pedido tiene {porcentaje} % de descuento.",
             ["cliente", "porcentaje"], ["porcentaje"]),
+        new("OFERTA_NUEVA", "Oferta o cupón", "«Por avisar», para contarle una oferta a los clientes que aceptaron recibirlas.",
+            "Hola {cliente}, {oferta} hasta el {hasta}. Pídelo aquí: {enlace} (Si ya no quieres recibir ofertas, respóndenos y te sacamos de la lista.)",
+            ["cliente", "oferta", "hasta", "enlace"], ["oferta"]),
         new("ATENCION", "Respuesta a una solicitud", "«Atención a clientes», al escribirle al cliente sobre lo que pidió.",
             "Hola {cliente}, recibimos tu mensaje: «{mensaje}». ",
             ["cliente", "mensaje"], []),
@@ -56,7 +59,8 @@ public partial class ServicioPlantillas(SgcpContext db, UnidadTrabajo unidad, Ac
         ["mensaje"] = "Necesito 40 kg de costilla para el sábado", ["vence"] = "27/12/2026", ["mes"] = "noviembre de 2026", ["vendido"] = "18.450,00",
         ["pedidos"] = "37", ["comparacion"] = "+12 % frente a octubre", ["cobrado"] = "16.900,00", ["porCobrar"] = "3.240,00",
         ["masVendidos"] = "Costilla (Bs 6.200,00), Lomo (Bs 4.100,00), Chorizo (Bs 1.900,00)",
-        ["mejoresClientes"] = "Restaurante El Fogón (Bs 3.800,00), María Quispe (Bs 2.100,00)", ["sinMovimiento"] = "Manteca"
+        ["mejoresClientes"] = "Restaurante El Fogón (Bs 3.800,00), María Quispe (Bs 2.100,00)", ["sinMovimiento"] = "Manteca",
+        ["oferta"] = "tenemos Costilla de cerdo con 10 % de descuento", ["hasta"] = "31/12/2026"
     };
 
     private Dictionary<string, string>? textos;
@@ -137,6 +141,8 @@ public partial class ServicioPlantillas(SgcpContext db, UnidadTrabajo unidad, Ac
         // El {enlace} de muestra es el que lleva cada mensaje: el seguimiento, la página del producto o la de activar la cuenta.
         var muestra = new Dictionary<string, string>(Muestra);
         if (d.Clave == "PRODUCTO_VOLVIO")
+            muestra["enlace"] = "https://tu-negocio.bo/p/costilla-de-cerdo";
+        else if (d.Clave == "OFERTA_NUEVA")
             muestra["enlace"] = "https://tu-negocio.bo/p/costilla-de-cerdo";
         else if (d.Clave == "INVITACION_PORTAL")
             (muestra["enlace"], muestra["codigo"]) = ("https://tu-negocio.bo/Cuenta/Activar", "K7Q-4MZ");

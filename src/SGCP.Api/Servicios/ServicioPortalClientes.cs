@@ -94,6 +94,8 @@ public class ServicioPortalClientes(SgcpContext db, UnidadTrabajo unidad, ActorA
             db.Usuarios.Add(u);
             if (string.IsNullOrWhiteSpace(cliente.Correo))
                 cliente.Correo = correo;
+            if (p.RecibirOfertas && !cliente.RecibeOfertas)
+                (cliente.RecibeOfertas, cliente.RecibeOfertasDesde) = (true, ahora);
             valida.Invitacion.UsadaEn = ahora;
             valida.Invitacion.UsuarioId = u.Id;
             auditoria.Registrar("ACTIVAR_CUENTA_CLIENTE " + login, "Cliente", cliente.Id, u.Id);

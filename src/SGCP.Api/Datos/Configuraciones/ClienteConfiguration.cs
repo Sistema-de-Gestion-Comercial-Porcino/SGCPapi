@@ -17,6 +17,7 @@ public class ClienteConfiguration : IEntityTypeConfiguration<Cliente>
         b.Property(x => x.IdentificacionFiscal).HasMaxLength(40);
         b.Property(x => x.TipoDocumento).HasMaxLength(20).HasDefaultValue("SIN_ESPECIFICAR");
         b.Property(x => x.Observaciones).HasMaxLength(500);
+        b.Property(x => x.RecibeOfertas).HasDefaultValue(false);
         b.Property(x => x.CondicionHabitual).HasConversion<string>().HasMaxLength(20);
         b.Property<string>("IdentificacionFiscalUnica")
             .HasMaxLength(40)

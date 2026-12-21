@@ -31,6 +31,12 @@ public class ServicioClientes(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         c.TipoDocumento = p.TipoDocumento;
         c.CondicionHabitual = p.CondicionHabitual;
         c.Observaciones = p.Observaciones ?? "";
+        // Sprint 6 · null deja el consentimiento como estaba (clientes anteriores de la API).
+        if (p.RecibeOfertas is bool ofertas && ofertas != c.RecibeOfertas)
+        {
+            (c.RecibeOfertas, c.RecibeOfertasDesde) = (ofertas, ofertas ? DateTime.UtcNow : null);
+            if (id is not null) auditoria.Registrar(ofertas ? "ACEPTA_OFERTAS" : "NO_ACEPTA_OFERTAS", "Cliente", c.Id);
+        }
         if (c.IdentificacionFiscal != ""
             && await db.Clientes.AnyAsync(x => x.Id != c.Id && x.IdentificacionFiscal == c.IdentificacionFiscal))
             throw new ReglaException("CLIENTE_DUPLICADO", "Ya existe un cliente con ese documento; revisa también los desactivados.").ConDetalle("IdentificacionFiscal", p.IdentificacionFiscal, "Cliente " + c.Nombre);

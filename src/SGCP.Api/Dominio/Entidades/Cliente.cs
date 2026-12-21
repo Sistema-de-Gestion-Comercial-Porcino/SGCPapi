@@ -17,6 +17,10 @@ public class Cliente : IEliminable
     public bool Activo { get; set; } = true;
     public DateTime FechaAlta { get; set; }
     public string Observaciones { get; set; } = string.Empty;
+    /// <summary>Sprint 6 · El cliente aceptó que le escriban por WhatsApp cuando hay ofertas o cupones.</summary>
+    public bool RecibeOfertas { get; set; }
+    /// <summary>Desde cuándo aceptó (o null si no aceptó); sirve de constancia del consentimiento.</summary>
+    public DateTime? RecibeOfertasDesde { get; set; }
 
     public ICollection<Pedido> Pedidos { get; set; } = new List<Pedido>();
     public ICollection<Usuario> CuentasPortal { get; set; } = new List<Usuario>();

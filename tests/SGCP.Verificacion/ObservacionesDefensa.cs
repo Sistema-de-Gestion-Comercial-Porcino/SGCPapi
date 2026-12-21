@@ -1011,13 +1011,14 @@ public static class ObservacionesDefensa
             && (await Llamar("GET", "atenciones", sesion: almacen)).Estado == 403 && (await Llamar("POST", "atenciones", new { tema = "OTRO", mensaje = "Desde el equipo" }, ventas)).Estado == 403,
             "Solicitud de atención: el comprador elige el tema y si prefiere llamada; Ventas la atiende con una respuesta que el comprador ve, una sola vez");
         await MensajesYNegocio(ventas, almacen, comprador);
+        await CuentaDelComprador(ventas, comprador);
     }
 
     /// <summary>Plantillas de WhatsApp, «Por avisar» con su registro de enviados y «Cómo va tu negocio».</summary>
     private static async Task MensajesYNegocio(string ventas, string almacen, string comprador)
     {
         var plantillas = (await Ok("GET", "mensajes/plantillas", sesion: almacen)).AsArray();
-        Check(plantillas.Count == 8 && plantillas.Any(x => x!["clave"]!.ToString() == "PEDIDO_ESTADO" && x["ejemplo"]!.ToString().Contains("María Quispe"))
+        Check(plantillas.Count == 9 && plantillas.Any(x => x!["clave"]!.ToString() == "PEDIDO_ESTADO" && x["ejemplo"]!.ToString().Contains("María Quispe"))
             && (await Llamar("GET", "mensajes/plantillas", sesion: comprador)).Estado == 403
             && (await Llamar("PUT", "mensajes/plantillas/COBRO_VENCIDO", new { texto = "Hola {cliente}, debes Bs {saldo}." }, almacen)).Estado == 403
             && await Codigo("PUT", "mensajes/plantillas/PEDIDO_ESTADO", new { texto = "Hola {cliente}, tu pedido {pedido} {estado}" }, ventas) == "VARIABLE_REQUERIDA"
@@ -1099,6 +1100,108 @@ public static class ObservacionesDefensa
             && await Codigo("GET", "negocio?mes=2020-01", sesion: ventas) == "MES_INVALIDO" && await Codigo("GET", "negocio?dias=3", sesion: ventas) == "DIAS_INVALIDOS"
             && (await Llamar("GET", "negocio", sesion: almacen)).Estado == 403 && (await Llamar("GET", "negocio", sesion: comprador)).Estado == 403,
             "Lo que tiene stock hace un mes sin venderse aparece «sin movimiento»; lo vendido o recién llegado no. Solo lo ve quien maneja dinero");
+    }
+
+    /// <summary>«Mi cuenta»: sesiones, contraseña, ofertas, cancelar una solicitud y eliminar la cuenta del comprador.</summary>
+    private static async Task CuentaDelComprador(string ventas, string compradorTienda)
+    {
+        const string windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+        const string iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+        var sufijo = Random.Shared.Next(10000, 99999).ToString();
+        var login = "cuenta.s6." + sufijo;
+        var nombre = "Comprador S6 cuenta " + sufijo;
+        var telefono = "7" + Random.Shared.Next(1000000, 9999999);
+        await Ok("POST", "auth/registro-comprador", new { nombre, login, correo = login + "@prueba.local", clave = "Cuenta-S6-2026!", telefono, recibirOfertas = true });
+        string Token(JsonNode n) => n["token"]!.ToString();
+        var compu = Token(await Ok("POST", "auth/login", new { login, clave = "Cuenta-S6-2026!", dispositivo = windows }));
+        var celular = Token(await Ok("POST", "auth/login", new { login, clave = "Cuenta-S6-2026!", dispositivo = iphone }));
+        var cuenta = await Ok("GET", "mi-cuenta", sesion: compu);
+        var sesiones = cuenta["sesiones"]!.AsArray();
+        var cerradas = await Ok("POST", "mi-cuenta/cerrar-sesiones", sesion: compu);
+        Check(sesiones.Count == 2 && sesiones.Single(x => x!["actual"]!.GetValue<bool>())!["dispositivo"]!.ToString() == "Chrome en Windows"
+            && sesiones.Any(x => x!["dispositivo"]!.ToString() == "Safari en iPhone") && cuenta["comprador"]!.GetValue<bool>()
+            && cerradas["cerradas"]!.GetValue<int>() == 1 && !cerradas["incluyeActual"]!.GetValue<bool>()
+            && (await Llamar("GET", "mi-cuenta", sesion: celular)).Estado == 401 && (await Llamar("GET", "mi-cuenta", sesion: compu)).Estado == 200
+            && (await Ok("GET", "mi-cuenta", sesion: ventas))["sesiones"]!.AsArray().Count >= 1,
+            "«Mi cuenta» muestra las sesiones abiertas con el navegador y el sistema; «cerrar las demás» deja fuera al celular y no a esta");
+
+        var otra = Token(await Ok("POST", "auth/login", new { login, clave = "Cuenta-S6-2026!" }));
+        var mala = await Codigo("PUT", "mi-cuenta/clave", new { actual = "No-es-la-clave", nueva = "Nueva-S6-2026!" }, compu);
+        var igual = await Codigo("PUT", "mi-cuenta/clave", new { actual = "Cuenta-S6-2026!", nueva = "Cuenta-S6-2026!" }, compu);
+        var cambio = await Ok("PUT", "mi-cuenta/clave", new { actual = "Cuenta-S6-2026!", nueva = "Nueva-S6-2026!" }, compu);
+        Check(mala == "CLAVE_INCORRECTA" && igual == "CLAVE_IGUAL" && cambio["cerradas"]!.GetValue<int>() == 1
+            && (await Llamar("GET", "mi-cuenta", sesion: otra)).Estado == 401 && (await Llamar("GET", "mi-cuenta", sesion: compu)).Estado == 200
+            && await Codigo("POST", "auth/login", new { login, clave = "Cuenta-S6-2026!" }) == "CREDENCIALES_INVALIDAS"
+            && (await Llamar("POST", "auth/login", new { login, clave = "Nueva-S6-2026!" })).Estado == 200,
+            "Cambiar la contraseña pide la actual y una distinta; cierra las demás sesiones y la anterior ya no sirve");
+
+        // Quiero recibir ofertas: sale en «Por avisar» con cada oferta vigente; si se arrepiente, deja de salir.
+        var cliente = Id((await Ok("GET", $"clientes?busqueda={Uri.EscapeDataString(nombre)}", sesion: ventas))["elementos"]!.AsArray().Single()!);
+        var jamon = await Producto("Jamón S6 en oferta", "kg", 70);
+        var promo = Id(await Ok("POST", "promociones", new { tipo = "OFERTA", nombre = "Oferta jamón S6", productoId = jamon, porcentaje = 15m, desde = DateTime.UtcNow.AddMinutes(-5), hasta = DateTime.UtcNow.AddDays(3) }));
+        var referencia = $"{Guid.Parse(promo):N}:{Guid.Parse(cliente):N}";
+        async Task<JsonNode?> OfertaPendiente() => (await Ok("GET", "mensajes/pendientes", sesion: ventas)).AsArray()
+            .FirstOrDefault(x => x!["clave"]!.ToString() == "OFERTA_NUEVA" && x["referencia"]!.ToString() == referencia);
+        var ficha = await Ok("GET", $"clientes/{cliente}", sesion: ventas);
+        var pendiente = await OfertaPendiente();
+        var sinOfertas = await Ok("PUT", "mi-cuenta/preferencias", new { recibeOfertas = false }, compu);
+        var yaNo = await OfertaPendiente();
+        await Ok("PUT", "mi-cuenta/preferencias", new { recibeOfertas = true }, compu);
+        Check(ficha["recibeOfertas"]!.GetValue<bool>() && ficha["recibeOfertasDesde"] is not null
+            && pendiente is not null && pendiente["mensaje"]!.ToString().Contains("Jamón S6 en oferta con 15 % de descuento") && pendiente["mensaje"]!.ToString().Contains("/p/" + jamon)
+            && pendiente["enlaceWhatsApp"]!.ToString().StartsWith("https://wa.me/591" + telefono)
+            && !sinOfertas["recibeOfertas"]!.GetValue<bool>() && sinOfertas["recibeOfertasDesde"] is null && yaNo is null
+            && await Codigo("PUT", "mi-cuenta/preferencias", new { recibeOfertas = true }, ventas) == "COMPRADOR_REQUERIDO",
+            "«Quiero recibir ofertas»: el cliente que aceptó aparece en «Por avisar» con la oferta y su enlace; si desmarca la casilla, deja de aparecer");
+
+        // Cancelar lo que todavía no es pedido.
+        var solicitud = Id(await Ok("POST", "cotizaciones/solicitudes", new { detalles = new[] { new { productoId = jamon, cantidad = 3m } } }, compu));
+        var porVentas = await Llamar("POST", $"cotizaciones/{solicitud}/cancelar-solicitud", new { motivo = "Prueba" }, ventas);
+        var deOtro = await Llamar("POST", $"cotizaciones/{solicitud}/cancelar-solicitud", new { motivo = "No es mía" }, compradorTienda);
+        await Ok("POST", $"cotizaciones/{solicitud}/cancelar-solicitud", new { motivo = "Ya no lo necesito" }, compu);
+        var cancelada = await Ok("GET", $"cotizaciones/{solicitud}", sesion: compu);
+        var aceptada = Id(await Ok("POST", "cotizaciones", new { clienteId = cliente, canal = "PORTAL", vigenteHasta = DateTime.UtcNow.AddDays(2),
+            detalles = new[] { new { productoId = jamon, cantidad = 2m, unidad = "kg", precioUnitario = 70m } } }));
+        await Ok("POST", $"cotizaciones/{aceptada}/presentar");
+        await Ok("POST", $"cotizaciones/{aceptada}/aceptar", sesion: compu);
+        await Ok("POST", $"cotizaciones/{aceptada}/cancelar-solicitud", sesion: compu);
+        var confirmar = await Codigo("POST", "pedidos", new { cotizacionId = aceptada, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CONTADO" });
+        var version = await Codigo("POST", $"cotizaciones/{aceptada}/nueva-version", new { vigenteHasta = DateTime.UtcNow.AddDays(3) });
+        await Stock(jamon, 10, "kg", 9);
+        var conPedido = Id(await Ok("POST", "cotizaciones", new { clienteId = cliente, canal = "PORTAL", vigenteHasta = DateTime.UtcNow.AddDays(2),
+            detalles = new[] { new { productoId = jamon, cantidad = 1m, unidad = "kg", precioUnitario = 70m } } }));
+        await Ok("POST", $"cotizaciones/{conPedido}/presentar");
+        await Ok("POST", $"cotizaciones/{conPedido}/aceptar", sesion: compu);
+        await Ok("POST", "pedidos", new { cotizacionId = conPedido, fechaComprometida = DateTime.UtcNow.AddDays(1), condicionPago = "CONTADO" });
+        Check(porVentas.Estado == 403 && deOtro.Estado is 403 or 404 && cancelada["estado"]!.ToString() == "CANCELADA"
+            && cancelada["motivoRespuesta"]!.ToString() == "Cancelada por el cliente: Ya no lo necesito"
+            && await Codigo("POST", $"cotizaciones/{solicitud}/cancelar-solicitud", null, compu) == "TRANSICION_INVALIDA"
+            && confirmar == "COTIZACION_NO_ACEPTADA" && version == "VERSION_NO_PERMITIDA"
+            && await Codigo("POST", $"cotizaciones/{conPedido}/cancelar-solicitud", null, compu) == "COTIZACION_YA_TIENE_PEDIDO",
+            "El comprador cancela su solicitud o la cotización aceptada mientras no sea pedido; cancelada ya no se confirma. Un pedido se cancela con la chanchería");
+
+        // Eliminar la cuenta: sin historial se borran también sus datos; con historial se conserva la ficha de venta.
+        var nuevoLogin = "borrar.s6." + sufijo;
+        await Ok("POST", "auth/registro-comprador", new { nombre = "Comprador S6 borrar " + sufijo, login = nuevoLogin, correo = nuevoLogin + "@prueba.local", clave = "Borrar-S6-2026!", telefono = "7" + Random.Shared.Next(1000000, 9999999), recibirOfertas = true });
+        var sinHistorial = Token(await Ok("POST", "auth/login", new { login = nuevoLogin, clave = "Borrar-S6-2026!" }));
+        var claveMala = await Codigo("POST", "mi-cuenta/eliminar", new { clave = "Otra-clave-2026" }, sinHistorial);
+        var borrada = await Ok("POST", "mi-cuenta/eliminar", new { clave = "Borrar-S6-2026!", motivo = "Prueba" }, sinHistorial);
+        Check(claveMala == "CLAVE_INCORRECTA" && !borrada["clienteConservado"]!.GetValue<bool>()
+            && (await Llamar("GET", "mi-cuenta", sesion: sinHistorial)).Estado == 401
+            && await Codigo("POST", "auth/login", new { login = nuevoLogin, clave = "Borrar-S6-2026!" }) == "CREDENCIALES_INVALIDAS"
+            && (await Ok("GET", $"clientes?busqueda={Uri.EscapeDataString("Comprador S6 borrar " + sufijo)}", sesion: ventas))["elementos"]!.AsArray().Count == 0
+            && (await Llamar("POST", "auth/registro-comprador", new { nombre = "Comprador S6 vuelve", login = nuevoLogin, correo = nuevoLogin + "@prueba.local", clave = "Vuelve-S6-2026!", telefono = (string?)null })).Estado == 201
+            && await Codigo("POST", "mi-cuenta/eliminar", new { clave = "Prueba-S6-2026!" }, ventas) == "CUENTA_DEL_PERSONAL",
+            "Eliminar la cuenta pide la contraseña; sin compras se borran la cuenta y la ficha, el usuario y el correo quedan libres. El personal no se elimina solo");
+
+        var abierta = Id(await Ok("POST", "cotizaciones/solicitudes", new { detalles = new[] { new { productoId = jamon, cantidad = 1m } } }, compu));
+        var conHistorial = await Ok("POST", "mi-cuenta/eliminar", new { clave = "Nueva-S6-2026!" }, compu);
+        var fichaDespues = await Ok("GET", $"clientes/{cliente}", sesion: ventas);
+        Check(conHistorial["clienteConservado"]!.GetValue<bool>() && conHistorial["solicitudesCanceladas"]!.GetValue<int>() == 1
+            && (await Ok("GET", $"cotizaciones/{abierta}"))["estado"]!.ToString() == "CANCELADA" && (await Ok("GET", $"cotizaciones/{conPedido}"))["estado"]!.ToString() == "ACEPTADA"
+            && fichaDespues["nombre"]!.ToString() == nombre && !fichaDespues["recibeOfertas"]!.GetValue<bool>() && fichaDespues["cuentaPortal"] is null
+            && (await Ok("GET", "mensajes/pendientes", sesion: ventas)).AsArray().All(x => x!["clienteId"]?.ToString() != cliente || x["clave"]!.ToString() != "OFERTA_NUEVA"),
+            "Con compras, la ficha y sus pedidos se conservan como registros de venta: se cancela lo que no era pedido y deja de recibir ofertas");
     }
 
     private static async Task TrazabilidadYQr()

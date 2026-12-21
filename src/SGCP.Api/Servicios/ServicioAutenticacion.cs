@@ -45,7 +45,7 @@ public class ServicioAutenticacion(SgcpContext db,
         }
         u.IntentosFallidos = 0;
         u.UltimoAcceso = DateTime.UtcNow;
-        var sesion = new Sesion { UsuarioId = u.Id, Inicio = DateTime.UtcNow, Expira = DateTime.UtcNow.AddHours(8) };
+        var sesion = new Sesion { UsuarioId = u.Id, Inicio = DateTime.UtcNow, Expira = DateTime.UtcNow.AddHours(8), Dispositivo = Dispositivos.Describir(p.Dispositivo) };
         db.Sesiones.Add(sesion);
         auditoria.Registrar("INICIAR_SESION", "Sesion", sesion.Id, u.Id);
         await db.SaveChangesAsync();
@@ -64,7 +64,9 @@ public class ServicioAutenticacion(SgcpContext db,
             Nombre = p.Nombre.Trim(),
             Tipo = "Consumidor final",
             Telefono = p.Telefono?.Trim() ?? "",
-            FechaAlta = DateTime.UtcNow
+            FechaAlta = DateTime.UtcNow,
+            RecibeOfertas = p.RecibirOfertas,
+            RecibeOfertasDesde = p.RecibirOfertas ? DateTime.UtcNow : null
         };
         var u = new Usuario
         {

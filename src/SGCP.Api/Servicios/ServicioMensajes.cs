@@ -130,6 +130,40 @@ public class ServicioMensajes(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                     $"{c.Pedidos} pedidos · " + (c.MesesAntiguedad switch { 0 => "cliente desde este mes", 1 => "cliente hace 1 mes", var n => $"cliente hace {n} meses" }), c.ClienteDesde, mensaje, WhatsApp(c.Telefono, mensaje), null, "/Clientes/Detalle/" + c.ClienteId)));
             }
         }
+        // Ofertas y cupones vigentes, a los clientes que aceptaron recibirlas (una vez por oferta y cliente).
+        var promociones = (await db.Promociones.AsNoTracking().Include(x => x.Producto)
+                .Where(x => x.Activa && x.Desde <= ahora && x.Hasta >= ahora).OrderByDescending(x => x.Desde).Take(10).ToListAsync())
+            .Where(x => x.VigenteEn(ahora)).ToList();
+        if (promociones.Count > 0)
+        {
+            var interesados = await db.Clientes.AsNoTracking().Vigentes().Where(x => x.Activo && x.RecibeOfertas && x.Telefono != "")
+                .OrderBy(x => x.Nombre).Select(x => new { x.Id, x.Nombre, x.Telefono, x.RecibeOfertasDesde }).Take(200).ToListAsync();
+            var textoOferta = await plantillas.Texto("OFERTA_NUEVA");
+            var cultura = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
+            var agregadas = 0;
+            foreach (var pr in promociones)
+            {
+                var porcentaje = pr.Porcentaje.ToString("0.##", cultura);
+                var (oferta, enlace, tipo) = pr.Tipo == TipoPromocion.CUPON
+                    ? ($"con el cupón {pr.Codigo} tienes {porcentaje} % de descuento en todo tu pedido", $"{UrlWeb}/Cotizaciones/Solicitar?cupon={Uri.EscapeDataString(pr.Codigo ?? "")}", "Cupón " + pr.Codigo)
+                    : ($"tenemos {pr.Producto?.Nombre} con {porcentaje} % de descuento", $"{UrlWeb}/p/{pr.ProductoId}", $"Oferta: {pr.Producto?.Nombre} −{porcentaje} %");
+                var hasta = HoraBolivia.Local(pr.Hasta).ToString("dd/MM/yyyy");
+                foreach (var c in interesados)
+                {
+                    if (agregadas >= 100)
+                        break;
+                    var referencia = $"{pr.Id:N}:{c.Id:N}";
+                    if (Ultimo("OFERTA_NUEVA", referencia) is not null)
+                        continue;
+                    var mensaje = ServicioPlantillas.Aplicar(textoOferta, new Dictionary<string, string>
+                        { ["cliente"] = c.Nombre, ["oferta"] = oferta, ["hasta"] = hasta, ["enlace"] = enlace });
+                    lista.Add((5, new PendienteMensaje("OFERTA_NUEVA", tipo, referencia, c.Id, c.Nombre, c.Telefono,
+                        "Aceptó recibir ofertas" + (c.RecibeOfertasDesde is DateTime d ? " el " + HoraBolivia.Local(d).ToString("dd/MM/yyyy") : ""),
+                        pr.Desde, mensaje, WhatsApp(c.Telefono, mensaje), null, "/Promociones")));
+                    agregadas++;
+                }
+            }
+        }
         return lista.OrderBy(x => x.Orden).ThenBy(x => x.Item.Desde).Select(x => x.Item).ToList();
     }
 }

@@ -392,6 +392,14 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<bool>("RecibeOfertas")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("RecibeOfertasDesde")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Telefono")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -2649,6 +2657,13 @@ namespace SGCP.Api.Datos.MigracionesSqlServer
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Dispositivo")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)")
+                        .HasDefaultValue("");
 
                     b.Property<DateTime>("Expira")
                         .HasColumnType("datetime2");

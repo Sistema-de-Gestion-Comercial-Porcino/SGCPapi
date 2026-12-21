@@ -39,6 +39,9 @@ public class ServicioConfirmarPedido(SgcpContext db,
             throw new ReglaException("COTIZACION_NO_VIGENTE", "La aceptación ya no está vigente; renueva el acuerdo.").ConDetalle("VigenteHasta", null, "Cotización " + c.Codigo);
         if (!c.Cliente.Activo)
             throw new ReglaException("CLIENTE_NO_ACTIVO", "El cliente está desactivado.").ConDetalle("ClienteId", null, "Cotización " + c.Codigo);
+        // Sprint 6 · el comprador puede cancelar su cotización mientras no sea pedido: se reescribe el estado (es token de
+        // concurrencia) para que una cancelación simultánea haga fallar esta confirmación en lugar de dejar las dos.
+        db.Entry(c).Property(x => x.Estado).IsModified = true;
         var builder = new PedidoBuilder()
             .ParaCliente(c.Cliente)
             .DesdeCotizacion(c)

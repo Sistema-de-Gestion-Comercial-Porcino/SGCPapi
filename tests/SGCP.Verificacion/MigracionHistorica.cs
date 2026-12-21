@@ -133,5 +133,9 @@ internal sealed class ContextoSprint1(DbContextOptions<SgcpContext> opciones) : 
         modelBuilder.Entity<Pedido>().Ignore(x => x.CuponId);
         modelBuilder.Entity<DetallePedido>().Ignore(x => x.DescuentoOferta);
         modelBuilder.Entity<Cotizacion>().Ignore(x => x.Cupon);
+        // Sprint 6: consentimiento para recibir ofertas y dispositivo de la sesión.
+        modelBuilder.Entity<Cliente>().Ignore(x => x.RecibeOfertas);
+        modelBuilder.Entity<Cliente>().Ignore(x => x.RecibeOfertasDesde);
+        modelBuilder.Entity<Sesion>().Ignore(x => x.Dispositivo);
     }
 }
