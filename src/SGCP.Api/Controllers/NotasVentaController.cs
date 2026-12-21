@@ -79,16 +79,20 @@ public class NotasVentaController(SgcpContext db, ActorActual actor, IConfigurat
         var pagado = await ServicioNotasVenta.Pagado(db, nota.PedidoId);
         var saldo = nota.Total - pagado;
         Response.Headers["Cache-Control"] = "no-store";
-        return File(PdfNotaVenta.Crear(nota, pedido.Codigo, entrega?.FechaReal ?? entrega?.ResueltaEn, pagado, saldo, DatosNegocio.Desde(config)), "application/pdf", $"NotaVenta_{nota.Codigo}.pdf");
+        var seguimiento = pedido.CodigoSeguimiento is { } codigo ? (codigo, CodigoSeguimiento.Enlace(config, codigo)) : ((string, string)?)null;
+        return File(PdfNotaVenta.Crear(nota, pedido.Codigo, entrega?.FechaReal ?? entrega?.ResueltaEn, pagado, saldo, DatosNegocio.Desde(config), seguimiento),
+            "application/pdf", $"NotaVenta_{nota.Codigo}.pdf");
     }
 
     private async Task<object> Respuesta(Guid id)
     {
         var n = await db.NotasVenta.AsNoTracking().Include(x => x.Lineas).SingleAsync(x => x.Id == id);
         var pagado = await ServicioNotasVenta.Pagado(db, n.PedidoId);
+        var codigoSeguimiento = await db.Pedidos.AsNoTracking().Where(x => x.Id == n.PedidoId).Select(x => x.CodigoSeguimiento).SingleOrDefaultAsync();
         return new { n.Id, n.Numero, n.Codigo, n.PedidoId, n.ClienteId, n.NombreCliente, n.DocumentoCliente,
             n.DireccionCliente, n.Fecha, n.Total, ImporteEnLetras = ImporteEnLetras.Bolivianos(n.Total),
             Pagado = pagado, Saldo = n.Total - pagado, n.Condicion, n.Vencimiento, n.PagadoAlEmitir, n.SaldoAlEmitir, n.Anulada, n.MotivoAnulacion, n.AnuladaEn,
+            CodigoSeguimiento = codigoSeguimiento,
             Lineas = n.Lineas.OrderBy(x => x.Orden).Select(x => new { x.Id, x.Orden, x.Cantidad, x.Unidad, x.Concepto, x.PrecioUnitario, x.Subtotal }) };
     }
 }

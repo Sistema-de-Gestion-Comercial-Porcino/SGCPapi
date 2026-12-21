@@ -141,7 +141,7 @@ public class ServicioTablero(SgcpContext db, ActorActual actor, ServicioFinanzas
                 if (l.Vencimiento <= ahora || dias <= 3)
                     alertas!.Add(new(l.Vencimiento <= ahora ? "LOTE_VENCIDO" : "LOTE_POR_VENCER", l.Vencimiento <= ahora ? "alta" : "media",
                         l.Vencimiento <= ahora ? $"Lote {l.Codigo} vencido con stock" : $"Lote {l.Codigo} por vencer",
-                        $"{l.Producto} · vence {HoraBolivia.Dia(l.Vencimiento):dd/MM/yyyy} · {grupo.Sum(x => x.CantidadFisica):0.###} {l.Unidad}", "/Almacen/Existencias"));
+                        $"{l.Producto} · vence {HoraBolivia.Dia(l.Vencimiento):dd/MM/yyyy} · {grupo.Sum(x => x.CantidadFisica):0.###} {l.Unidad}", $"/Almacen/Lote/{l.LoteId}"));
             }
             var lectura = await camaras.Consultar(ct);
             camarasDisponibles = lectura.Disponible;

@@ -16,4 +16,9 @@ public static class CodigoSeguimiento
     public static string Normalizar(string? codigo) =>
         new((codigo ?? "").ToUpperInvariant().Where(c => Alfabeto.Contains(c)).ToArray());
     public static bool Valido(string normalizado) => normalizado.Length is >= LargoMinimo and <= Largo;
+    /// <summary>Enlace público de seguimiento en la web (la misma dirección que usan los enlaces de recuperación de clave).</summary>
+    public static string Enlace(IConfiguration config, string codigo) =>
+        (config["Recuperacion:UrlWeb"] ?? "http://localhost:5080").TrimEnd('/') + "/Seguimiento/" + codigo;
+    /// <summary>El código en grupos de cuatro (7D5M-WX6J-FARW-NRNW), como se imprime y se dicta.</summary>
+    public static string Mostrar(string codigo) => string.Join("-", codigo.Chunk(4).Select(x => new string(x)));
 }
