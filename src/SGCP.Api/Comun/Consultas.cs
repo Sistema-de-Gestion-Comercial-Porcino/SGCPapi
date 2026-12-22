@@ -28,6 +28,24 @@ public static class Consultas
     /// eliminado con Include, y las consultas de historial no llaman a este método.
     /// </summary>
     public static IQueryable<T> Vigentes<T>(this IQueryable<T> consulta) where T : IEliminable => consulta.Where(x => x.EliminadoEn == null);
+    /// <summary>Texto de búsqueda de un listado: sin espacios de más, hasta 100 caracteres; null si viene vacío.</summary>
+    public static string? Texto(string? busqueda)
+    {
+        var t = busqueda?.Trim();
+        return string.IsNullOrEmpty(t) ? null : t.Length > 100 ? t[..100] : t;
+    }
+
+    /// <summary>
+    /// Rango de fechas de un listado en hora de Bolivia (ambos días incluidos), como inicio y fin en UTC.
+    /// Rechaza un «desde» posterior al «hasta» con FILTRO_INVALIDO.
+    /// </summary>
+    public static (DateTime? Desde, DateTime? Hasta) Rango(DateOnly? desde, DateOnly? hasta)
+    {
+        if (desde.HasValue && hasta.HasValue && desde > hasta)
+            throw new ReglaException("FILTRO_INVALIDO", "El rango de fechas no es válido.", 400).ConDetalle("Desde", desde, "Debe ser anterior o igual a Hasta.");
+        return (desde.HasValue ? HoraBolivia.InicioUtc(desde.Value) : null, hasta.HasValue ? HoraBolivia.InicioUtc(hasta.Value.AddDays(1)) : null);
+    }
+
     public static decimal Dinero(decimal valor) => decimal.Round(valor, 2, MidpointRounding.AwayFromZero);
     public static DateTime Utc(DateTime fecha) => fecha.Kind == DateTimeKind.Utc ? fecha : fecha.ToUniversalTime();
 }

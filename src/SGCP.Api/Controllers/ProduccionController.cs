@@ -60,8 +60,19 @@ public class ProduccionController(SgcpContext db, ServicioProduccion servicio) :
     public async Task<IActionResult> Sanidad(Guid id, SanidadPeticion p) => StatusCode(201, new { Id = await servicio.Sanidad(id, p) });
 
     [HttpGet("ordenes-produccion")]
-    public async Task<IActionResult> Ordenes(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.OrdenesProduccion.AsNoTracking().Vigentes().OrderByDescending(x => x.FechaCreacion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+    public async Task<IActionResult> Ordenes(string? busqueda, EstadoOrdenProduccion? estado, TipoOrdenProduccion? tipo, DateOnly? desde, DateOnly? hasta,
+        int pagina = 1, int tamanoPagina = 20)
+    {
+        var b = Consultas.Texto(busqueda);
+        var (inicio, fin) = Consultas.Rango(desde, hasta);
+        return Ok(await db.OrdenesProduccion.AsNoTracking().Vigentes()
+            .Where(x => (estado == null || x.Estado == estado) && (tipo == null || x.Tipo == tipo)
+                && (inicio == null || x.InicioPrevisto >= inicio) && (fin == null || x.InicioPrevisto < fin)
+                && (b == null || x.Codigo.Contains(b) || x.Observacion.Contains(b)
+                    || db.Usuarios.Any(u => u.Id == x.ResponsableId && u.Nombre.Contains(b))
+                    || db.Animales.Any(a => a.Id == x.AnimalId && a.Identificacion.Contains(b))))
+            .OrderByDescending(x => x.FechaCreacion).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+    }
 
     [HttpGet("ordenes-produccion/{id:guid}")]
     public async Task<IActionResult> Orden(Guid id)

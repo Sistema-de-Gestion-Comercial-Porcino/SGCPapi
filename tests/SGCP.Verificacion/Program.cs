@@ -112,6 +112,7 @@ try
     if (args.Contains("--solo-correcciones"))
     {
         await CorreccionesApi.Ejecutar(http);
+        await FiltrosListados.Ejecutar(http);
         return;
     }
     Comprobar((await Llamar("GET", "clientes")).Estado == 401, "API exige autenticación");
@@ -337,6 +338,7 @@ try
     await ObservacionesDefensa.Ejecutar(http, cadena is not null);
     await CatalogoSinSenal.Ejecutar(http);
     await CorreccionesApi.Ejecutar(http);
+    await FiltrosListados.Ejecutar(http);
 }
 finally
 {

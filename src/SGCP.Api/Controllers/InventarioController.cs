@@ -79,10 +79,18 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio, S
     }
 
     [HttpGet("pesajes")]
-    public async Task<IActionResult> Pesajes(Guid? loteId, Guid? id, bool? sinEntrada, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Pesajes.AsNoTracking().Vigentes().Where(x => (loteId == null || x.LoteId == loteId) && (id == null || x.Id == id)
-                && (sinEntrada != true || !db.EntradasInventario.Any(e => e.PesajeId == x.Id && !e.Anulada && e.EliminadoEn == null)))
+    public async Task<IActionResult> Pesajes(Guid? loteId, Guid? id, bool? sinEntrada, string? busqueda, DateOnly? desde, DateOnly? hasta,
+        int pagina = 1, int tamanoPagina = 20)
+    {
+        var b = Consultas.Texto(busqueda);
+        var (inicio, fin) = Consultas.Rango(desde, hasta);
+        return Ok(await db.Pesajes.AsNoTracking().Vigentes().Where(x => (loteId == null || x.LoteId == loteId) && (id == null || x.Id == id)
+                && (sinEntrada != true || !db.EntradasInventario.Any(e => e.PesajeId == x.Id && !e.Anulada && e.EliminadoEn == null))
+                && (inicio == null || x.Fecha >= inicio) && (fin == null || x.Fecha < fin)
+                && (b == null || db.Lotes.Any(l => l.Id == x.LoteId && l.Codigo.Contains(b))
+                    || db.Productos.Any(pr => pr.Id == x.ProductoId && (pr.Nombre.Contains(b) || pr.Codigo.Contains(b)))))
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+    }
 
     [HttpPost("pesajes"), Authorize(Policy = "inventario.administrar")]
     public async Task<IActionResult> Pesar(PesajePeticion p) => StatusCode(201, new { Id = await servicio.Pesar(p) });
@@ -91,11 +99,18 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio, S
     public async Task<IActionResult> EliminarPesaje(Guid id, string? motivo) => Ok(await servicio.EliminarPesaje(id, motivo));
 
     [HttpGet("entradas-inventario")]
-    public async Task<IActionResult> Entradas(Guid? id, Guid? pesajeId, string? pesajeIds, int pagina = 1, int tamanoPagina = 20)
+    public async Task<IActionResult> Entradas(Guid? id, Guid? pesajeId, string? pesajeIds, string? busqueda, bool? anulada, DateOnly? desde, DateOnly? hasta,
+        int pagina = 1, int tamanoPagina = 20)
     {
         var pesajes = Consultas.Ids(pesajeIds);
+        var b = Consultas.Texto(busqueda);
+        var (inicio, fin) = Consultas.Rango(desde, hasta);
         return Ok(await db.EntradasInventario.AsNoTracking().Vigentes().Where(x => (id == null || x.Id == id) && (pesajeId == null || x.PesajeId == pesajeId)
-            && (pesajes == null || pesajes.Contains(x.PesajeId))).OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+            && (pesajes == null || pesajes.Contains(x.PesajeId)) && (anulada == null || x.Anulada == anulada)
+            && (inicio == null || x.Fecha >= inicio) && (fin == null || x.Fecha < fin)
+            && (b == null || db.Lotes.Any(l => l.Id == x.LoteId && l.Codigo.Contains(b))
+                || db.Productos.Any(pr => pr.Id == x.ProductoId && (pr.Nombre.Contains(b) || pr.Codigo.Contains(b)))))
+            .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
     }
 
     [HttpPost("entradas-inventario"), Authorize(Policy = "inventario.administrar")]
@@ -139,9 +154,15 @@ public class InventarioController(SgcpContext db, ServicioInventario servicio, S
     public async Task<IActionResult> EliminarReserva(Guid id, string? motivo) => Ok(await servicio.EliminarReserva(id, motivo));
 
     [HttpGet("movimientos-stock")]
-    public async Task<IActionResult> Movimientos(Guid? existenciaId, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.MovimientosStock.AsNoTracking().Where(x => existenciaId == null || x.ExistenciaId == existenciaId)
+    public async Task<IActionResult> Movimientos(Guid? existenciaId, string? busqueda, DateOnly? desde, DateOnly? hasta, int pagina = 1, int tamanoPagina = 20)
+    {
+        var b = Consultas.Texto(busqueda);
+        var (inicio, fin) = Consultas.Rango(desde, hasta);
+        return Ok(await db.MovimientosStock.AsNoTracking().Where(x => (existenciaId == null || x.ExistenciaId == existenciaId)
+                && (inicio == null || x.Fecha >= inicio) && (fin == null || x.Fecha < fin)
+                && (b == null || x.Tipo.Contains(b) || x.Motivo.Contains(b) || db.Usuarios.Any(u => u.Id == x.ResponsableId && u.Nombre.Contains(b))))
             .OrderByDescending(x => x.Fecha).ThenBy(x => x.Id).Paginar(pagina, tamanoPagina));
+    }
 
     /// <summary>Lista incidencias. El filtro resuelta es opcional.</summary>
     /// <param name="resuelta">Si se indica, solo devuelve las resueltas o las pendientes.</param>
@@ -181,11 +202,18 @@ public class FrioController(SgcpContext db, ServicioInventario servicio, SGCP.Ap
     /// <summary>Lecturas de frío. Cada una trae su cámara (si se eligió de la lista) y <c>FueraDeRango</c>: la temperatura
     /// quedó fuera del rango de esa cámara. Las lecturas sin cámara o de cámaras AMBIENTE nunca están fuera de rango.</summary>
     [HttpGet]
-    public async Task<IActionResult> Listar(Guid? id, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await (from x in db.ControlesFrio.AsNoTracking().Vigentes()
+    public async Task<IActionResult> Listar(Guid? id, string? busqueda, EvaluacionFrio? evaluacion, DateOnly? desde, DateOnly? hasta,
+        int pagina = 1, int tamanoPagina = 20)
+    {
+        var b = Consultas.Texto(busqueda);
+        var (inicio, fin) = Consultas.Rango(desde, hasta);
+        return Ok(await (from x in db.ControlesFrio.AsNoTracking().Vigentes()
                   where (id == null || x.Id == id) && (actor.Tiene("inventario.administrar") || db.Entregas.Any(e => e.Id == x.EntregaId && e.ResponsableId == actor.Id))
+                  where (evaluacion == null || x.Evaluacion == evaluacion) && (inicio == null || x.Fecha >= inicio) && (fin == null || x.Fecha < fin)
                   join c in db.Camaras on x.CamaraId equals c.Id into cs
                   from c in cs.DefaultIfEmpty()
+                  where b == null || x.Ubicacion.Contains(b) || x.Observacion.Contains(b) || (c != null && (c.Nombre.Contains(b) || c.Codigo.Contains(b)))
+                      || db.Lotes.Any(l => l.Id == x.LoteId && l.Codigo.Contains(b)) || db.Usuarios.Any(u => u.Id == x.ResponsableId && u.Nombre.Contains(b))
                   orderby x.Fecha descending, x.Id
                   select new
                   {
@@ -207,6 +235,7 @@ public class FrioController(SgcpContext db, ServicioInventario servicio, SGCP.Ap
                       FueraDeRango = c != null && c.TemperaturaMinima != null && c.TemperaturaMaxima != null
                           && (x.Temperatura < c.TemperaturaMinima || x.Temperatura > c.TemperaturaMaxima)
                   }).Paginar(pagina, tamanoPagina));
+    }
 
     [HttpPost]
     public async Task<IActionResult> Crear(FrioPeticion p) => StatusCode(201, new { Id = await servicio.Frio(p) });
