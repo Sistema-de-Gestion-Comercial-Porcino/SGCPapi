@@ -5,9 +5,10 @@ using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
 using SGCP.Api.Dominio.Enumeraciones;
+using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
-public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria, ServicioEliminacion eliminacion)
+public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria, ServicioEliminacion eliminacion, ActorActual actor)
 {
     public Task<ClasificacionProducto> Clasificacion(Guid? id, ClasificacionPeticion p) => unidad.Ejecutar(async () =>
     {
@@ -49,13 +50,18 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "ClasificacionProducto", id);
         return true;
     });
-    public Task<Producto> Producto(Guid? id, ProductoPeticion p) => unidad.Ejecutar(async () =>
+    /// <summary>Crea (id null) o edita un producto. <paramref name="nuevoId"/> es el identificador que puso la app al crearlo
+    /// sin señal. Si la petición trae la versión que vio quien edita y el producto cambió desde entonces, se rechaza con
+    /// PRODUCTO_CAMBIADO (quién y cuándo) para no pisar ese cambio.</summary>
+    public Task<Producto> Producto(Guid? id, ProductoPeticion p, Guid? nuevoId = null) => unidad.Ejecutar(async () =>
     {
         if (!await db.ClasificacionesProducto.AnyAsync(x => x.Id == p.ClasificacionProductoId && x.Activo && x.EliminadoEn == null))
             throw new ReglaException("CLASIFICACION_NO_ACTIVA", "Selecciona una clasificación activa.", 400).ConDetalle("ClasificacionProductoId", p.ClasificacionProductoId, "Registro " + p.Nombre);
-        var c = id is null ? new Producto { FechaAlta = DateTime.UtcNow } : await db.Productos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
+        var c = id is null ? new Producto { Id = nuevoId ?? Guid.NewGuid(), FechaAlta = DateTime.UtcNow } : await db.Productos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO",
                 "Producto no encontrado.",
                 404).ConDetalle("ProductoId", null, "Producto seleccionado");
+        if (id is not null && p.VersionBase is int vista && vista != c.Version)
+            throw await Cambiado(c);
         if (id is not null
             && c.UnidadVenta != p.UnidadVenta
                                         && (await db.PreciosProducto.AnyAsync(x => x.ProductoId == id) || await db.DetallesCotizacion.AnyAsync(x => x.ProductoId == id) || await db.Lotes.AnyAsync(x => x.ProductoId == id)))
@@ -73,15 +79,40 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
             throw new ReglaException("CODIGO_DUPLICADO", "El código de producto ya existe.").ConDetalle("Codigo", p.Codigo, c.Codigo + " · " + c.Nombre);
         if (id is null)
             db.Productos.Add(c);
+        else if (db.Entry(c).State == EntityState.Modified)
+            Modificado(c);
         auditoria.Registrar(id is null ? "CREAR" : "EDITAR", "Producto", c.Id);
         return c;
     });
+
+    /// <summary>Marca un cambio de los datos del producto: sube la versión y guarda quién y cuándo.</summary>
+    public void Modificado(Producto c)
+    {
+        c.Version++;
+        c.ModificadoEn = DateTime.UtcNow;
+        c.ModificadoPorId = actor.Id;
+    }
+
+    /// <summary>Error para quien editaba una versión vieja: dice quién cambió el producto y a qué hora.</summary>
+    public async Task<ReglaException> Cambiado(Producto c)
+    {
+        var quien = c.ModificadoPorId is Guid u ? await db.Usuarios.Where(x => x.Id == u).Select(x => x.Nombre).SingleOrDefaultAsync() : null;
+        var cuando = c.ModificadoEn is DateTime m ? $" a las {HoraBolivia.Local(m):HH:mm} del {HoraBolivia.Local(m):dd/MM}" : "";
+        return new ReglaException("PRODUCTO_CAMBIADO",
+            $"{quien ?? "Otra persona"} cambió «{c.Nombre}»{cuando} mientras lo editabas. Revisa sus datos actuales y vuelve a guardar tu cambio.",
+            409, new { campo = "versionBase", valor = c.Version, motivo = "El producto cambió", modificadoPor = quien, modificadoEn = c.ModificadoEn });
+    }
     /// <summary>Fija o quita el stock mínimo. Lo puede hacer catálogo o quien administra el inventario.</summary>
     public Task<Producto> StockMinimo(Guid id, decimal? minimo) => unidad.Ejecutar(async () =>
     {
         var c = await db.Productos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Producto no encontrado.", 404).ConDetalle("ProductoId", null, "Producto seleccionado");
         Validar.NoEliminado(c, $"El producto «{c.Nombre}»", "id");
-        c.StockMinimo = minimo is > 0 ? minimo : null;
+        var nuevo = minimo is > 0 ? minimo : null;
+        if (c.StockMinimo != nuevo)
+        {
+            c.StockMinimo = nuevo;
+            Modificado(c);
+        }
         auditoria.Registrar("EDITAR", "Producto", c.Id);
         return c;
     });
@@ -98,6 +129,8 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         if (!activo && (await db.DetallesPedido.AnyAsync(x => x.ProductoId == id && x.Pedido.EstadoComercial != EstadoComercial.CANCELADO && x.Pedido.EstadoComercial != EstadoComercial.CERRADO
             && !db.Entregas.Any(e => e.PedidoId == x.PedidoId && e.Estado == EstadoEntrega.ENTREGADA)) || await db.DetallesCotizacion.AnyAsync(x => x.ProductoId == id && (x.Cotizacion.Estado == EstadoCotizacion.BORRADOR || ((x.Cotizacion.Estado == EstadoCotizacion.PRESENTADA || x.Cotizacion.Estado == EstadoCotizacion.ACEPTADA) && x.Cotizacion.VigenteHasta > DateTime.UtcNow)))))
             throw new ReglaException("PRODUCTO_EN_USO", "El producto tiene operaciones comerciales pendientes.").ConDetalle("Activo", null, c.Codigo + " · " + c.Nombre);
+        if (c.Activo != activo)
+            Modificado(c);
         c.Activo = activo;
         auditoria.Registrar(activo ? "ACTIVAR" : "DESACTIVAR", "Producto", id);
         return true;

@@ -21,7 +21,11 @@ public class PreciosController(SgcpContext db, ServicioPrecios servicio) : Contr
         x.PrecioVenta,
         x.VigenteDesde,
         x.VigenteHasta,
-        Margen = x.PrecioVenta - x.CostoReferencia
+        Margen = x.PrecioVenta - x.CostoReferencia,
+        // Sprint 6: cuándo llegó, quién lo registró y, si se escribió sin señal, a qué hora del teléfono.
+        x.RegistradoEn,
+        x.EscritoEn,
+        RegistradoPor = db.Usuarios.Where(u => u.Id == x.RegistradoPorId).Select(u => u.Nombre).FirstOrDefault()
     }).ToListAsync());
     [HttpPost("api/v1/productos/{id:guid}/precios"),
             Authorize(Policy = "costos.administrar")]

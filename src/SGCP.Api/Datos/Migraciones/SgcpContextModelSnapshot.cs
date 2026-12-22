@@ -212,6 +212,42 @@ namespace SGCP.Api.Datos.Migraciones
                     b.ToTable("Camaras", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.CambioCatalogo", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid>("AutorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("EscritoEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("ProductoId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("RecibidoEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Resumen")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("varchar(400)");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AutorId");
+
+                    b.HasIndex("ProductoId", "RecibidoEn");
+
+                    b.ToTable("CambiosCatalogo", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Cargo", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1073,6 +1109,9 @@ namespace SGCP.Api.Datos.Migraciones
                         .ValueGeneratedOnAdd()
                         .HasColumnType("char(36)");
 
+                    b.Property<Guid?>("ClaveUnica")
+                        .HasColumnType("char(36)");
+
                     b.Property<byte[]>("Datos")
                         .IsRequired()
                         .HasColumnType("longblob");
@@ -1098,6 +1137,9 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasColumnType("varchar(20)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ClaveUnica")
+                        .IsUnique();
 
                     b.HasIndex("ProductoId", "Orden");
 
@@ -1989,6 +2031,9 @@ namespace SGCP.Api.Datos.Migraciones
                     b.Property<Guid?>("EliminadoPorId")
                         .HasColumnType("char(36)");
 
+                    b.Property<DateTime?>("EscritoEn")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<string>("MotivoEliminacion")
                         .IsRequired()
                         .HasMaxLength(1000)
@@ -2004,6 +2049,12 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasComputedColumnSql("CASE WHEN `VigenteHasta` IS NULL THEN `ProductoId` ELSE NULL END", true);
 
                     b.Property<Guid>("ProductoId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime?>("RegistradoEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("RegistradoPorId")
                         .HasColumnType("char(36)");
 
                     b.Property<DateTime>("VigenteDesde")
@@ -2085,6 +2136,12 @@ namespace SGCP.Api.Datos.Migraciones
                     b.Property<DateTime>("FechaAlta")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<DateTime?>("ModificadoEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ModificadoPorId")
+                        .HasColumnType("char(36)");
+
                     b.Property<string>("MotivoEliminacion")
                         .IsRequired()
                         .HasMaxLength(1000)
@@ -2108,6 +2165,11 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsRequired()
                         .HasMaxLength(10)
                         .HasColumnType("varchar(10)");
+
+                    b.Property<int>("Version")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
 
                     b.HasKey("Id");
 
@@ -2953,6 +3015,21 @@ namespace SGCP.Api.Datos.Migraciones
                     b.Navigation("Cliente");
 
                     b.Navigation("Producto");
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.CambioCatalogo", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("AutorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Producto", null)
+                        .WithMany()
+                        .HasForeignKey("ProductoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Cargo", b =>

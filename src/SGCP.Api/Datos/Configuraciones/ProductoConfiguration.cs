@@ -16,6 +16,7 @@ public class ProductoConfiguration : IEntityTypeConfiguration<Producto>
         b.Property(x => x.UnidadVenta).HasMaxLength(10).IsRequired();
         b.Property(x => x.Descripcion).HasMaxLength(400);
         b.Property(x => x.StockMinimo).HasPrecision(12, 3);
+        b.Property(x => x.Version).HasDefaultValue(1);
         b.HasOne(x => x.ClasificacionProducto)
             .WithMany(x => x.Productos)
             .HasForeignKey(x => x.ClasificacionProductoId)

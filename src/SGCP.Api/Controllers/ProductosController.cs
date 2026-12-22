@@ -31,6 +31,7 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Serv
             x.Descripcion,
             x.Activo,
             x.StockMinimo,
+            x.Version,
             x.ClasificacionProductoId,
             Clasificacion = new
             {
@@ -130,12 +131,13 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Serv
     [ProducesResponseType(typeof(IReadOnlyList<FotoRespuesta>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Fotos(Guid id) => Ok(await fotos.Listar(id));
 
-    /// <summary>Sube una foto (JPG, PNG o WebP de hasta 3 MB; hasta 6 por producto). La web la reduce antes de enviarla.</summary>
+    /// <summary>Sube una foto (JPG, PNG o WebP de hasta 3 MB; hasta 6 por producto). La web la reduce antes de enviarla.
+    /// Sprint 6: la app manda <c>clave</c> (la que puso al tomarla sin señal); repetir la subida devuelve la misma foto.</summary>
     /// <response code="409">FOTO_VACIA, FOTO_GRANDE, FOTO_INVALIDA o FOTOS_COMPLETAS.</response>
     [HttpPost("{id:guid}/fotos"), Authorize(Policy = "catalogo.administrar"), RequestSizeLimit(ServicioFotos.TamanoMaximo + 64 * 1024)]
     [ProducesResponseType(typeof(FotoRespuesta), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> SubirFoto(Guid id, IFormFile? archivo)
+    public async Task<IActionResult> SubirFoto(Guid id, IFormFile? archivo, [FromForm] Guid? clave)
     {
         byte[] datos = [];
         if (archivo is not null && archivo.Length <= ServicioFotos.TamanoMaximo)
@@ -146,7 +148,7 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Serv
         }
         else if (archivo is not null)
             datos = new byte[ServicioFotos.TamanoMaximo + 1];
-        var foto = await fotos.Subir(id, datos);
+        var foto = await fotos.Subir(id, datos, clave);
         return Created($"/api/v1/fotos/{foto.Id}", foto);
     }
 
@@ -164,7 +166,7 @@ public class ProductosController(SgcpContext db, ServicioCatalogo servicio, Serv
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> OrdenarFotos(Guid id, OrdenFotosPeticion p)
     {
-        await fotos.Ordenar(id, p.Ids);
+        await fotos.Ordenar(id, p.Ids, p.PortadaBase);
         return NoContent();
     }
     /// <summary>Activa o desactiva un producto del catálogo.</summary>

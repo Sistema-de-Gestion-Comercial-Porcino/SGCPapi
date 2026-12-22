@@ -12,6 +12,7 @@ public class FotoProductoConfiguration : IEntityTypeConfiguration<FotoProducto>
         b.Property(x => x.Tipo).HasMaxLength(20).IsRequired();
         b.Property(x => x.Datos).IsRequired();
         b.HasIndex(x => new { x.ProductoId, x.Orden });
+        b.HasIndex(x => x.ClaveUnica).IsUnique();
         b.HasOne<Producto>().WithMany().HasForeignKey(x => x.ProductoId).OnDelete(DeleteBehavior.Cascade);
     }
 }

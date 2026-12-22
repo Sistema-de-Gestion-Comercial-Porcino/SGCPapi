@@ -4,9 +4,16 @@ using SGCP.Api.Contratos.Peticiones;
 using SGCP.Api.Contratos.Respuestas;
 using SGCP.Api.Datos;
 using SGCP.Api.Dominio.Entidades;
+using SGCP.Api.Seguridad;
 namespace SGCP.Api.Servicios;
 
-public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria, ServicioEliminacion eliminacion)
+/// <summary>
+/// Precios por vigencia. Sprint 6: un precio rige desde que llega al servidor, nunca hacia atrás. Si el inicio pedido ya pasó
+/// (por ejemplo, el dueño lo escribió a las 10:00 sin señal y lo subió a las 13:00), rige desde la llegada; así el historial
+/// dice el precio que de verdad vio el cliente a cada hora. Se puede programar uno para más adelante. Una vigencia que ya
+/// empezó no se corrige: se abre otra.
+/// </summary>
+public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAuditoria auditoria, ServicioEliminacion eliminacion, ActorActual actor, TimeProvider reloj)
 {
     public async Task<PrecioProducto?> Vigente(Guid producto, DateTime? fecha = null)
     {
@@ -17,12 +24,16 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
             .OrderByDescending(x => x.VigenteDesde)
             .FirstOrDefaultAsync();
     }
-    public Task<PrecioProducto> Abrir(Guid producto, PrecioPeticion p) => unidad.Ejecutar(async () =>
+    /// <summary>Abre una vigencia. <paramref name="escritoEn"/> es la hora del teléfono en que se escribió sin señal.</summary>
+    public Task<PrecioProducto> Abrir(Guid producto, PrecioPeticion p, DateTime? escritoEn = null) => unidad.Ejecutar(async () =>
     {
         Validar(p);
         if (!await db.Productos.AnyAsync(x => x.Id == producto && x.Activo))
             throw new ReglaException("PRODUCTO_NO_ACTIVO", "Selecciona un producto activo.").ConDetalle("ProductoId", null, "Vigencia del producto seleccionado");
+        var ahora = reloj.GetUtcNow().UtcDateTime;
         var inicio = Consultas.Utc(p.VigenteDesde);
+        if (inicio < ahora)
+            inicio = ahora;
         var historial = await db.PreciosProducto.Vigentes().Where(x => x.ProductoId == producto).ToListAsync();
         if (historial.Any(x => x.VigenteDesde >= inicio || x.VigenteHasta > inicio))
             throw new ReglaException("VIGENCIA_SUPERPUESTA", "La nueva vigencia debe comenzar después de las anteriores.").ConDetalle("VigenteDesde", p.VigenteDesde, "Vigencia del producto seleccionado");
@@ -34,7 +45,10 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
             ProductoId = producto,
             CostoReferencia = p.CostoReferencia,
             PrecioVenta = p.PrecioVenta,
-            VigenteDesde = inicio
+            VigenteDesde = inicio,
+            RegistradoEn = ahora,
+            RegistradoPorId = actor.Id,
+            EscritoEn = escritoEn is null ? null : Consultas.Utc(escritoEn.Value)
         };
         db.PreciosProducto.Add(n);
         auditoria.Registrar("ABRIR_VIGENCIA", "PrecioProducto", n.Id);
@@ -44,7 +58,14 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
     {
         Validar(p);
         var x = await db.PreciosProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Vigencia no encontrada.", 404).ConDetalle("Id", null, "Vigencia del producto seleccionado");
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        if (x.VigenteDesde <= ahora)
+            throw ReglaException.EnCampo("PRECIO_YA_RIGE",
+                $"Este precio rige desde el {HoraBolivia.Local(x.VigenteDesde):dd/MM/yyyy HH:mm} y ya lo vieron los clientes. Abre un precio nuevo: rige desde que lo guardas.",
+                "VigenteDesde", null, 409);
         var inicio = Consultas.Utc(p.VigenteDesde);
+        if (inicio < ahora)
+            inicio = ahora;
         if (x.VigenteHasta <= inicio)
             throw new ReglaException("FECHAS_INVALIDAS", "El inicio debe preceder al fin.", 400).ConDetalle("VigenteDesde", p.VigenteDesde, "Vigencia del producto seleccionado");
         if (await db.PreciosProducto.Vigentes().AnyAsync(y => y.ProductoId == x.ProductoId
@@ -62,6 +83,9 @@ public class ServicioPrecios(SgcpContext db, UnidadTrabajo unidad, ServicioAudit
     {
         var x = await db.PreciosProducto.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Vigencia no encontrada.", 404).ConDetalle("Id", null, "Vigencia del producto seleccionado");
         fin = Consultas.Utc(fin);
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        if (fin < ahora)
+            fin = ahora;
         if (x.VigenteHasta is not null || fin <= x.VigenteDesde)
             throw new ReglaException("FECHAS_INVALIDAS", "Finaliza una vigencia abierta después de su inicio.", 400).ConDetalle("VigenteHasta", null, "Vigencia del producto seleccionado");
         x.VigenteHasta = fin;
