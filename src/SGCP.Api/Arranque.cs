@@ -94,11 +94,12 @@ public static class Arranque
             var detalles = c.ModelState.Where(x => x.Value?.Errors.Count > 0)
                 .Select(x => new DetalleError(DetalleError.NormalizarCampo(x.Key),
                     DetalleError.ValorSeguro(x.Key, x.Value!.AttemptedValue),
-                    string.Join(" ", x.Value.Errors.Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage)
-                        ? "El valor no tiene el formato esperado. Corrígelo y vuelve a guardar." : e.ErrorMessage))))
+                    string.Join(" ", x.Value.Errors.Select(e => DetalleError.Traducir(x.Key, e.ErrorMessage)).Distinct())))
                 .ToArray();
             var campos = detalles.Select(x => DetalleError.Etiqueta(x.Campo)).Distinct().ToArray();
+            // Sprint 6: con un solo campo, el mensaje dice qué pasa con él (antes: «Revisa 1 campo: Detalles.»).
             return new BadRequestObjectResult(new ErrorRespuesta("DATOS_INVALIDOS",
+                detalles.Length == 1 ? detalles[0].Motivo :
                 $"Revisa {campos.Length} {(campos.Length == 1 ? "campo" : "campos")}: {string.Join(", ", campos)}.",
                 detalles.Cast<object>().ToArray()));
         });

@@ -47,7 +47,7 @@ public class ServicioFotos(SgcpContext db, UnidadTrabajo unidad, ServicioAuditor
             throw new ReglaException("FOTO_VACIA", "Elige una foto.").ConDetalle("Archivo", null, producto.Nombre);
         if (datos.Length > TamanoMaximo)
             throw new ReglaException("FOTO_GRANDE", "La foto pesa más de 3 MB. Súbela desde la ficha del producto, que la reduce sola.").ConDetalle("Archivo", datos.Length, producto.Nombre);
-        var tipo = TipoDe(datos) ?? throw new ReglaException("FOTO_INVALIDA", "El archivo no es una foto JPG, PNG ni WebP.").ConDetalle("Archivo", null, producto.Nombre);
+        var tipo = TipoDe(datos) ?? throw new ReglaException("FOTO_INVALIDA", "El archivo no es una foto: sube una imagen JPG, PNG o WebP.").ConDetalle("Archivo", null, producto.Nombre);
         var ordenes = await db.FotosProducto.Where(x => x.ProductoId == productoId).Select(x => x.Orden).ToListAsync();
         if (ordenes.Count >= Maximo)
             throw new ReglaException("FOTOS_COMPLETAS", $"El producto ya tiene {Maximo} fotos. Quita una para subir otra.").ConDetalle("Archivo", null, producto.Nombre);

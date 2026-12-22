@@ -72,7 +72,8 @@ public class ServicioVentaRapida(SgcpContext db, UnidadTrabajo unidad, ActorActu
         if (modalidad == FormaPago.CREDITO_ACORDADO)
             await finanzas.Condicion(pedido.Id, new CondicionPeticion(FormaPago.CREDITO_ACORDADO, saldo,
                 p.Vencimiento is null ? null : Consultas.Utc(p.Vencimiento.Value)));
-        else
+        else if (!pedido.CondicionRegistrada)
+            // Se pidió crédito pero pagó todo: queda al contado (si se pidió contado, ya lo registró la confirmación).
             await finanzas.Condicion(pedido.Id, new CondicionPeticion(FormaPago.CONTADO, 0, null));
         // Venta en mostrador: si el cliente se lleva el producto ahora, se entrega en el acto y la nota de venta sale ya.
         Guid? notaId = null;

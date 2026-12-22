@@ -108,6 +108,12 @@ async Task<JsonNode> Exito(string metodo, string ruta, object? cuerpo = null)
 string Id(JsonNode n) => n["id"]!.GetValue<string>();
 try
 {
+    // Para repetir solo las correcciones del Sprint 6 mientras se trabaja en ellas.
+    if (args.Contains("--solo-correcciones"))
+    {
+        await CorreccionesApi.Ejecutar(http);
+        return;
+    }
     Comprobar((await Llamar("GET", "clientes")).Estado == 401, "API exige autenticación");
     var acceso = await Exito("POST", "auth/login", new
     {
@@ -330,6 +336,7 @@ try
     await NotasVenta.Ejecutar(http);
     await ObservacionesDefensa.Ejecutar(http, cadena is not null);
     await CatalogoSinSenal.Ejecutar(http);
+    await CorreccionesApi.Ejecutar(http);
 }
 finally
 {

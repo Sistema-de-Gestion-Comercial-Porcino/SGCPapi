@@ -131,7 +131,9 @@ public class ReportesFacade(SgcpContext db, ActorActual actor)
                             Entrega = db.Entregas.Where(e => e.PedidoId == x.Id).Select(e => (EstadoEntrega?)e.Estado).FirstOrDefault(),
                             Total = x.Detalles.Sum(d => d.CantidadConfirmada * d.PrecioAcordado),
                             Costo = costos ? x.CostoEstimadoConfirmado : (decimal?)null,
-                            Margen = costos ? x.MargenEstimadoConfirmado : (decimal?)null
+                            // Sprint 6: el margen histórico resta los descuentos del pedido (cargos de ajuste negativos).
+                            Margen = costos ? x.MargenEstimadoConfirmado + (db.Cargos.Where(c => c.PedidoId == x.Id && c.Tipo == TipoCargo.AJUSTE && c.Importe < 0 && !c.Anulado && c.EliminadoEn == null)
+                                .Sum(c => (decimal?)c.Importe) ?? 0) : (decimal?)null
                         })
                         .Take(10001).ToListAsync();
                     string[] columnas = ["Código", "Fecha UTC", "Cliente", "Estado comercial", "Preparación", "Entrega", "Total Bs"];
