@@ -64,6 +64,7 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         c.Nombre = p.Nombre.Trim();
         c.Presentacion = p.Presentacion.Trim();
         c.UnidadVenta = p.UnidadVenta;
+        c.StockMinimo = p.StockMinimo is > 0 ? p.StockMinimo : null;
         c.Descripcion = p.Descripcion ?? "";
         if (id is not null && c.ClasificacionProductoId != p.ClasificacionProductoId && await db.Lotes.AnyAsync(x => x.ProductoId == id))
             throw new ReglaException("PRODUCTO_CON_HISTORIAL", "No se cambia el tipo de carne o derivado de un producto con lotes.").ConDetalle("ClasificacionProductoId", p.ClasificacionProductoId, c.Codigo + " · " + c.Nombre);
@@ -73,6 +74,15 @@ public class ServicioCatalogo(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         if (id is null)
             db.Productos.Add(c);
         auditoria.Registrar(id is null ? "CREAR" : "EDITAR", "Producto", c.Id);
+        return c;
+    });
+    /// <summary>Fija o quita el stock mínimo. Lo puede hacer catálogo o quien administra el inventario.</summary>
+    public Task<Producto> StockMinimo(Guid id, decimal? minimo) => unidad.Ejecutar(async () =>
+    {
+        var c = await db.Productos.FindAsync(id) ?? throw new ReglaException("NO_ENCONTRADO", "Producto no encontrado.", 404).ConDetalle("ProductoId", null, "Producto seleccionado");
+        Validar.NoEliminado(c, $"El producto «{c.Nombre}»", "id");
+        c.StockMinimo = minimo is > 0 ? minimo : null;
+        auditoria.Registrar("EDITAR", "Producto", c.Id);
         return c;
     });
     public Task<bool> EstadoProducto(Guid id, bool activo) => unidad.Ejecutar(async () =>

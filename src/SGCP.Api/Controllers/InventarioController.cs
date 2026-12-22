@@ -13,8 +13,13 @@ namespace SGCP.Api.Controllers;
 
 
 [ApiController, Route("api/v1"), Authorize(Policy = "inventario.consultar")]
-public class InventarioController(SgcpContext db, ServicioInventario servicio) : ControllerBase
+public class InventarioController(SgcpContext db, ServicioInventario servicio, ServicioStockBajo stockBajo) : ControllerBase
 {
+    /// <summary>Productos cuyo disponible quedó por debajo de su stock mínimo, los agotados primero.</summary>
+    [HttpGet("inventario/stock-bajo")]
+    [ProducesResponseType(typeof(IReadOnlyList<ProductoStockBajo>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> StockBajo(CancellationToken ct) => Ok(await stockBajo.Consultar(ct));
+
     [HttpGet("lotes")]
     public async Task<IActionResult> Lotes(Guid? id, string? ids, EstadoLote? estado, bool? sinPesaje, int pagina = 1, int tamanoPagina = 20)
     {

@@ -88,6 +88,7 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
             c.VigenteHasta,
             PendienteRevision = c.VigenteHasta == null,
             c.Canal,
+            c.Cupon,
             c.Estado,
             c.MotivoRespuesta,
             c.ClienteId,
@@ -129,6 +130,15 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> EditarSolicitud(Guid id, SolicitudCotizacionPeticion p) =>
         Ok(new { Id = await servicio.Solicitar(id, p) });
+
+    /// <summary>Sprint 6 · El comprador cancela su solicitud o cotización mientras no sea pedido.</summary>
+    /// <response code="409">Ya es pedido (COTIZACION_YA_TIENE_PEDIDO) o ya está cerrada (TRANSICION_INVALIDA).</response>
+    [HttpPost("{id:guid}/cancelar-solicitud"), Authorize(Policy = "cotizaciones.solicitar"), Authorize(Roles = "COMPRADOR")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CancelarSolicitud(Guid id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CancelarSolicitudPeticion? p)
+    { await servicio.CancelarPorCliente(id, p?.Motivo); return NoContent(); }
 
     /// <summary>Crea un borrador de cotización para un cliente activo.</summary>
     /// <param name="p">Cliente, canal, vigencia y productos cotizados.</param>

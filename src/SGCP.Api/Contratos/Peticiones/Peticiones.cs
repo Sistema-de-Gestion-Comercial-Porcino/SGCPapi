@@ -2,12 +2,13 @@ using System.ComponentModel.DataAnnotations;
 using SGCP.Api.Dominio.Enumeraciones;
 namespace SGCP.Api.Contratos.Peticiones;
 
-public record AccesoPeticion([Required, MaxLength(80)] string Login, [Required, MaxLength(128)] string Clave);
+public record AccesoPeticion([Required, MaxLength(80)] string Login, [Required, MaxLength(128)] string Clave, [MaxLength(400)] string? Dispositivo = null);
 public record RegistroCompradorPeticion([Required, MaxLength(120)] string Nombre,
         [Required, RegularExpression(@"[a-zA-Z0-9._-]{3,80}")] string Login,
         [Required, EmailAddress, MaxLength(180)] string Correo,
         [Required, MinLength(10), MaxLength(128)] string Clave,
-        [MaxLength(30)] string? Telefono);
+        [MaxLength(30)] string? Telefono,
+        bool RecibirOfertas = false);
 public record RecuperarPeticion([Required, EmailAddress, MaxLength(180)] string Correo);
 public record RestablecerPeticion([Required, MaxLength(200)] string Token, [Required, MinLength(10), MaxLength(128)] string Clave);
 public record UsuarioPeticion([Required, MaxLength(120)] string Nombre,
@@ -26,13 +27,15 @@ public record ClientePeticion([Required, MaxLength(120)] string Nombre,
         FormaPago CondicionHabitual,
         [MaxLength(500)] string Observaciones,
         [RegularExpression("CI|NIT|OTRO|SIN_ESPECIFICAR")] string TipoDocumento = "SIN_ESPECIFICAR",
-        [EmailAddress, MaxLength(180)] string? Correo = null);
+        [EmailAddress, MaxLength(180)] string? Correo = null,
+        bool? RecibeOfertas = null);
 public record TipoClientePeticion([Required, MaxLength(60)] string Nombre, [MaxLength(250)] string? Descripcion);
 /// <summary>El cliente activa su cuenta del portal con el teléfono que tiene registrado y el código que le dio la chanchería.</summary>
 public record ActivarClientePeticion([Required, MaxLength(30)] string Telefono, [Required, MaxLength(20)] string Codigo,
         [Required, RegularExpression(@"[a-zA-Z0-9._-]{3,80}")] string Login,
         [Required, EmailAddress, MaxLength(180)] string Correo,
-        [Required, MinLength(10), MaxLength(128)] string Clave);
+        [Required, MinLength(10), MaxLength(128)] string Clave,
+        bool RecibirOfertas = false);
 public record ClasificacionPeticion([Required, RegularExpression(@"[a-zA-Z0-9_-]{1,20}")] string Codigo,
         [Required, MaxLength(100)] string Nombre,
         TipoProducto Familia,
@@ -42,7 +45,10 @@ public record ProductoPeticion([Required, RegularExpression(@"[a-zA-Z0-9_-]{1,20
         [Required, MaxLength(60)] string Presentacion,
         [Required, RegularExpression(@"kg|g|unidad")] string UnidadVenta,
         [MaxLength(400)] string Descripcion,
-        Guid ClasificacionProductoId);
+        Guid ClasificacionProductoId,
+        [Range(typeof(decimal), "0", "9999999", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? StockMinimo = null);
+/// <summary>Stock mínimo de un producto, en su unidad de venta. Vacío o null quita el aviso.</summary>
+public record StockMinimoPeticion([Range(typeof(decimal), "0", "9999999", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? StockMinimo);
 public record PrecioPeticion([Range(typeof(decimal),
         "0.01",
         "9999999999.99",
@@ -71,7 +77,8 @@ public record DetalleCotizacionPeticion(Guid ProductoId,
 public record CotizacionPeticion(Guid ClienteId,
         CanalSolicitud Canal,
         DateTime VigenteHasta,
-        [Required, MinLength(1), MaxLength(100)] List<DetalleCotizacionPeticion> Detalles);
+        [Required, MinLength(1), MaxLength(100)] List<DetalleCotizacionPeticion> Detalles,
+        [StringLength(30)] string? Cupon = null);
 public record MotivoPeticion([Required, MaxLength(500)] string Motivo);
 /// <summary>Anulación de una nota de venta: el motivo se valida con Validar.Motivo para responder MOTIVO_REQUERIDO.</summary>
 public record AnularNotaVentaPeticion([MaxLength(500)] string? Motivo);
@@ -100,4 +107,38 @@ public record VentaRapidaPeticion(Guid? ClienteId,
     GarantiaPeticion? Garantia,
     CanalSolicitud Canal = CanalSolicitud.LOCAL,
     bool SeLlevaAhora = false,
-    ClientePeticion? ClienteNuevo = null);
+    ClientePeticion? ClienteNuevo = null,
+    [StringLength(30)] string? Cupon = null);
+
+/// <summary>Orden de las fotos de un producto; la primera es la portada.</summary>
+public record OrdenFotosPeticion([Required, MaxLength(6)] IReadOnlyList<Guid> Ids);
+/// <summary>Sprint 6 · Oferta (con <paramref name="ProductoId"/>) o cupón (con <paramref name="Codigo"/>), con su porcentaje y sus fechas.</summary>
+public record PromocionPeticion(TipoPromocion Tipo,
+    [Required, StringLength(120, MinimumLength = 3)] string Nombre,
+    [StringLength(30)] string? Codigo,
+    Guid? ProductoId,
+    [Range(typeof(decimal), "1", "90", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal Porcentaje,
+    DateTime Desde,
+    DateTime Hasta,
+    [Range(1, 100000)] int? UsosMaximos = null);
+/// <summary>Sprint 6 · «Avísame cuando vuelva».</summary>
+public record AvisoDisponibilidadPeticion(Guid ProductoId);
+/// <summary>Sprint 6 · Solicitud de atención del comprador.</summary>
+public record SolicitudAtencionPeticion([Required, StringLength(20)] string Tema, [Required, StringLength(500, MinimumLength = 5)] string Mensaje, bool PrefiereLlamada = false);
+/// <summary>Sprint 6 · Qué se hizo con la solicitud de atención.</summary>
+public record AtenderPeticion([Required, StringLength(500, MinimumLength = 3)] string Respuesta);
+public record EstadoPromocionPeticion(bool Activa);
+
+/// <summary>Sprint 6 · Nuevo texto de una plantilla de WhatsApp. Las variables van entre llaves: {cliente}, {pedido}…</summary>
+public record PlantillaPeticion([Required, StringLength(1000, MinimumLength = 10)] string Texto);
+/// <summary>Sprint 6 · Un mensaje que se envió por WhatsApp (o que se quitó de «Por avisar» sin enviar, con Omitido).</summary>
+public record MensajeEnviadoPeticion([Required, StringLength(40)] string Clave, [Required, StringLength(80)] string Referencia, Guid? ClienteId = null, bool Omitido = false);
+
+/// <summary>Sprint 6 · Cambiar la contraseña desde «Mi cuenta»: se pide la actual y se cierran las demás sesiones.</summary>
+public record CambiarClavePeticion([Required, MaxLength(128)] string Actual, [Required, MinLength(10), MaxLength(128)] string Nueva);
+/// <summary>Sprint 6 · Preferencias del comprador.</summary>
+public record PreferenciasCuentaPeticion(bool RecibeOfertas);
+/// <summary>Sprint 6 · El comprador elimina su cuenta: confirma con su contraseña.</summary>
+public record EliminarCuentaPeticion([Required, MaxLength(128)] string Clave, [MaxLength(300)] string? Motivo = null);
+/// <summary>Sprint 6 · El comprador cancela una solicitud o cotización que todavía no es pedido.</summary>
+public record CancelarSolicitudPeticion([MaxLength(300)] string? Motivo = null);

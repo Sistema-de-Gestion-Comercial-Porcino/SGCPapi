@@ -7,4 +7,5 @@ public record DetalleSolicitudCotizacionPeticion(Guid ProductoId,
         ConvertValueInInvariantCulture = true)] decimal Cantidad);
 
 public record SolicitudCotizacionPeticion(
-    [Required, MinLength(1), MaxLength(100)] List<DetalleSolicitudCotizacionPeticion> Detalles);
+    [Required, MinLength(1), MaxLength(100)] List<DetalleSolicitudCotizacionPeticion> Detalles,
+    [StringLength(30)] string? Cupon = null);

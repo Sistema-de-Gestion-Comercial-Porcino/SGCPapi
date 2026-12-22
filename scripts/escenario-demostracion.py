@@ -100,11 +100,23 @@ def main():
                                         "capacidadKg": 2000, "temperaturaMinima": 0, "temperaturaMaxima": 4})["id"]
     clasificacion = llamar("POST", "clasificaciones", {"codigo": "DEMO-CF", "nombre": "Carne fresca de cerdo",
                                                        "familia": "CARNE_FRESCA", "descripcion": "Escenario de demostración"})["id"]
+    derivados = llamar("POST", "clasificaciones", {"codigo": "DEMO-DE", "nombre": "Derivados y embutidos",
+                                                    "familia": "DERIVADO", "descripcion": "Escenario de demostración"})["id"]
     productos = {}
-    for codigo, nombre, unidad, costo, precio in [("DEMO-COS", "Costilla de cerdo", "kg", 30, 45), ("DEMO-LOM", "Lomo de cerdo", "kg", 40, 60),
-                                                   ("DEMO-PIE", "Pierna de cerdo", "kg", 26, 38), ("DEMO-CHO", "Chorizo parrillero", "unidad", 3.5, 6)]:
+    # El stock mínimo deja la pierna agotada y el lomo bajo el mínimo: el tablero y «Stock bajo» lo muestran.
+    # Los productos sin stock salen «a pedido» en la tienda pública.
+    for codigo, nombre, unidad, costo, precio, minimo, grupo, descripcion in [
+            ("DEMO-COS", "Costilla de cerdo", "kg", 30, 45, 20, clasificacion, "Costilla con su carne, ideal para la parrilla o al horno."),
+            ("DEMO-LOM", "Lomo de cerdo", "kg", 40, 60, 15, clasificacion, "Corte magro y tierno, para milanesas, medallones o al horno."),
+            ("DEMO-PIE", "Pierna de cerdo", "kg", 26, 38, 10, clasificacion, "Pieza entera o trozada, para horneados y fiestas."),
+            ("DEMO-CHO", "Chorizo parrillero", "unidad", 3.5, 6, 50, derivados, "Chorizo artesanal de cerdo, condimentado en casa."),
+            ("DEMO-CHU", "Chuleta de cerdo", "kg", 32, 48, None, clasificacion, "Chuletas con hueso, cortadas a pedido del grosor que quieras."),
+            ("DEMO-CHI", "Chicharrón", "kg", 38, 55, None, derivados, "Chicharrón dorado, listo para servir o recalentar."),
+            ("DEMO-JAM", "Jamón cocido", "kg", 48, 70, None, derivados, "Jamón de pierna cocido, en pieza o laminado."),
+            ("DEMO-MAN", "Manteca de cerdo", "unidad", 9, 15, None, derivados, "Manteca pura en pote de 1 kg, para frituras y masas.")]:
         pid = llamar("POST", "productos", {"codigo": codigo, "nombre": nombre, "presentacion": "Pieza" if unidad == "kg" else "Unidad",
-                                           "unidadVenta": unidad, "descripcion": "", "clasificacionProductoId": clasificacion})["id"]
+                                           "unidadVenta": unidad, "descripcion": descripcion, "clasificacionProductoId": grupo,
+                                           "stockMinimo": minimo})["id"]
         llamar("POST", f"productos/{pid}/precios", {"costoReferencia": costo, "precioVenta": precio, "vigenteDesde": utc(timedelta(days=-1))})
         productos[codigo] = pid
 

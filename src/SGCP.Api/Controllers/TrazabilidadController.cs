@@ -12,36 +12,79 @@ namespace SGCP.Api.Controllers;
 
 /// <summary>Lo que ve cualquiera que escanea el QR de un producto: lo mismo que un catálogo impreso, sin costos ni stock exacto.</summary>
 public record ProductoPublicoRespuesta(Guid Id, string Codigo, string Nombre, string Clasificacion, string Familia, string Presentacion,
-    string UnidadVenta, string Descripcion, decimal? Precio, bool Disponible);
+    string UnidadVenta, string Descripcion, decimal? Precio, bool Disponible)
+{
+    /// <summary>Identificadores de las fotos, la portada primero. Se piden a GET fotos/{id}.</summary>
+    public IReadOnlyList<Guid> Fotos { get; init; } = [];
+    public Guid ClasificacionId { get; init; }
+    /// <summary>Sprint 6 · La mejor oferta vigente del producto, si tiene (el precio sigue siendo el base).</summary>
+    public OfertaVigente? Oferta { get; init; }
+}
 
 /// <summary>
 /// Sprint 6 · QR del producto. Cada producto tiene su QR desde que se crea: apunta a /p/{id} de la web. El identificador no cambia
 /// aunque se edite el código o el nombre, así que una etiqueta impresa sigue sirviendo. Esta consulta es pública y limitada por IP.
 /// </summary>
 [ApiController, Route("api/v1/catalogo-publico"), AllowAnonymous, EnableRateLimiting("seguimiento"), Produces("application/json")]
-public class CatalogoPublicoController(SgcpContext db) : ControllerBase
+public class CatalogoPublicoController(SgcpContext db, ServicioPromociones promociones) : ControllerBase
 {
-    /// <summary>Nombre, presentación, precio de venta vigente y si hay stock hoy. Un producto inactivo no se muestra.</summary>
+    /// <summary>
+    /// El catálogo de la tienda pública: los productos activos de clasificaciones activas con su precio base vigente, si hay hoy y sus fotos.
+    /// Sin costos ni cantidades exactas. Ordenado por clasificación y nombre.
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(IReadOnlyList<ProductoPublicoRespuesta>), StatusCodes.Status200OK)]
+    public async Task<IReadOnlyList<ProductoPublicoRespuesta>> Listar() => await Consultar(null);
+
+    /// <summary>Nombre, presentación, precio de venta vigente, si hay stock hoy y sus fotos. Un producto inactivo no se muestra.</summary>
     /// <param name="id">Identificador del producto (el que lleva el QR).</param>
     /// <response code="404">El producto no existe o no está a la venta.</response>
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(ProductoPublicoRespuesta), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorRespuesta), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<ProductoPublicoRespuesta>> Ver(Guid id)
+    public async Task<ActionResult<ProductoPublicoRespuesta>> Ver(Guid id) =>
+        (await Consultar(id)).SingleOrDefault() ?? throw new ReglaException("NO_ENCONTRADO", "Este producto ya no está a la venta.", 404);
+
+    private async Task<IReadOnlyList<ProductoPublicoRespuesta>> Consultar(Guid? id)
     {
         var ahora = DateTime.UtcNow;
-        var p = await db.Productos.AsNoTracking().Vigentes().Where(x => x.Id == id && x.Activo && x.ClasificacionProducto.Activo)
+        var productos = await db.Productos.AsNoTracking().Vigentes().Where(x => (id == null || x.Id == id) && x.Activo && x.ClasificacionProducto.Activo
+                && x.ClasificacionProducto.EliminadoEn == null && x.ClasificacionProducto.Familia != TipoProducto.INSUMO)
+            .OrderBy(x => x.ClasificacionProducto.Nombre).ThenBy(x => x.Nombre)
             .Select(x => new
             {
-                x.Id, x.Codigo, x.Nombre, Clasificacion = x.ClasificacionProducto.Nombre, x.ClasificacionProducto.Familia,
+                x.Id, x.Codigo, x.Nombre, Clasificacion = x.ClasificacionProducto.Nombre, x.ClasificacionProductoId, x.ClasificacionProducto.Familia,
                 x.Presentacion, x.UnidadVenta, x.Descripcion,
                 Precio = x.Precios.Where(r => r.EliminadoEn == null && r.VigenteDesde <= ahora && (r.VigenteHasta == null || r.VigenteHasta > ahora))
                     .Select(r => (decimal?)r.PrecioVenta).FirstOrDefault()
-            }).SingleOrDefaultAsync()
-            ?? throw new ReglaException("NO_ENCONTRADO", "Este producto ya no está a la venta.", 404);
-        var disponible = await Trazabilidad.DisponibleProducto(db, id, ahora) > 0;
-        return new ProductoPublicoRespuesta(p.Id, p.Codigo, p.Nombre, p.Clasificacion, p.Familia switch { TipoProducto.CARNE_FRESCA => "Carne fresca", TipoProducto.DERIVADO => "Derivado", _ => "Insumo" }, p.Presentacion,
-            p.UnidadVenta, p.Descripcion, p.Precio, disponible);
+            }).ToListAsync();
+        var ids = productos.Select(x => x.Id).ToArray();
+        var disponibles = await Trazabilidad.Disponibles(db, ids, ahora);
+        var fotos = (await db.FotosProducto.AsNoTracking().Where(f => ids.Contains(f.ProductoId)).OrderBy(f => f.Orden).ThenBy(f => f.SubidaEn)
+                .Select(f => new { f.ProductoId, f.Id }).ToListAsync())
+            .GroupBy(f => f.ProductoId).ToDictionary(g => g.Key, g => (IReadOnlyList<Guid>)g.Select(f => f.Id).ToArray());
+        var ofertas = await promociones.Ofertas(ids);
+        return productos.Select(p => new ProductoPublicoRespuesta(p.Id, p.Codigo, p.Nombre, p.Clasificacion,
+                p.Familia switch { TipoProducto.CARNE_FRESCA => "Carne fresca", TipoProducto.DERIVADO => "Derivado", _ => "Insumo" }, p.Presentacion,
+                p.UnidadVenta, p.Descripcion, p.Precio, disponibles.GetValueOrDefault(p.Id) > 0)
+            { Fotos = fotos.GetValueOrDefault(p.Id, []), ClasificacionId = p.ClasificacionProductoId, Oferta = ofertas.GetValueOrDefault(p.Id) }).ToArray();
+    }
+}
+
+/// <summary>Sprint 6 · La foto de un producto, pública y guardable en caché para siempre (su dirección cambia si cambia la foto).</summary>
+[ApiController, Route("api/v1/fotos"), AllowAnonymous]
+public class FotosController(SgcpContext db) : ControllerBase
+{
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Ver(Guid id)
+    {
+        var foto = await db.FotosProducto.AsNoTracking().Where(x => x.Id == id).Select(x => new { x.Tipo, x.Datos }).SingleOrDefaultAsync();
+        if (foto is null)
+            return NotFound();
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        return File(foto.Datos, foto.Tipo);
     }
 }
 
@@ -358,6 +401,23 @@ public static class Trazabilidad
         var reservado = (await db.Reservas.AsNoTracking().Where(r => ids.Contains(r.ExistenciaId) && r.Estado == EstadoReserva.ACTIVA && r.EliminadoEn == null)
             .Select(r => r.Cantidad).ToListAsync()).Sum();
         return (existencias.Sum(e => e.CantidadFisica), reservado);
+    }
+
+    /// <summary>Disponible (físico apto y vigente menos reservado) de varios productos en tres consultas.</summary>
+    public static async Task<Dictionary<Guid, decimal>> Disponibles(SgcpContext db, IReadOnlyCollection<Guid> productos, DateTime ahora)
+    {
+        var existencias = await (from e in db.Existencias.AsNoTracking()
+                                 join l in db.Lotes on e.LoteId equals l.Id
+                                 where productos.Contains(e.ProductoId) && l.EliminadoEn == null && l.Estado == EstadoLote.APTO && l.Vencimiento > ahora && e.CantidadFisica > 0
+                                 select new { e.Id, e.ProductoId, e.CantidadFisica }).ToListAsync();
+        var ids = existencias.Select(e => e.Id).ToArray();
+        var reservas = await db.Reservas.AsNoTracking().Where(r => ids.Contains(r.ExistenciaId) && r.Estado == EstadoReserva.ACTIVA && r.EliminadoEn == null)
+            .Select(r => new { r.ExistenciaId, r.Cantidad }).ToListAsync();
+        var productoDe = existencias.ToDictionary(e => e.Id, e => e.ProductoId);
+        var resultado = existencias.GroupBy(e => e.ProductoId).ToDictionary(g => g.Key, g => g.Sum(e => e.CantidadFisica));
+        foreach (var r in reservas)
+            resultado[productoDe[r.ExistenciaId]] -= r.Cantidad;
+        return resultado;
     }
 
     public static async Task<decimal> DisponibleProducto(SgcpContext db, Guid productoId, DateTime ahora)

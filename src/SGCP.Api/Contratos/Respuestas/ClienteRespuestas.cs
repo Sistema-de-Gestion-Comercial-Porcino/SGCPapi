@@ -16,11 +16,13 @@ public record ClienteRespuesta(
     string Observaciones,
     string TipoDocumento,
     string Correo = "",
-    string? CuentaPortal = null)
+    string? CuentaPortal = null,
+    bool RecibeOfertas = false,
+    DateTime? RecibeOfertasDesde = null)
 {
     public static ClienteRespuesta Desde(Cliente c, string? cuentaPortal = null) =>
         new(c.Id, c.Nombre, c.Tipo, c.IdentificacionFiscal, c.Telefono, c.Direccion, c.CondicionHabitual, c.Activo, c.FechaAlta, c.Observaciones, c.TipoDocumento,
-            c.Correo, cuentaPortal);
+            c.Correo, cuentaPortal, c.RecibeOfertas, c.RecibeOfertasDesde);
 }
 
 /// <summary>Resumen de un pedido dentro de GET clientes/{id}/pedidos.</summary>

@@ -50,6 +50,12 @@ public class SgcpContext : DbContext
     public DbSet<EvidenciaRecepcion> EvidenciasRecepcion => Set<EvidenciaRecepcion>();
     public DbSet<ComprobanteFiscal> ComprobantesFiscales => Set<ComprobanteFiscal>();
     public DbSet<PrevisionProducto> PrevisionesProducto => Set<PrevisionProducto>();
+    public DbSet<FotoProducto> FotosProducto => Set<FotoProducto>();
+    public DbSet<Promocion> Promociones => Set<Promocion>();
+    public DbSet<AvisoDisponibilidad> AvisosDisponibilidad => Set<AvisoDisponibilidad>();
+    public DbSet<PlantillaMensaje> PlantillasMensaje => Set<PlantillaMensaje>();
+    public DbSet<MensajeEnviado> MensajesEnviados => Set<MensajeEnviado>();
+    public DbSet<SolicitudAtencion> SolicitudesAtencion => Set<SolicitudAtencion>();
     public DbSet<Camara> Camaras => Set<Camara>();
     public DbSet<NotaVenta> NotasVenta => Set<NotaVenta>();
     public DbSet<TipoCliente> TiposCliente => Set<TipoCliente>();

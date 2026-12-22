@@ -12,6 +12,8 @@ public class Cotizacion : IEliminable
     public CanalSolicitud Canal { get; set; }
     public EstadoCotizacion Estado { get; set; } = EstadoCotizacion.BORRADOR;
     public string MotivoRespuesta { get; set; } = string.Empty;
+    /// <summary>Sprint 6 · Cupón que pidió usar el cliente (en mayúsculas); vacío si no hay. Se aplica al confirmar si conviene.</summary>
+    public string Cupon { get; set; } = string.Empty;
     public Guid ClienteId { get; set; }
     public Guid? CotizacionOrigenId { get; set; }
 

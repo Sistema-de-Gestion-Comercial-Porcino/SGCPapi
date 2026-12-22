@@ -7,7 +7,7 @@ using SGCP.Api.Seguridad;
 
 namespace SGCP.Api.Servicios;
 
-public class ServicioTablero(SgcpContext db, ActorActual actor, ServicioFinanzas finanzas, IAlertasCamarasTablero camaras, TimeProvider reloj)
+public class ServicioTablero(SgcpContext db, ActorActual actor, ServicioFinanzas finanzas, IAlertasCamarasTablero camaras, TimeProvider reloj, ServicioStockBajo stockBajo)
 {
     public async Task<TableroRespuesta> Consultar(DateOnly? desde, DateOnly? hasta, CancellationToken ct = default)
     {
@@ -143,6 +143,14 @@ public class ServicioTablero(SgcpContext db, ActorActual actor, ServicioFinanzas
                         l.Vencimiento <= ahora ? $"Lote {l.Codigo} vencido con stock" : $"Lote {l.Codigo} por vencer",
                         $"{l.Producto} · vence {HoraBolivia.Dia(l.Vencimiento):dd/MM/yyyy} · {grupo.Sum(x => x.CantidadFisica):0.###} {l.Unidad}", $"/Almacen/Lote/{l.LoteId}"));
             }
+            // Stock bajo: un aviso por producto hasta cinco; con más, uno que los resume y lleva a la lista.
+            var bajos = await stockBajo.Consultar(ct);
+            foreach (var b in bajos.Take(bajos.Count > 5 ? 4 : 5))
+                alertas!.Add(new("STOCK_BAJO", b.Agotado ? "alta" : "media", b.Agotado ? $"{b.Nombre} agotado" : $"{b.Nombre} bajo el mínimo",
+                    $"Disponible {b.Disponible:0.###} {b.Unidad} · mínimo {b.Minimo:0.###} {b.Unidad}" + (b.EnProduccion > 0 ? $" · en producción {b.EnProduccion:0.###}" : ""), "/Almacen/StockBajo"));
+            if (bajos.Count > 5)
+                alertas!.Add(new("STOCK_BAJO", bajos.Skip(4).Any(x => x.Agotado) ? "alta" : "media", $"{bajos.Count - 4} productos más bajo el mínimo",
+                    string.Join(", ", bajos.Skip(4).Take(3).Select(x => x.Nombre)) + (bajos.Count > 7 ? "…" : ""), "/Almacen/StockBajo"));
             var lectura = await camaras.Consultar(ct);
             camarasDisponibles = lectura.Disponible;
             alertas!.AddRange(lectura.Alertas);

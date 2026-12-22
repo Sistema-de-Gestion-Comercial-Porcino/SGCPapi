@@ -39,7 +39,8 @@ public class ClientesController(SgcpContext db, ServicioClientes servicio, Actor
             q = q.Where(x => x.Tipo == tipo);
         return Ok(await q.OrderBy(x => x.Nombre).ThenBy(x => x.Id)
             .Select(x => new ClienteRespuesta(x.Id, x.Nombre, x.Tipo, x.IdentificacionFiscal, x.Telefono, x.Direccion, x.CondicionHabitual, x.Activo, x.FechaAlta, x.Observaciones, x.TipoDocumento,
-                x.Correo, db.Usuarios.Where(u => u.ClienteId == x.Id && u.Estado == EstadoUsuario.ACTIVO).Select(u => u.Login).FirstOrDefault()))
+                x.Correo, db.Usuarios.Where(u => u.ClienteId == x.Id && u.Estado == EstadoUsuario.ACTIVO).Select(u => u.Login).FirstOrDefault(),
+                x.RecibeOfertas, x.RecibeOfertasDesde))
             .Paginar(pagina, tamanoPagina));
     }
 

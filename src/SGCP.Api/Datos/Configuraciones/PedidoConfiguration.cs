@@ -17,6 +17,8 @@ public class PedidoConfiguration : IEntityTypeConfiguration<Pedido>
         b.Property(x => x.CostoEstimadoConfirmado).HasPrecision(14, 2);
         b.Property(x => x.MargenEstimadoConfirmado).HasPrecision(14, 2);
         b.Property(x => x.DescuentoFidelidad).HasPrecision(5, 2);
+        b.Property(x => x.DescuentoCupon).HasPrecision(5, 2);
+        b.HasOne<Promocion>().WithMany().HasForeignKey(x => x.CuponId).OnDelete(DeleteBehavior.Restrict);
         b.Property(x => x.MotivoCancelacion).HasMaxLength(500);
         b.Property(x => x.CodigoSeguimiento).HasMaxLength(20);
         b.HasIndex(x => x.CodigoSeguimiento).IsUnique();

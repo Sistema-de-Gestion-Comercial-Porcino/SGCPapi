@@ -13,6 +13,8 @@ public class Producto : IEliminable
     public bool Activo { get; set; } = true;
     public DateTime FechaAlta { get; set; }
     public Guid ClasificacionProductoId { get; set; }
+    /// <summary>Por debajo de esta cantidad disponible (en la unidad de venta) el producto aparece en «Stock bajo». Vacío: sin aviso.</summary>
+    public decimal? StockMinimo { get; set; }
 
     public ClasificacionProducto ClasificacionProducto { get; set; } = null!;
     public ICollection<PrecioProducto> Precios { get; set; } = new List<PrecioProducto>();

@@ -124,6 +124,39 @@ namespace SGCP.Api.Datos.Migraciones
                     b.ToTable("AplicacionesPago", (string)null);
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.AvisoDisponibilidad", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime?>("AvisadoEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("AvisadoPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<bool>("Cancelado")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<Guid>("ClienteId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("CreadoEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("ProductoId")
+                        .HasColumnType("char(36)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClienteId", "ProductoId");
+
+                    b.HasIndex("ProductoId", "AvisadoEn");
+
+                    b.ToTable("AvisosDisponibilidad", (string)null);
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Camara", b =>
                 {
                     b.Property<Guid>("Id")
@@ -353,6 +386,14 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("varchar(500)");
+
+                    b.Property<bool>("RecibeOfertas")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("RecibeOfertasDesde")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<string>("Telefono")
                         .IsRequired()
@@ -654,6 +695,11 @@ namespace SGCP.Api.Datos.Migraciones
                     b.Property<Guid?>("CotizacionOrigenId")
                         .HasColumnType("char(36)");
 
+                    b.Property<string>("Cupon")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
                     b.Property<DateTime?>("EliminadoEn")
                         .HasColumnType("datetime(6)");
 
@@ -757,6 +803,10 @@ namespace SGCP.Api.Datos.Migraciones
                     b.Property<decimal>("CostoReferenciaAcordado")
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("DescuentoOferta")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
 
                     b.Property<string>("Estado")
                         .IsRequired()
@@ -1015,6 +1065,43 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsUnique();
 
                     b.ToTable("Existencias", (string)null);
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.FotoProducto", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<byte[]>("Datos")
+                        .IsRequired()
+                        .HasColumnType("longblob");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ProductoId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("SubidaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("SubidaPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<int>("Tamano")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductoId", "Orden");
+
+                    b.ToTable("FotosProducto", (string)null);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Garantia", b =>
@@ -1299,6 +1386,45 @@ namespace SGCP.Api.Datos.Migraciones
                     b.HasIndex("ProductoId");
 
                     b.ToTable("Lotes", (string)null);
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.MensajeEnviado", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("Canal")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<string>("Clave")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<Guid?>("ClienteId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("EnviadoEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("EnviadoPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("Referencia")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EnviadoEn");
+
+                    b.HasIndex("Clave", "Referencia", "EnviadoEn");
+
+                    b.ToTable("MensajesEnviados", (string)null);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.MovimientoStock", b =>
@@ -1662,6 +1788,13 @@ namespace SGCP.Api.Datos.Migraciones
                     b.Property<Guid>("CotizacionId")
                         .HasColumnType("char(36)");
 
+                    b.Property<Guid?>("CuponId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<decimal>("DescuentoCupon")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
                     b.Property<decimal>("DescuentoFidelidad")
                         .HasPrecision(5, 2)
                         .HasColumnType("decimal(5,2)");
@@ -1715,6 +1848,8 @@ namespace SGCP.Api.Datos.Migraciones
 
                     b.HasIndex("CotizacionId")
                         .IsUnique();
+
+                    b.HasIndex("CuponId");
 
                     b.ToTable("Pedidos", (string)null);
                 });
@@ -1814,6 +1949,28 @@ namespace SGCP.Api.Datos.Migraciones
                     b.HasIndex("ResponsableId");
 
                     b.ToTable("Pesajes", (string)null);
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.PlantillaMensaje", b =>
+                {
+                    b.Property<string>("Clave")
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<DateTime>("ActualizadaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ActualizadaPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("Texto")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)");
+
+                    b.HasKey("Clave");
+
+                    b.ToTable("PlantillasMensaje", (string)null);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.PrecioProducto", b =>
@@ -1943,6 +2100,10 @@ namespace SGCP.Api.Datos.Migraciones
                         .HasMaxLength(60)
                         .HasColumnType("varchar(60)");
 
+                    b.Property<decimal?>("StockMinimo")
+                        .HasPrecision(12, 3)
+                        .HasColumnType("decimal(12,3)");
+
                     b.Property<string>("UnidadVenta")
                         .IsRequired()
                         .HasMaxLength(10)
@@ -1956,6 +2117,66 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsUnique();
 
                     b.ToTable("Productos", (string)null);
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Promocion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Codigo")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<DateTime>("CreadaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("CreadaPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("Desde")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("Hasta")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<decimal>("Porcentaje")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<Guid?>("ProductoId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<int>("Usos")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("UsosMaximos")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Codigo")
+                        .IsUnique();
+
+                    b.HasIndex("ProductoId");
+
+                    b.HasIndex("Tipo", "Activa", "Hasta");
+
+                    b.ToTable("Promociones", (string)null);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Recepcion", b =>
@@ -2425,6 +2646,13 @@ namespace SGCP.Api.Datos.Migraciones
                         .ValueGeneratedOnAdd()
                         .HasColumnType("char(36)");
 
+                    b.Property<string>("Dispositivo")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)")
+                        .HasDefaultValue("");
+
                     b.Property<DateTime>("Expira")
                         .HasColumnType("datetime(6)");
 
@@ -2442,6 +2670,56 @@ namespace SGCP.Api.Datos.Migraciones
                     b.HasIndex("UsuarioId", "Revocada");
 
                     b.ToTable("Sesiones", (string)null);
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.SolicitudAtencion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime?>("AtendidaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("AtendidaPorId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid>("ClienteId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("CreadaEn")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.Property<string>("Mensaje")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<bool>("PrefiereLlamada")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Respuesta")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<string>("Tema")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClienteId");
+
+                    b.HasIndex("Estado", "CreadaEn");
+
+                    b.ToTable("SolicitudesAtencion", (string)null);
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.TipoCliente", b =>
@@ -2656,6 +2934,25 @@ namespace SGCP.Api.Datos.Migraciones
                         .WithMany()
                         .HasForeignKey("SenaId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.AvisoDisponibilidad", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Cliente", "Cliente")
+                        .WithMany()
+                        .HasForeignKey("ClienteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Producto", "Producto")
+                        .WithMany()
+                        .HasForeignKey("ProductoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Cliente");
+
+                    b.Navigation("Producto");
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Cargo", b =>
@@ -2897,6 +3194,15 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.FotoProducto", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Producto", null)
+                        .WithMany()
+                        .HasForeignKey("ProductoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Garantia", b =>
                 {
                     b.HasOne("SGCP.Api.Dominio.Entidades.Usuario", null)
@@ -3095,6 +3401,11 @@ namespace SGCP.Api.Datos.Migraciones
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Promocion", null)
+                        .WithMany()
+                        .HasForeignKey("CuponId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Cliente");
 
                     b.Navigation("Cotizacion");
@@ -3156,6 +3467,16 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsRequired();
 
                     b.Navigation("ClasificacionProducto");
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Promocion", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Producto", "Producto")
+                        .WithMany()
+                        .HasForeignKey("ProductoId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Producto");
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Recepcion", b =>
@@ -3295,6 +3616,17 @@ namespace SGCP.Api.Datos.Migraciones
                         .IsRequired();
 
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("SGCP.Api.Dominio.Entidades.SolicitudAtencion", b =>
+                {
+                    b.HasOne("SGCP.Api.Dominio.Entidades.Cliente", "Cliente")
+                        .WithMany()
+                        .HasForeignKey("ClienteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Cliente");
                 });
 
             modelBuilder.Entity("SGCP.Api.Dominio.Entidades.Usuario", b =>
