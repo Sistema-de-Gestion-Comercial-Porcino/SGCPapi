@@ -137,5 +137,13 @@ internal sealed class ContextoSprint1(DbContextOptions<SgcpContext> opciones) : 
         modelBuilder.Entity<Cliente>().Ignore(x => x.RecibeOfertas);
         modelBuilder.Entity<Cliente>().Ignore(x => x.RecibeOfertasDesde);
         modelBuilder.Entity<Sesion>().Ignore(x => x.Dispositivo);
+        // Sprint 6 · Catálogo sin señal: versión del producto y datos de registro del precio.
+        modelBuilder.Entity<Producto>().Ignore(x => x.Version);
+        modelBuilder.Entity<Producto>().Ignore(x => x.ModificadoEn);
+        modelBuilder.Entity<Producto>().Ignore(x => x.ModificadoPorId);
+        modelBuilder.Entity<PrecioProducto>().Ignore(x => x.RegistradoEn);
+        modelBuilder.Entity<PrecioProducto>().Ignore(x => x.RegistradoPorId);
+        modelBuilder.Entity<PrecioProducto>().Ignore(x => x.EscritoEn);
+        modelBuilder.Entity<FotoProducto>().Ignore(x => x.ClaveUnica);
     }
 }

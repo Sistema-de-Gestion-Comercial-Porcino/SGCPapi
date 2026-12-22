@@ -32,8 +32,15 @@ public class ServicioFotos(SgcpContext db, UnidadTrabajo unidad, ServicioAuditor
         await db.FotosProducto.AsNoTracking().Where(x => x.ProductoId == productoId).OrderBy(x => x.Orden).ThenBy(x => x.SubidaEn)
             .Select(x => new FotoRespuesta(x.Id, x.Orden, x.Tipo, x.Tamano)).ToListAsync();
 
-    public Task<FotoRespuesta> Subir(Guid productoId, byte[] datos) => unidad.Ejecutar(async () =>
+    /// <summary>Sube una foto. <paramref name="clave"/> la pone la app al tomarla sin señal: si la subida se repite, responde la misma foto.</summary>
+    public Task<FotoRespuesta> Subir(Guid productoId, byte[] datos, Guid? clave = null) => unidad.Ejecutar(async () =>
     {
+        if (clave is Guid k && k != Guid.Empty && await db.FotosProducto.AsNoTracking().SingleOrDefaultAsync(x => x.ClaveUnica == k) is { } repetida)
+        {
+            if (repetida.ProductoId != productoId)
+                throw new ReglaException("CLAVE_REUTILIZADA", "Esa clave ya corresponde a la foto de otro producto.", 409);
+            return new FotoRespuesta(repetida.Id, repetida.Orden, repetida.Tipo, repetida.Tamano);
+        }
         var producto = await db.Productos.FindAsync(productoId) ?? throw new ReglaException("NO_ENCONTRADO", "Producto no encontrado.", 404).ConDetalle("ProductoId", null, "Producto seleccionado");
         Validar.NoEliminado(producto, $"El producto «{producto.Nombre}»", "id");
         if (datos.Length == 0)
@@ -47,7 +54,7 @@ public class ServicioFotos(SgcpContext db, UnidadTrabajo unidad, ServicioAuditor
         var foto = new FotoProducto
         {
             ProductoId = productoId, Orden = ordenes.Count == 0 ? 0 : ordenes.Max() + 1, Tipo = tipo, Datos = datos, Tamano = datos.Length,
-            SubidaEn = reloj.GetUtcNow().UtcDateTime, SubidaPorId = actor.Id
+            SubidaEn = reloj.GetUtcNow().UtcDateTime, SubidaPorId = actor.Id, ClaveUnica = clave is Guid c && c != Guid.Empty ? c : null
         };
         db.FotosProducto.Add(foto);
         auditoria.Registrar("SUBIR_FOTO", "Producto", productoId);
@@ -64,9 +71,18 @@ public class ServicioFotos(SgcpContext db, UnidadTrabajo unidad, ServicioAuditor
     });
 
     /// <summary>Nuevo orden de las fotos: la primera es la portada. Los identificadores que falten conservan su orden detrás.</summary>
-    public Task<bool> Ordenar(Guid productoId, IReadOnlyList<Guid> ids) => unidad.Ejecutar(async () =>
+    /// <remarks>Sprint 6: con <paramref name="portadaBase"/> (la portada que vio la app sin señal), si otra persona ya puso otra
+    /// portada distinta de la que se quiere poner, se rechaza con PORTADA_CAMBIADA para que el dueño elija.</remarks>
+    public Task<bool> Ordenar(Guid productoId, IReadOnlyList<Guid> ids, Guid? portadaBase = null) => unidad.Ejecutar(async () =>
     {
         var fotos = await db.FotosProducto.Where(x => x.ProductoId == productoId).OrderBy(x => x.Orden).ThenBy(x => x.SubidaEn).ToListAsync();
+        var actual = fotos.FirstOrDefault();
+        if (portadaBase is Guid vista && actual is not null && actual.Id != vista && ids.Count > 0 && actual.Id != ids[0])
+        {
+            var quien = await db.Usuarios.Where(x => x.Id == actual.SubidaPorId).Select(x => x.Nombre).SingleOrDefaultAsync();
+            throw new ReglaException("PORTADA_CAMBIADA", "Mientras no tenías señal cambiaron la foto de portada. Mira la actual y elige cuál queda.", 409,
+                new { campo = "portadaBase", valor = actual.Id, motivo = "La portada cambió", portadaActual = actual.Id, subidaPor = quien });
+        }
         if (ids.Any(id => fotos.All(f => f.Id != id)))
             throw new ReglaException("NO_ENCONTRADO", "Una de las fotos ya no está. Recarga la ficha.", 404);
         var orden = ids.Distinct().Select(id => fotos.Single(f => f.Id == id)).Concat(fotos.Where(f => !ids.Contains(f.Id))).ToList();

@@ -15,6 +15,11 @@ public class Producto : IEliminable
     public Guid ClasificacionProductoId { get; set; }
     /// <summary>Por debajo de esta cantidad disponible (en la unidad de venta) el producto aparece en «Stock bajo». Vacío: sin aviso.</summary>
     public decimal? StockMinimo { get; set; }
+    /// <summary>Sprint 6 · Sube en 1 con cada cambio de los datos del producto. Quien edita (la web o la app sin señal)
+    /// manda la versión que vio: si no coincide, alguien lo cambió mientras tanto y no se pisa su cambio.</summary>
+    public int Version { get; set; } = 1;
+    public DateTime? ModificadoEn { get; set; }
+    public Guid? ModificadoPorId { get; set; }
 
     public ClasificacionProducto ClasificacionProducto { get; set; } = null!;
     public ICollection<PrecioProducto> Precios { get; set; } = new List<PrecioProducto>();

@@ -17,4 +17,6 @@ public class FotoProducto
     public int Tamano { get; set; }
     public DateTime SubidaEn { get; set; }
     public Guid SubidaPorId { get; set; }
+    /// <summary>Sprint 6 · Clave que pone la app al tomar la foto sin señal: si la subida se repite, no se guarda dos veces.</summary>
+    public Guid? ClaveUnica { get; set; }
 }

@@ -44,6 +44,7 @@ public static class Arranque
         b.Services.AddScoped<GeneradorToken>();
         b.Services.AddScoped<UnidadTrabajo>();
         b.Services.AddScoped<ServicioAuditoria>();
+        b.Services.AddScoped<ServicioCambiosCatalogo>();
         b.Services.AddScoped<ServicioEliminacion>();
         b.Services.AddScoped<ServicioPapelera>();
         b.Services.AddScoped<ServicioAutenticacion>();

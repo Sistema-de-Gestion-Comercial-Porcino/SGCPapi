@@ -79,8 +79,14 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
         var posterior = await db.Cotizaciones.Where(x => x.CotizacionOrigenId == id)
             .Select(x => new { x.Id, x.Codigo, x.Version })
             .SingleOrDefaultAsync();
+        // Sprint 6: si la solicitud todavía no tiene precio y alguno cambió desde que el cliente la pidió (por ejemplo, el dueño
+        // lo subió desde la app al recuperar la señal), Ventas lo ve antes de presentarla.
+        var cambiosPrecio = c.VigenteHasta is null && !actor.Comprador && actor.Tiene("precios.consultar")
+            ? await CambiosDePrecio(c.Fecha, c.Detalles.Select(x => x.ProductoId).Distinct().ToList())
+            : [];
         return Ok(new
         {
+            CambiosDePrecio = cambiosPrecio,
             c.Id,
             c.Codigo,
             c.Version,
@@ -109,6 +115,23 @@ public class CotizacionesController(ServicioCotizaciones servicio, SgcpContext d
             })
         });
     }
+    public record CambioPrecioSolicitud(Guid ProductoId, string Producto, decimal? Antes, decimal Ahora, DateTime Desde);
+
+    private async Task<List<CambioPrecioSolicitud>> CambiosDePrecio(DateTime pedido, List<Guid> productos)
+    {
+        var ahora = DateTime.UtcNow;
+        var vigencias = await db.PreciosProducto.AsNoTracking().Vigentes().Where(x => productos.Contains(x.ProductoId)
+                && x.VigenteDesde <= ahora && (x.VigenteHasta == null || x.VigenteHasta > pedido))
+            .Select(x => new { x.ProductoId, Producto = x.Producto.Nombre, x.PrecioVenta, x.VigenteDesde, x.VigenteHasta }).ToListAsync();
+        return vigencias.GroupBy(x => x.ProductoId).Select(g =>
+        {
+            var antes = g.FirstOrDefault(x => x.VigenteDesde <= pedido && (x.VigenteHasta == null || x.VigenteHasta > pedido));
+            var hoy = g.FirstOrDefault(x => x.VigenteHasta == null || x.VigenteHasta > ahora);
+            return hoy is null || antes?.PrecioVenta == hoy.PrecioVenta ? null
+                : new CambioPrecioSolicitud(g.Key, hoy.Producto, antes?.PrecioVenta, hoy.PrecioVenta, hoy.VigenteDesde);
+        }).Where(x => x is not null).Select(x => x!).ToList();
+    }
+
     /// <summary>Envía a Ventas una solicitud del comprador con productos y cantidades.</summary>
     /// <response code="201">Solicitud propia en borrador, sin oferta ni pedido; Location permite consultarla.</response>
     /// <response code="400">Datos inválidos, cliente inactivo o producto no disponible.</response>

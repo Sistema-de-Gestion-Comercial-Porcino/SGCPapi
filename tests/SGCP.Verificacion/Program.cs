@@ -329,6 +329,7 @@ try
     await ErroresYTablero.Ejecutar(http);
     await NotasVenta.Ejecutar(http);
     await ObservacionesDefensa.Ejecutar(http, cadena is not null);
+    await CatalogoSinSenal.Ejecutar(http);
 }
 finally
 {

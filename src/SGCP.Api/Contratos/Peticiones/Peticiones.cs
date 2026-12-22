@@ -46,7 +46,8 @@ public record ProductoPeticion([Required, RegularExpression(@"[a-zA-Z0-9_-]{1,20
         [Required, RegularExpression(@"kg|g|unidad")] string UnidadVenta,
         [MaxLength(400)] string Descripcion,
         Guid ClasificacionProductoId,
-        [Range(typeof(decimal), "0", "9999999", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? StockMinimo = null);
+        [Range(typeof(decimal), "0", "9999999", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? StockMinimo = null,
+        int? VersionBase = null);
 /// <summary>Stock mínimo de un producto, en su unidad de venta. Vacío o null quita el aviso.</summary>
 public record StockMinimoPeticion([Range(typeof(decimal), "0", "9999999", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? StockMinimo);
 public record PrecioPeticion([Range(typeof(decimal),
@@ -111,7 +112,8 @@ public record VentaRapidaPeticion(Guid? ClienteId,
     [StringLength(30)] string? Cupon = null);
 
 /// <summary>Orden de las fotos de un producto; la primera es la portada.</summary>
-public record OrdenFotosPeticion([Required, MaxLength(6)] IReadOnlyList<Guid> Ids);
+/// <summary>Orden de las fotos; la primera es la portada. Sprint 6: PortadaBase es la portada que vio la app sin señal (opcional).</summary>
+public record OrdenFotosPeticion([Required, MaxLength(6)] IReadOnlyList<Guid> Ids, Guid? PortadaBase = null);
 /// <summary>Sprint 6 · Oferta (con <paramref name="ProductoId"/>) o cupón (con <paramref name="Codigo"/>), con su porcentaje y sus fechas.</summary>
 public record PromocionPeticion(TipoPromocion Tipo,
     [Required, StringLength(120, MinimumLength = 3)] string Nombre,
@@ -142,3 +144,32 @@ public record PreferenciasCuentaPeticion(bool RecibeOfertas);
 public record EliminarCuentaPeticion([Required, MaxLength(128)] string Clave, [MaxLength(300)] string? Motivo = null);
 /// <summary>Sprint 6 · El comprador cancela una solicitud o cotización que todavía no es pedido.</summary>
 public record CancelarSolicitudPeticion([MaxLength(300)] string? Motivo = null);
+
+/// <summary>Sprint 6 · Datos del producto en un cambio hecho sin señal. Solo van los campos que se tocaron (los demás, null).</summary>
+public record CamposProducto([RegularExpression(@"[a-zA-Z0-9_-]{1,20}")] string? Codigo = null,
+        [MaxLength(120)] string? Nombre = null,
+        [MaxLength(60)] string? Presentacion = null,
+        [RegularExpression(@"kg|g|unidad")] string? UnidadVenta = null,
+        [MaxLength(400)] string? Descripcion = null,
+        Guid? ClasificacionProductoId = null);
+
+/// <summary>
+/// Sprint 6 · Un cambio del catálogo hecho en la app sin señal. <see cref="ClaveUnica"/> la pone la app al guardar: si el envío
+/// se repite, no se aplica dos veces. <see cref="ProductoId"/> también lo pone la app al crear, para poder encolar su precio y sus
+/// fotos antes de que el producto exista en el servidor. <see cref="Antes"/> y <see cref="PrecioAntes"/> son los valores que la app
+/// tenía descargados: si en el servidor cambiaron, se responde CONFLICTO en lugar de pisar el cambio de otra persona.
+/// <see cref="EscritoEn"/> y <see cref="EnviadoEn"/> son horas del teléfono: su diferencia dice cuánto esperó el cambio sin señal.
+/// </summary>
+public record CambioCatalogoPeticion(Guid ClaveUnica,
+        Guid ProductoId,
+        [Required, RegularExpression("CREAR|EDITAR|PRECIO")] string Tipo,
+        DateTime EscritoEn,
+        DateTime EnviadoEn,
+        CamposProducto? Antes = null,
+        CamposProducto? Despues = null,
+        decimal? PrecioAntes = null,
+        [Range(typeof(decimal), "0.01", "9999999999.99", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? PrecioVenta = null,
+        [Range(typeof(decimal), "0.01", "9999999999.99", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal? CostoReferencia = null,
+        DateTime? RigeDesde = null,
+        bool ConfirmarMargenNoPositivo = false,
+        bool SigueValiendo = false);

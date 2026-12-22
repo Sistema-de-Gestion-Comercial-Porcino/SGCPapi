@@ -51,6 +51,7 @@ public class SgcpContext : DbContext
     public DbSet<ComprobanteFiscal> ComprobantesFiscales => Set<ComprobanteFiscal>();
     public DbSet<PrevisionProducto> PrevisionesProducto => Set<PrevisionProducto>();
     public DbSet<FotoProducto> FotosProducto => Set<FotoProducto>();
+    public DbSet<CambioCatalogo> CambiosCatalogo => Set<CambioCatalogo>();
     public DbSet<Promocion> Promociones => Set<Promocion>();
     public DbSet<AvisoDisponibilidad> AvisosDisponibilidad => Set<AvisoDisponibilidad>();
     public DbSet<PlantillaMensaje> PlantillasMensaje => Set<PlantillaMensaje>();

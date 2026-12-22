@@ -10,6 +10,11 @@ public class PrecioProducto : IEliminable
     public DateTime VigenteDesde { get; set; }
     public DateTime? VigenteHasta { get; set; }
     public Guid ProductoId { get; set; }
+    /// <summary>Sprint 6 · Cuándo llegó al servidor y quién lo registró. Un precio rige desde que llega, nunca hacia atrás.</summary>
+    public DateTime? RegistradoEn { get; set; }
+    public Guid? RegistradoPorId { get; set; }
+    /// <summary>Sprint 6 · Cuándo se escribió en la app sin señal (hora del teléfono); vacío si se registró con conexión.</summary>
+    public DateTime? EscritoEn { get; set; }
 
     public Producto Producto { get; set; } = null!;
 
