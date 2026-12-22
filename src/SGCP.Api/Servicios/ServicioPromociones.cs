@@ -67,6 +67,10 @@ public class ServicioPromociones(SgcpContext db, UnidadTrabajo unidad, ActorActu
         }
         var promo = id is null ? new Promocion { CreadaEn = Ahora, CreadaPorId = actor.Id }
             : await db.Promociones.FindAsync(id.Value) ?? throw new ReglaException("NO_ENCONTRADO", "Promoción no encontrada.", 404);
+        // Sprint 6: un descuento que deja productos en su costo o por debajo se confirma (antes se podía crear un cupón del
+        // 90 % sin aviso). Solo al crear, al subir el porcentaje o al cambiar el producto de la oferta.
+        if (!p.ConfirmarMargenNoPositivo && (id is null || p.Porcentaje > promo.Porcentaje || p.ProductoId != promo.ProductoId))
+            await AvisarMargen(p);
         if (id is not null && promo.Tipo != p.Tipo)
             throw ReglaException.EnCampo("TIPO_FIJO", "Una oferta no se convierte en cupón ni al revés; crea una nueva.", "Tipo", p.Tipo);
         promo.Tipo = p.Tipo;
@@ -82,6 +86,35 @@ public class ServicioPromociones(SgcpContext db, UnidadTrabajo unidad, ActorActu
         auditoria.Registrar(id is null ? "CREAR" : "EDITAR", "Promocion", promo.Id);
         return promo.Id;
     });
+
+    /// <summary>Productos que, con este descuento, se venderían en su costo o por debajo (con el precio vigente).</summary>
+    public async Task<List<(string Producto, decimal Precio, decimal Costo)>> BajoCosto(TipoPromocion tipo, Guid? productoId, decimal porcentaje)
+    {
+        var ahora = Ahora;
+        var precios = await db.PreciosProducto.AsNoTracking().Vigentes()
+            .Where(x => x.VigenteDesde <= ahora && (x.VigenteHasta == null || x.VigenteHasta > ahora) && x.Producto.Activo
+                && (tipo == TipoPromocion.CUPON || x.ProductoId == productoId))
+            .Select(x => new { x.ProductoId, x.Producto.Nombre, x.PrecioVenta, x.CostoReferencia, x.VigenteDesde }).ToListAsync();
+        return precios.GroupBy(x => x.ProductoId).Select(g => g.OrderByDescending(x => x.VigenteDesde).First())
+            // Solo los que el descuento deja sin ganancia: un precio que ya estaba en su costo (confirmado aparte) no cuenta.
+            .Where(x => x.PrecioVenta > x.CostoReferencia)
+            .Select(x => (x.Nombre, Precio: Consultas.Dinero(x.PrecioVenta * (100 - porcentaje) / 100), Costo: x.CostoReferencia))
+            .Where(x => x.Precio <= x.Costo).OrderBy(x => x.Nombre).ToList();
+    }
+
+    private async Task AvisarMargen(PromocionPeticion p)
+    {
+        var bajo = await BajoCosto(p.Tipo, p.ProductoId, p.Porcentaje);
+        if (bajo.Count == 0)
+            return;
+        var es = System.Globalization.CultureInfo.GetCultureInfo("es-BO");
+        var lista = string.Join("; ", bajo.Take(4).Select(x => $"{x.Producto} quedaría en Bs {x.Precio.ToString("N2", es)} con costo Bs {x.Costo.ToString("N2", es)}"))
+            + (bajo.Count > 4 ? $"; y {bajo.Count - 4} más" : "");
+        var que = p.Tipo == TipoPromocion.CUPON ? "este cupón" : "esta oferta";
+        throw ReglaException.EnCampo("CONFIRMAR_MARGEN",
+            $"Con {p.Porcentaje:0.##} % de descuento, {que} vende sin ganancia: {lista}. Si igual quieres hacerlo, confírmalo.",
+            "ConfirmarMargenNoPositivo", p.Porcentaje, 409);
+    }
 
     public Task<bool> CambiarEstado(Guid id, bool activa) => unidad.Ejecutar(async () =>
     {

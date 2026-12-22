@@ -122,7 +122,8 @@ public record PromocionPeticion(TipoPromocion Tipo,
     [Range(typeof(decimal), "1", "90", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] decimal Porcentaje,
     DateTime Desde,
     DateTime Hasta,
-    [Range(1, 100000)] int? UsosMaximos = null);
+    [Range(1, 100000)] int? UsosMaximos = null,
+    bool ConfirmarMargenNoPositivo = false);
 /// <summary>Sprint 6 · «Avísame cuando vuelva».</summary>
 public record AvisoDisponibilidadPeticion(Guid ProductoId);
 /// <summary>Sprint 6 · Solicitud de atención del comprador.</summary>

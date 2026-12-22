@@ -12,8 +12,11 @@ namespace SGCP.Api.Servicios;
 
 public record RecordatorioCobro(Guid CondicionPagoId, Guid PedidoId, string Pedido, Guid ClienteId, string Cliente, string Telefono,
     DateTime Vencimiento, decimal Saldo, string Estado, int DiasVencido, string Mensaje, string? EnlaceWhatsApp);
+/// <summary>Saldo de un cargo. <paramref name="Descontado"/> (Sprint 6): parte cubierta por los descuentos del pedido (fidelización,
+/// oferta o cupón), que se restan de lo que falta pagar de sus productos en lugar de quedar como un cargo negativo aparte. En el
+/// cargo del descuento, lo que ya se usó (negativo).</summary>
 public record SaldoCargo(Guid CargoId, Guid PedidoId, Guid ClienteId, TipoCargo Tipo, string Concepto,
-    decimal Importe, decimal Aplicado, decimal Saldo, string Condicion, DateTime? Vencimiento, DateTime Fecha);
+    decimal Importe, decimal Aplicado, decimal Saldo, string Condicion, DateTime? Vencimiento, DateTime Fecha, decimal Descontado = 0);
 /// <summary>Pago registrado: su número (REC-…), lo aplicado a cada cargo y si ya estaba registrado (el mismo envío llegó dos veces).</summary>
 public record SenaRegistrada(Guid Id, Guid PagoId, string Referencia, bool Repetido = false);
 public record PagoRegistrado(Guid Id, string Referencia, decimal Importe, List<AplicacionPeticion> Aplicaciones, bool Repetido = false);
@@ -37,7 +40,9 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                            select new
                            {
                                Cargo = c,
-                               p.ClienteId
+                               p.ClienteId,
+                               // Sprint 6: el porcentaje de oferta de la línea, para restar el descuento del producto que lo tuvo.
+                               Oferta = db.DetallesPedido.Where(d => d.Id == c.DetallePedidoId).Select(d => (decimal?)d.DescuentoOferta).FirstOrDefault() ?? 0
                            }).ToListAsync();
         // Rendimiento: las aplicaciones y condiciones se filtran con el mismo cliente o pedido en la base (antes se mandaba la
         // lista de todos los cargos en un IN y se recorría por cargo), y se agrupan una sola vez.
@@ -52,7 +57,7 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
                                  join pe in db.Pedidos on x.PedidoId equals pe.Id
                                  where x.Activa && (clienteId == null || pe.ClienteId == clienteId) && (pedidoId == null || pe.Id == pedidoId)
                                  select x).ToDictionaryAsync(x => x.PedidoId);
-        return filas.Select(x =>
+        var saldos = filas.Select(x =>
         {
             var aplicado = aplicaciones.GetValueOrDefault(x.Cargo.Id);
             condiciones.TryGetValue(x.Cargo.PedidoId, out var condicion);
@@ -61,6 +66,59 @@ public class ServicioFinanzas(SgcpContext db, UnidadTrabajo unidad, ActorActual 
             return new SaldoCargo(x.Cargo.Id, x.Cargo.PedidoId, x.ClienteId, x.Cargo.Tipo,
                 x.Cargo.Concepto, x.Cargo.Importe, aplicado, x.Cargo.Importe - aplicado, estado, condicion?.Vencimiento, x.Cargo.Fecha);
         }).ToList();
+        return NetearDescuentos(saldos, filas.Where(x => x.Oferta > 0).ToDictionary(x => x.Cargo.Id, x => x.Oferta));
+    }
+
+    /// <summary>
+    /// Sprint 6 · Los descuentos del pedido (cargos negativos) se restan de lo que falta pagar de sus cargos, en el orden en que
+    /// se crearon. Antes quedaban aparte: un pedido de Bs 120 con descuento de Bs 12,60, pagado con Bs 107,40, mostraba «por
+    /// productos Bs 12,60» y «descuentos −Bs 12,60». El total no cambia; si el descuento supera lo que falta, el resto queda a
+    /// favor del cliente en el cargo del descuento.
+    /// </summary>
+    public static List<SaldoCargo> NetearDescuentos(List<SaldoCargo> saldos, IReadOnlyDictionary<Guid, decimal>? ofertas = null)
+    {
+        var resultado = saldos.ToDictionary(x => x.CargoId);
+        void Usar(Guid cargo, Guid descuento, decimal importe)
+        {
+            var c = resultado[cargo];
+            resultado[cargo] = c with { Saldo = c.Saldo - importe, Descontado = c.Descontado + importe };
+            var d = resultado[descuento];
+            resultado[descuento] = d with { Saldo = d.Saldo + importe, Descontado = d.Descontado - importe };
+        }
+        foreach (var pedido in saldos.GroupBy(x => x.PedidoId))
+        {
+            var descuentos = pedido.Where(x => x.Saldo < 0).OrderBy(x => x.Fecha).ThenBy(x => x.CargoId).Select(x => x.CargoId).ToList();
+            if (descuentos.Count == 0)
+                continue;
+            var cargos = pedido.Where(x => x.Saldo > 0).OrderBy(x => x.Fecha).ThenBy(x => x.CargoId).Select(x => x.CargoId).ToList();
+            foreach (var d in descuentos)
+            {
+                // 1 · La oferta va primero al producto que la tuvo, hasta lo que le descontó.
+                foreach (var id in cargos)
+                {
+                    var porcentaje = ofertas?.GetValueOrDefault(id) ?? 0;
+                    var usar = Math.Min(Math.Min(-resultado[d].Saldo, resultado[id].Saldo), Consultas.Dinero(resultado[id].Importe * porcentaje / 100));
+                    if (usar > 0)
+                        Usar(id, d, usar);
+                }
+                // 2 · El resto (cupón, fidelización, resolución comercial) se reparte en proporción a lo que falta de cada uno;
+                // el último absorbe el redondeo.
+                var resto = -resultado[d].Saldo;
+                var disponible = resto;
+                var pendientes = cargos.Where(id => resultado[id].Saldo > 0).ToList();
+                var pendiente = pendientes.Sum(id => resultado[id].Saldo);
+                for (var k = 0; k < pendientes.Count && disponible > 0; k++)
+                {
+                    var id = pendientes[k];
+                    var parte = k == pendientes.Count - 1 ? disponible : Consultas.Dinero(resto * resultado[id].Saldo / pendiente);
+                    var usar = Math.Min(Math.Min(parte, disponible), resultado[id].Saldo);
+                    if (usar > 0)
+                        Usar(id, d, usar);
+                    disponible -= usar;
+                }
+            }
+        }
+        return saldos.Select(x => resultado[x.CargoId]).ToList();
     }
 
     public Task<Guid> CargoServicio(CargoPeticion p) => unidad.Ejecutar(async () =>

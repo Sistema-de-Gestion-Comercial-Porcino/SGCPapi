@@ -7,8 +7,10 @@ using SGCP.Api.Dominio.Enumeraciones;
 using SGCP.Api.Patrones.Comercial;
 namespace SGCP.Api.Servicios;
 
-/// <summary>Sprint 6 · <paramref name="Descuento"/>: el único descuento que quedó (el mayor entre fidelización, ofertas y cupón).</summary>
-public record PedidoConfirmado(Guid Id, string Codigo, List<LineaReservada> Lineas, decimal DescuentoFidelidad, DescuentoPedido? Descuento = null);
+/// <summary>Sprint 6 · <paramref name="Descuento"/>: el único descuento que quedó (el mayor entre fidelización, ofertas y cupón).
+/// <paramref name="CondicionRegistrada"/>: al contado, la condición de pago ya quedó acordada (no hace falta registrarla aparte).</summary>
+public record PedidoConfirmado(Guid Id, string Codigo, List<LineaReservada> Lineas, decimal DescuentoFidelidad, DescuentoPedido? Descuento = null,
+    bool CondicionRegistrada = false);
 public record AjusteRealizado(Guid Id, string Codigo, int LineasAjustadas, decimal TotalProductos);
 
 public class ServicioConfirmarPedido(SgcpContext db,
@@ -20,7 +22,8 @@ public class ServicioConfirmarPedido(SgcpContext db,
         ServicioEliminacion eliminacion,
         ServicioInventario inventario,
         ServicioFidelidad fidelidad,
-        ServicioPromociones promociones)
+        ServicioPromociones promociones,
+        SGCP.Api.Seguridad.ActorActual actor)
 {
     public async Task<Guid> ConfirmarAsync(PedidoPeticion p) => (await Confirmar(p)).Id;
 
@@ -79,11 +82,20 @@ public class ServicioConfirmarPedido(SgcpContext db,
                 Fecha = DateTime.UtcNow
             });
         }
+        // Sprint 6 · El contado elegido al confirmar es la condición acordada: sin ella Cobranza mostraba el pedido «sin
+        // condición» y no se podía despachar aunque estuviera pagado. El crédito sigue pidiendo importe, vencimiento y garantía.
+        var alContado = pedido.CondicionPago == FormaPago.CONTADO;
+        if (alContado)
+            db.CondicionesPago.Add(new SGCP.Api.Dominio.Entidades.CondicionPago
+            {
+                PedidoId = pedido.Id, Modalidad = FormaPago.CONTADO, ImporteAutorizado = 0, FechaAcuerdo = DateTime.UtcNow,
+                ResponsableId = actor.Id, Activa = true
+            });
         auditoria.Registrar("CONFIRMAR", "Pedido", pedido.Id);
         await db.SaveChangesAsync();
         var lineas = await inventario.ReservarPedido(pedido.Id);
         var descuento = await promociones.Aplicar(pedido, c.Cupon);
-        return new PedidoConfirmado(pedido.Id, pedido.Codigo, lineas, pedido.DescuentoFidelidad, descuento);
+        return new PedidoConfirmado(pedido.Id, pedido.Codigo, lineas, pedido.DescuentoFidelidad, descuento, alContado);
     });
     /// <summary>Sprint 6 · Ajuste de un pedido confirmado, acordado con el cliente y antes de prepararlo: cada línea baja a su
     /// nueva cantidad o sale del pedido (0). Se liberan y se vuelven a reservar sus kilos, y el cargo pasa a lo que se entrega.

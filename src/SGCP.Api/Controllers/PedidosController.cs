@@ -91,6 +91,11 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
         var reservas = await db.Reservas.AsNoTracking()
             .Where(r => detalleIds.Contains(r.DetallePedidoId) && (r.Estado == EstadoReserva.ACTIVA || r.Estado == EstadoReserva.CONSUMIDA))
             .Select(r => new { r.DetallePedidoId, r.Cantidad }).ToListAsync();
+        // Sprint 6: el margen resta los descuentos del pedido (fidelización, oferta, cupón o resolución comercial): antes un
+        // pedido de Bs 120 con Bs 12,60 de oferta mostraba el margen como si se cobrara entero.
+        var descuentos = -(await db.Cargos.AsNoTracking()
+            .Where(c => c.PedidoId == id && c.Tipo == TipoCargo.AJUSTE && c.Importe < 0 && !c.Anulado && c.EliminadoEn == null)
+            .Select(c => c.Importe).ToListAsync()).Sum();
         return Ok(new
         {
             p.Id,
@@ -113,7 +118,8 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
             Cotizacion = p.Cotizacion.Codigo,
             p.MotivoCancelacion,
             CostoEstimadoConfirmado = costos ? (decimal?)p.CostoEstimadoConfirmado : null,
-            MargenEstimadoConfirmado = costos ? (decimal?)p.MargenEstimadoConfirmado : null,
+            MargenEstimadoConfirmado = costos ? (decimal?)(p.MargenEstimadoConfirmado - descuentos) : null,
+            Descuentos = descuentos,
             p.DescuentoFidelidad,
             p.DescuentoCupon,
             p.CodigoSeguimiento,
@@ -152,7 +158,7 @@ public class PedidosController(SgcpContext db, ServicioConfirmarPedido servicio,
     {
         // Sprint 6: además del Id, qué se reservó solo y qué falta producir de cada línea.
         var r = await servicio.Confirmar(p);
-        return StatusCode(201, new { r.Id, r.Codigo, Lineas = r.Lineas, r.DescuentoFidelidad, r.Descuento });
+        return StatusCode(201, new { r.Id, r.Codigo, Lineas = r.Lineas, r.DescuentoFidelidad, r.Descuento, r.CondicionRegistrada });
     }
     /// <summary>Sprint 6 · Ajusta un pedido confirmado antes de prepararlo, con acuerdo del cliente: cada línea baja a su nueva
     /// cantidad o sale del pedido (0). Libera y vuelve a reservar, y el cargo pasa a lo que se entrega.</summary>
