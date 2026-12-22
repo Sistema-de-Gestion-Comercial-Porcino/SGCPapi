@@ -1185,6 +1185,8 @@ public static class ObservacionesDefensa
         await Ok("POST", "auth/registro-comprador", new { nombre = "Comprador S6 borrar " + sufijo, login = nuevoLogin, correo = nuevoLogin + "@prueba.local", clave = "Borrar-S6-2026!", telefono = "7" + Random.Shared.Next(1000000, 9999999), recibirOfertas = true });
         var sinHistorial = Token(await Ok("POST", "auth/login", new { login = nuevoLogin, clave = "Borrar-S6-2026!" }));
         var claveMala = await Codigo("POST", "mi-cuenta/eliminar", new { clave = "Otra-clave-2026" }, sinHistorial);
+        var fichaBorrada = Id((await Ok("GET", $"clientes?busqueda={Uri.EscapeDataString("Comprador S6 borrar " + sufijo)}", sesion: ventas))["elementos"]!.AsArray().Single()!);
+        var usuarioBorrado = Id((await Ok("GET", $"usuarios?busqueda={nuevoLogin}"))["elementos"]!.AsArray().Single()!);
         var borrada = await Ok("POST", "mi-cuenta/eliminar", new { clave = "Borrar-S6-2026!", motivo = "Prueba" }, sinHistorial);
         Check(claveMala == "CLAVE_INCORRECTA" && !borrada["clienteConservado"]!.GetValue<bool>()
             && (await Llamar("GET", "mi-cuenta", sesion: sinHistorial)).Estado == 401
@@ -1193,6 +1195,16 @@ public static class ObservacionesDefensa
             && (await Llamar("POST", "auth/registro-comprador", new { nombre = "Comprador S6 vuelve", login = nuevoLogin, correo = nuevoLogin + "@prueba.local", clave = "Vuelve-S6-2026!", telefono = (string?)null })).Estado == 201
             && await Codigo("POST", "mi-cuenta/eliminar", new { clave = "Prueba-S6-2026!" }, ventas) == "CUENTA_DEL_PERSONAL",
             "Eliminar la cuenta pide la contraseña; sin compras se borran la cuenta y la ficha, el usuario y el correo quedan libres. El personal no se elimina solo");
+
+        var papelera = (await Ok("GET", "papelera?tamanoPagina=100&busqueda=titular"))["elementos"]!.AsArray()
+            .Concat((await Ok("GET", "papelera?tipo=Cliente&tamanoPagina=100"))["elementos"]!.AsArray()).ToList();
+        var filaUsuario = papelera.Single(x => x!["id"]!.ToString() == usuarioBorrado)!;
+        var filaCliente = papelera.First(x => x!["id"]!.ToString() == fichaBorrada)!;
+        Check(filaUsuario["codigo"]!.ToString() == "" && filaUsuario["descripcion"]!.ToString() == "Cuenta eliminada por su titular"
+            && !filaUsuario["restaurable"]!.GetValue<bool>() && !filaCliente["restaurable"]!.GetValue<bool>()
+            && await Codigo("POST", $"papelera/Usuario/{usuarioBorrado}/restaurar?motivo=Prueba%20de%20restaurar") == "DATOS_BORRADOS"
+            && await Codigo("POST", $"papelera/Cliente/{fichaBorrada}/restaurar?motivo=Prueba%20de%20restaurar") == "DATOS_BORRADOS",
+            "En la papelera, la cuenta que borró su titular no muestra un código técnico y no se restaura (sus datos ya no existen), tampoco su ficha");
 
         var abierta = Id(await Ok("POST", "cotizaciones/solicitudes", new { detalles = new[] { new { productoId = jamon, cantidad = 1m } } }, compu));
         var conHistorial = await Ok("POST", "mi-cuenta/eliminar", new { clave = "Nueva-S6-2026!" }, compu);

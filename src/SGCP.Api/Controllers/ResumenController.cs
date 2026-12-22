@@ -29,7 +29,13 @@ public class ResumenController(SgcpContext db, ActorActual actor) : ControllerBa
                 && x.EstadoComercial == EstadoComercial.CONFIRMADO) : null,
             UltimosPedidos = actor.Tiene("pedidos.consultar") ? await pedidos.OrderByDescending(x => x.Fecha)
                     .Take(6)
-                    .Select(x => new { x.Id, x.Codigo, Cliente = x.Cliente.Nombre, x.FechaComprometida, x.EstadoComercial })
+                    .Select(x => new
+                    {
+                        x.Id, x.Codigo, Cliente = x.Cliente.Nombre, x.FechaComprometida, x.EstadoComercial, x.EstadoPreparacion,
+                        // Igual que el listado de pedidos: el inicio muestra «Despachado» o «Entregado», no solo «Confirmado».
+                        EstadoEntrega = db.Entregas.Where(e => e.PedidoId == x.Id).Select(e => (EstadoEntrega?)e.Estado).FirstOrDefault(),
+                        ResolucionComercial = db.Entregas.Where(e => e.PedidoId == x.Id).Select(e => e.ResolucionComercial).FirstOrDefault()
+                    })
                     .ToListAsync() : null
         });
     }
