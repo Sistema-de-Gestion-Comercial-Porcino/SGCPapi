@@ -136,6 +136,16 @@ public static class CorreccionesApi
         Check(conCupon["descuento"]!["tipo"]!.ToString() == "CUPON" && Descontado("Costilla") == 16.80m && Descontado("Chorizo") == 7.20m
             && repartido.Sum(c => Dec(c!["saldo"])) == 96,
             "Un cupón del 20 % (Bs 24) se reparte según lo que debe cada producto: 16,80 a la costilla y 7,20 al chorizo");
+        var ultimos = (await Ok("GET", "resumen"))["ultimosPedidos"]!.AsArray();
+        var coinciden = true;
+        foreach (var x in ultimos)
+        {
+            var detalle = await Ok("GET", $"pedidos/{x!["id"]}");
+            coinciden &= x["estadoPreparacion"]?.ToString() == detalle["estadoPreparacion"]?.ToString()
+                && x["estadoEntrega"]?.ToString() == detalle["estadoEntrega"]?.ToString();
+        }
+        Check(ultimos.Count > 0 && coinciden,
+            "El inicio trae la preparación y la entrega de los últimos pedidos: muestra «Despachado» o «Entregado», no solo «Confirmado»");
         Console.WriteLine($"RESULTADO CORRECCIONES: {numero} comprobaciones correctas.");
     }
 }

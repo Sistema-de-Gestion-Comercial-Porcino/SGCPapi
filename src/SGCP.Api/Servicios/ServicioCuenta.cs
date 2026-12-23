@@ -22,6 +22,9 @@ public record CuentaEliminada(bool ClienteConservado, int SolicitudesCanceladas,
 /// </summary>
 public class ServicioCuenta(SgcpContext db, ActorActual actor, UnidadTrabajo unidad, ServicioAuditoria auditoria)
 {
+    /// <summary>Motivo con que queda en la papelera la ficha de un cliente que borró su cuenta: sus datos ya no existen.</summary>
+    public const string MotivoClienteBorrado = "El cliente eliminó su cuenta del portal.";
+
     private readonly PasswordHasher<Usuario> hasher = new();
 
     private async Task<Usuario> Usuario() => await db.Usuarios.Include(x => x.Cliente).Include(x => x.Roles)
@@ -140,7 +143,7 @@ public class ServicioCuenta(SgcpContext db, ActorActual actor, UnidadTrabajo uni
                 c.Nombre = "Cliente eliminado";
                 (c.Telefono, c.Correo, c.Direccion, c.IdentificacionFiscal, c.Observaciones) = ("", "", "", "", "");
                 c.Activo = false;
-                (c.EliminadoEn, c.EliminadoPorId, c.MotivoEliminacion) = (ahora, u.Id, "El cliente eliminó su cuenta del portal.");
+                (c.EliminadoEn, c.EliminadoPorId, c.MotivoEliminacion) = (ahora, u.Id, MotivoClienteBorrado);
                 auditoria.Registrar("ELIMINAR", "Cliente", c.Id);
             }
         }

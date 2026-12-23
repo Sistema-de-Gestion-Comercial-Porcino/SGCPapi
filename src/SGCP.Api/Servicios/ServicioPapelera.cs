@@ -24,6 +24,8 @@ public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         public DateTime EliminadoEn { get; set; }
         public Guid? EliminadoPorId { get; set; }
         public string Motivo { get; set; } = "";
+        /// <summary>Su titular borró la cuenta: los datos personales ya no existen y no se restaura.</summary>
+        public bool Borrado { get; set; }
     }
 
     private sealed record Tipo(string Clave, string Etiqueta, Func<SgcpContext, IQueryable<Fila>> Listar);
@@ -46,9 +48,11 @@ public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
             Detalle = db.Productos.Where(p => p.Id == x.ProductoId).Select(p => p.Nombre).FirstOrDefault(), Importe = x.PrecioVenta,
             EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion })),
         new("Cliente", "Cliente", db => Eliminados(db.Clientes).Select(x => new Fila { Id = x.Id, Codigo = x.IdentificacionFiscal, Detalle = x.Nombre,
-            EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion })),
-        new("Usuario", "Usuario", db => Eliminados(db.Usuarios).Select(x => new Fila { Id = x.Id, Codigo = x.Login, Detalle = x.Nombre,
-            EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion })),
+            EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion,
+            Borrado = x.MotivoEliminacion == ServicioCuenta.MotivoClienteBorrado })),
+        new("Usuario", "Usuario", db => Eliminados(db.Usuarios).Select(x => new Fila { Id = x.Id, Codigo = x.EliminadoPorId == x.Id ? "" : x.Login,
+            Detalle = x.EliminadoPorId == x.Id ? "Cuenta eliminada por su titular" : x.Nombre,
+            EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion, Borrado = x.EliminadoPorId == x.Id })),
         new("Cotizacion", "Cotización", db => Eliminados(db.Cotizaciones).Select(x => new Fila { Id = x.Id, Codigo = x.Codigo,
             Detalle = db.Clientes.Where(c => c.Id == x.ClienteId).Select(c => c.Nombre).FirstOrDefault(),
             EliminadoEn = x.EliminadoEn!.Value, EliminadoPorId = x.EliminadoPorId, Motivo = x.MotivoEliminacion })),
@@ -133,7 +137,7 @@ public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
         var elementos = filas
             .Select(f => new PapeleraElemento(f.Tipo.Clave, f.Tipo.Etiqueta, f.Fila.Id, f.Fila.Codigo ?? "", f.Fila.Detalle ?? "", f.Fila.Importe,
                 f.Fila.EliminadoEn, f.Fila.EliminadoPorId,
-                f.Fila.EliminadoPorId is Guid u && nombres.TryGetValue(u, out var n) ? n : "", f.Fila.Motivo))
+                f.Fila.EliminadoPorId is Guid u && nombres.TryGetValue(u, out var n) ? (f.Fila.Borrado ? "Su titular" : n) : "", f.Fila.Motivo, !f.Fila.Borrado))
             .Where(e => string.IsNullOrEmpty(texto)
                 || e.Codigo.Contains(texto, StringComparison.OrdinalIgnoreCase)
                 || e.Descripcion.Contains(texto, StringComparison.OrdinalIgnoreCase)
@@ -157,6 +161,9 @@ public class ServicioPapelera(SgcpContext db, UnidadTrabajo unidad, ServicioAudi
             ?? throw new ReglaException("NO_ENCONTRADO", $"No existe ese registro de {t.Etiqueta.ToLowerInvariant()}.", 404);
         if (registro.EliminadoEn is null)
             throw new ReglaException("REGISTRO_VIGENTE", $"Ese registro de {t.Etiqueta.ToLowerInvariant()} no está en la papelera.", 409);
+        if (registro is Usuario { } borrado && borrado.EliminadoPorId == borrado.Id
+            || registro is Cliente { MotivoEliminacion: ServicioCuenta.MotivoClienteBorrado })
+            throw new ReglaException("DATOS_BORRADOS", "Esta cuenta la eliminó su titular y sus datos personales se borraron: no se puede restaurar. Si vuelve, crea una cuenta nueva.", 409);
         if (await Impedimento(registro) is var (codigo, mensaje, valor))
             throw new ReglaException(codigo, mensaje, 409, new { campo = "id", valor });
         registro.EliminadoEn = null;

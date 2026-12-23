@@ -15,8 +15,13 @@ namespace SGCP.Api.Controllers;
 public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.Api.Seguridad.ActorActual actor) : ControllerBase
 {
     [HttpGet("transportes"), Authorize(Policy = "entregas.administrar")]
-    public async Task<IActionResult> Transportes(Guid? id, int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await db.Transportes.AsNoTracking().Vigentes().Where(x => id == null || x.Id == id).OrderBy(x => x.Codigo).Paginar(pagina, tamanoPagina));
+    public async Task<IActionResult> Transportes(Guid? id, string? busqueda, bool? activo, int pagina = 1, int tamanoPagina = 20)
+    {
+        var b = Consultas.Texto(busqueda);
+        return Ok(await db.Transportes.AsNoTracking().Vigentes().Where(x => (id == null || x.Id == id) && (activo == null || x.Activo == activo)
+                && (b == null || x.Codigo.Contains(b) || x.Transportista.Contains(b) || x.Placa.Contains(b) || x.DescripcionVehiculo.Contains(b)))
+            .OrderBy(x => x.Codigo).Paginar(pagina, tamanoPagina));
+    }
     [HttpPost("transportes"), Authorize(Policy = "entregas.administrar")]
     public async Task<IActionResult> Transporte(TransportePeticion p) => StatusCode(201, new { Id = await servicio.Transporte(null, p) });
     [HttpPut("transportes/{id:guid}"), Authorize(Policy = "entregas.administrar")]
@@ -41,10 +46,18 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
         .OrderBy(x => x.Nombre)
         .Select(x => new { x.Id, x.Nombre, Rol = x.Roles.Any(r => r.Nombre == "ENTREGA") ? "ENTREGA" : "VENTAS" }).ToListAsync());
     [HttpGet("rutas"), Authorize(Policy = "entregas.administrar")]
-    public async Task<IActionResult> Rutas(Guid? id, string? ids, EstadoRuta? estado, int pagina = 1, int tamanoPagina = 20)
+    public async Task<IActionResult> Rutas(Guid? id, string? ids, EstadoRuta? estado, string? busqueda, DateOnly? desde, DateOnly? hasta,
+        int pagina = 1, int tamanoPagina = 20)
     {
         var lista = Consultas.Ids(ids);
-        return Ok(await RutasFiltradas(id, lista, estado).Paginar(pagina, tamanoPagina));
+        var b = Consultas.Texto(busqueda);
+        var (inicio, fin) = Consultas.Rango(desde, hasta);
+        return Ok(await RutasFiltradas(id, lista, estado)
+            .Where(x => (inicio == null || x.Fecha >= inicio) && (fin == null || x.Fecha < fin))
+            .Where(x => b == null || x.Codigo.Contains(b) || x.Zona.Contains(b)
+                || db.Transportes.Any(t => t.Id == x.TransporteId && (t.Codigo.Contains(b) || t.Placa.Contains(b) || t.Transportista.Contains(b)))
+                || db.Usuarios.Any(u => u.Id == x.ResponsableId && u.Nombre.Contains(b)))
+            .Paginar(pagina, tamanoPagina));
     }
     private IQueryable<Ruta> RutasFiltradas(Guid? id, Guid[]? lista, EstadoRuta? estado) => db.Rutas.AsNoTracking().Vigentes()
         .Where(x => (id == null || x.Id == id) && (lista == null || lista.Contains(x.Id)) && (estado == null || x.Estado == estado))
@@ -66,17 +79,22 @@ public class EntregasController(SgcpContext db, ServicioEntregas servicio, SGCP.
     }
     [HttpGet("entregas"), Authorize(Policy = "entregas.atender")]
     // Incluye el código del pedido y el cliente: quien solo atiende sus entregas no consulta pedidos.
-    public async Task<IActionResult> Entregas(Guid? id, Guid? pedidoId, string? ids, EstadoEntrega? estado, int pagina = 1, int tamanoPagina = 20)
+    public async Task<IActionResult> Entregas(Guid? id, Guid? pedidoId, string? ids, EstadoEntrega? estado, string? busqueda, ModalidadEntrega? modalidad,
+        DateOnly? desde, DateOnly? hasta, int pagina = 1, int tamanoPagina = 20)
     {
         var lista = Consultas.Ids(ids);
-        return await ListarEntregas(id, pedidoId, lista, estado, pagina, tamanoPagina);
+        var (inicio, fin) = Consultas.Rango(desde, hasta);
+        return await ListarEntregas(id, pedidoId, lista, estado, Consultas.Texto(busqueda), modalidad, inicio, fin, pagina, tamanoPagina);
     }
-    private async Task<IActionResult> ListarEntregas(Guid? id, Guid? pedidoId, Guid[]? lista, EstadoEntrega? estado, int pagina, int tamanoPagina) => Ok(await (
+    private async Task<IActionResult> ListarEntregas(Guid? id, Guid? pedidoId, Guid[]? lista, EstadoEntrega? estado, string? b, ModalidadEntrega? modalidad,
+        DateTime? inicio, DateTime? fin, int pagina, int tamanoPagina) => Ok(await (
         from x in db.Entregas.AsNoTracking().Vigentes()
         where (id == null || x.Id == id) && (pedidoId == null || x.PedidoId == pedidoId) && (lista == null || lista.Contains(x.Id)) && (estado == null || x.Estado == estado)
+        where (modalidad == null || x.Modalidad == modalidad) && (inicio == null || x.FechaPrevista >= inicio) && (fin == null || x.FechaPrevista < fin)
         where actor.GestionGlobal || actor.Principal.IsInRole("ADMINISTRADOR") || x.ResponsableId == actor.Id
         join p in db.Pedidos on x.PedidoId equals p.Id
         join c in db.Clientes on p.ClienteId equals c.Id
+        where b == null || p.Codigo.Contains(b) || c.Nombre.Contains(b) || x.Receptor.Contains(b)
         orderby x.FechaPrevista descending, x.Id
         select new
         {
@@ -144,11 +162,16 @@ public class RecepcionesController(SgcpContext db, ServicioEntregas servicio, SG
     [HttpPost("sincronizar"), Authorize(Policy = "entregas.atender"), RequestSizeLimit(12582912)]
     public async Task<IActionResult> Sincronizar(SincronizarPeticion p) => Ok(new { Resultados = await servicio.Sincronizar(p) });
     [HttpGet("conflictos"), Authorize(Policy = "entregas.revisar")]
-    public async Task<IActionResult> Conflictos(int pagina = 1, int tamanoPagina = 20) =>
-        Ok(await (from r in db.Recepciones.AsNoTracking()
+    public async Task<IActionResult> Conflictos(string? busqueda, int pagina = 1, int tamanoPagina = 20)
+    {
+        var b = Consultas.Texto(busqueda);
+        return Ok(await (from r in db.Recepciones.AsNoTracking()
                   join e in db.Entregas on r.EntregaId equals e.Id
                   join p in db.Pedidos on e.PedidoId equals p.Id
                   where r.Estado == EstadoRecepcion.CONFLICTO
+                  where b == null || p.Codigo.Contains(b) || r.Receptor.Contains(b) || r.MotivoConflicto.Contains(b)
+                      || db.Clientes.Any(c => c.Id == p.ClienteId && c.Nombre.Contains(b))
+                      || db.Usuarios.Any(u => u.Id == r.AutorId && u.Nombre.Contains(b))
                   orderby r.FechaSincronizacion, r.Id
                   // Versión y estado actuales de la entrega: Ventas los necesita para revisar (VersionActual)
                   // sin tener entregas.administrar.
@@ -176,6 +199,7 @@ public class RecepcionesController(SgcpContext db, ServicioEntregas servicio, SG
                       e.PedidoId,
                       Pedido = p.Codigo
                   }).Paginar(pagina, tamanoPagina));
+    }
     [HttpPost("{id:guid}/revisar"), Authorize(Policy = "entregas.revisar")]
     public async Task<IActionResult> Revisar(Guid id, RevisarRecepcionPeticion p)
     {
